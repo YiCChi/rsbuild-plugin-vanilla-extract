@@ -1,0 +1,232 @@
+# rsbuild-plugin-vanilla-extract design
+
+> Status: Draft v2 (first adversarial review incorporated) · 2026-11-29 · Based on Rsbuild 2.3.5 / Rspack 2.3.4 / @vanilla-extract/css 1.21.3
+
+## 1. Research findings
+
+### 1.1 Current state: there is no Rstack-native vanilla-extract plugin
+
+| Option | Status |
+| --- | --- |
+| Rsbuild official docs | Recommends adding `@vanilla-extract/webpack-plugin` to `tools.rspack.plugins`, with a splitChunks + HMR workaround configuration |
+| npm search for `rsbuild` / `rspack` + `vanilla-extract` | No matching plugin |
+| `swc-plugin-vanilla-extract` | 0.0.2, no updates since 2022; swc wasm plugins are tightly coupled to the `swc_core` version and break as soon as Rspack upgrades |
+| `@sanity/vanilla-extract-integration` (2026-11) | Ports `@vanilla-extract/integration` to rolldown: debug ids injected on an oxc-shaped AST, rolldown child compilations, `node:vm` instead of `eval`. It serves only rolldown/Vite, but it proves that the integration layer can drop Babel, and it is a useful reference |
+
+### 1.2 Where Babel comes from
+
+All official plugins (webpack / vite / rollup / esbuild) depend on `@vanilla-extract/integration@8`, whose dependencies include:
+
+- `@babel/core`, `@babel/plugin-syntax-typescript`, `@vanilla-extract/babel-plugin-debug-ids`: when `identOption === 'debug'` (the development default), `transform()` runs Babel once on every `.css.ts` to generate debug ids from variable names.
+- `esbuild`: `compile()` uses it to bundle the `.css.ts` dependency graph (the webpack plugin does not take this path; the Vite plugin uses vite-node).
+- `eval`: executes the compiled output.
+
+Conclusion: with any official plugin, the Babel compiler ends up in the install graph; in development mode it is also on the hot path.
+
+Note: `@vanilla-extract/css` itself depends on `@babel/runtime` through `media-query-parser` (runtime helpers only, not the compiler). This is outside this plugin's control.
+
+### 1.3 Problems of the webpack plugin on Rspack
+
+`@vanilla-extract/webpack-plugin` calls `createChildCompiler` + `runAsChild` once for **every** `.css.ts`, runs the output with `eval`, and then syncs the child compilation's fileDependencies back to the loader by hand. On Rspack:
+
+- every child compilation crosses the JS ↔ Rust boundary once and rebuilds the compiler configuration, so it gets slow as the number of files grows;
+- child compilations do not inherit the main compilation's rules, so the user's alias, define and swc settings do not apply;
+- HMR has known issues under splitChunks (the Rsbuild docs describe a workaround).
+
+## 2. Goals and non-goals
+
+**Goals**
+
+1. The plugin itself depends on none of `@babel/*`, `esbuild`, `eval`, `javascript-stringify`, and on no parser or native binary.
+2. `.css.ts` files are compiled through Rspack's own module graph and `builtin:swc-loader`, inheriting alias, `source.define`, tsconfig paths, file watching and the persistent cache.
+3. Dependency tracking, HMR and CSS extraction use Rsbuild's existing CSS pipeline (lightningcss, CssExtractRspackPlugin) instead of a custom implementation.
+4. Support Rsbuild environments (web + node SSR), and work across the Rstack suite: Rslib, Rstest, Rspress, storybook-rsbuild.
+5. Production class names match the official plugin (same fileScope hash rule) to ease migration; development debug names match as closely as possible, with the differences documented (§4).
+
+**Non-goals**
+
+- No support for webpack 4/5 or Next.js.
+- No Rslib bundleless output of `.css.js` + `.css` in the first version (planned for M3).
+
+## 3. Core design: `importModule` + layer
+
+The Rspack loader context provides `this.importModule(request, { layer })`, which compiles and executes a module within **the same compilation**. `@rspack/core` creates a new `moduleCache = {}` on every `executeModule` (the executeModule implementation in `dist/index.js`), so executions are isolated from each other. This is the foundation of the whole design.
+
+```
+Main compilation (no layer)
+  button.css.ts ──▶ loader[main]
+                      │ await this.importModule('<plugin>/runtime/entry.js?ve-entry&file=button.css.ts',
+                      │                         { layer: 'vanilla-extract' })
+                      ▼
+  ┌──────────────── layer: vanilla-extract (clean module pipeline) ─────────────────┐
+  │ runtime/entry.js?ve-entry          ← the plugin's own fixed file                │
+  │   ├─ entry.js?ve-setup             setAdapter(collector)                        │
+  │   ├─ button.css.ts                 loader[scoped]: setFileScope + self-register │
+  │   │     ├─ theme.css.ts            loader[scoped]                               │
+  │   │     ├─ tokens.ts / @/alias     swc (layer-only rules)                       │
+  │   │     ├─ big.png                 loader[asset] → path marker                  │
+  │   │     ├─ some-lib                bundled into the layer (watched)             │
+  │   │     └─ @vanilla-extract/*      externals → Node (single instance)           │
+  │   └─ entry.js?ve-teardown          removeAdapter()                              │
+  │ export { collector, registry, exportsNs }                                       │
+  └─────────────────────────────────────────────────────────────────────────────────┘
+                      │
+                      ▼
+  rename (dev, on structured data) → group by fileScope → transformCss → one per scope:
+    import "<scope file>.vanilla.css!=!css-loader.mjs?source=<b64/gzip>!<scope file>"
+  + custom serializer emits the exports (class names, recipe functions, asset imports)
+                      ▼
+  Rsbuild CSS rules match on matchResource(.vanilla.css) → lightningcss → extraction / HMR
+```
+
+Key points:
+
+- **Fixed entry**: the evaluation entry is the plugin's own `runtime/entry.js`, not a user file plus a query. When the user edits a `.css.ts`, the entry module is not rebuilt as if "it changed itself" (review B2); a file also has only one module in the evaluation graph, so a circular reference cannot make it evaluate twice (review M4).
+- **ESM evaluation order** guarantees `setup → user code → teardown`. `executeModule` runs the whole dependency graph synchronously, so executions never interleave. Top-level await makes the execution fail with a syntax error, which the plugin replaces with an explicit message.
+- **Clean layer pipeline**: inside the layer only the plugin's own rules apply (TS with a minimal swc configuration, JSON as is, everything else as an asset). The rules of other plugins (including the one ReactRefreshRspackPlugin inserts in `apply()`) are all wrapped in `onAfterCreateCompiler` as `oneOf: [{ issuerLayer: LAYER }, { test: runtime }, { rules: [originalRules] }]`, so they cannot enter the layer (review B3).
+- **externals hold only `@vanilla-extract/*` and Node built-in modules**, resolved from the project root, so that the adapter the runtime sets and the one `style()` uses are the same instance. All other dependencies are bundled into the layer, so alias, tsconfig paths and file watching all apply (review M1, M2). `executeModule` has no `require`; it is injected with `var globalThis.__RSBUILD_VANILLA_EXTRACT__[key].require(...)`.
+- **sideEffects**: `.css.ts` files in the main compilation are marked as having side effects, so a file with only `globalStyle` is not tree-shaken even in a package with `"sideEffects": false`; virtual CSS, runtime files and modules inside the layer are marked the same way.
+- **The real resource of the virtual CSS is the scope's own source file**: every importer generates the same request, so it can be deduplicated; chunk grouping, cacheGroups and `url()` resolution see the user's file, not the plugin directory (review M5, M6). The CSS content is encoded in the request, so the request changes when the content changes, which keeps the persistent cache safe.
+- **asset**: in the layer, `import img from './a.png'` yields a path marker; the main loader replaces it with a relative `url()` in the CSS and with a real `import` in the JS exports, handled by Rsbuild's asset rules (inlined or emitted as a file).
+
+### 3.1 Spike v2 verification (`docs/spike/verify.mjs`, 53/53 passing)
+
+Each review finding has a case; `node verify.mjs` runs them all at once:
+
+| Case | What it verifies |
+| --- | --- |
+| basic-prod | short ids, recipe serialization, cross-file deduplication, plugin code does not reference integration/babel/esbuild |
+| names-dev | every naming rule of §4, and every class name referenced from JS exists in the CSS |
+| side-effects-false | 5/5 builds pass under `"sideEffects": false`; files with only `globalStyle` are not dropped |
+| watch | editing the `.css.ts` itself, editing an imported `.css.ts`, editing plain ts, breaking a file and fixing it again |
+| react-dev | `rsbuild dev` + plugin-react: compilation, the CSS served, rebuild after an edit |
+| layer-fence | third-party rules inserted at configuration time and during `apply()` cannot enter the layer (tripwire loader) |
+| alias | `resolve.alias` and tsconfig paths apply during evaluation |
+| node-modules-lib | a library that publishes VE source: the CSS exists, appears only once, and is not lost after editing an importer |
+| vendors-cachegroup | a `/node_modules/` cacheGroup does not swallow VE's CSS |
+| assets | an image above the inline limit, a small inlined image, an image URL exported from JS |
+| tla | top-level await gives an explicit error |
+| build-cache | persistent cache: cold/warm builds, dependency changes, plugin option changes (cacheDigest) |
+| circular | a circular reference through a barrel: builds, no duplicated rules |
+| ssr-environments | web + node environments: same class names, node emits no CSS |
+
+Mutation checks: removing the fence makes layer-fence fail; removing the `sideEffects` of `.css.ts` in the main compilation makes side-effects-false fail. We also found that v2 no longer panics even with all sideEffects rules removed: review B1 was triggered by the old entry attached to the user file, which the fixed entry eliminated. The layer's sideEffects rules are kept as a defense.
+
+## 4. Debug names without a parser: renaming by export name after execution
+
+### 4.1 Decision
+
+No debug id injection, and no parser of any kind. After a `.css.ts` has executed, the variable segment of the debug class names is filled in from the **export names**. This is a deliberate deviation from the official behavior: the official plugin also covers unexported local variables; in exchange, we get zero parsing dependencies.
+
+| identifiers | Approach |
+| --- | --- |
+| `short` (production default) | only wraps `setFileScope`; no parsing, no renaming |
+| `debug` (development default) | execute → rename by export name; no parsing |
+
+Rejected options: oxc-parser injects on the AST just like Babel, only implemented in Rust; swc wasm plugins are locked to the swc_core version built into Rspack; a native Rspack plugin (`createNativePlugin`) requires users to replace the whole `@rspack/binding`; writing our own napi package amounts to maintaining our own parser.
+
+### 4.2 How it works
+
+A VE identifier has the structure `[prefix__]<fileScopeHash><refCount>` (with a leading `_` when it starts with a digit), where fileScopeHash = `hash(packageName + filePath)`. So the hash segment of an identifier tells which file it belongs to.
+
+1. Every scoped module in the evaluation graph registers itself at its end: `import * as self from <self>; register(filePath, declaredNames, self)`. The registry lives inside the layer and is new for every execution. `declaredNames` takes the declaration order of `export const/let/function/class` with a regular expression; it is only an ordering hint, not parsing.
+2. The main loader walks the exports of each file and builds `old token → new token`:
+   - for a string, take the first token (VE puts the class itself first in a composed class name), strip the quotes for `fontFace`, and name it by its export path;
+   - for a recipe, read the arguments of `__recipe__` / `__function_serializer__`: base class `card_card`, variant `card_card_size_sm`, compound variant `card_card_compound_0`;
+   - when a debugId already exists: if it is a suffix of the export path (a styleVariants key, a recipe variant name), complete it to the full path; otherwise keep it (an explicit `style({}, 'custom')`, the contract path of createTheme `--color-brand__`);
+   - when one value has several export names, the one declared first wins (`export { root as alias }` is still named `root`).
+3. The replacement is applied to VE's structured CSS object (selectors, values, keys), `localClassNames`, the composed class lists and the export values, and **only then** handed to `transformCss` for escaping (review B4). CSS and JS use the same renaming result, so one side can never be escaped while the other is not.
+4. The mapping depends only on "the defining file's own exports", not on the entry it was evaluated from. The same dependency file evaluated from different entries yields the same CSS and the same request, so it can be deduplicated; the web and node environments match too.
+
+### 4.3 Spike measurements (dev, the `names-dev` case)
+
+| Code | Official (babel) | This design |
+| --- | --- | --- |
+| `export const root = style(...)` | `my_card_root__…` | `my_card_root__…` ✅ |
+| `export const [themeClass, vars] = createTheme(...)` | `theme_themeClass__…` | ✅ same, contract variable `--color-brand__…` kept |
+| `export const tone = styleVariants({ info })` | `my_card_tone_info__…` | ✅ |
+| `styleVariants({ '1/2': …, '0.5': … })` | `my_card_width_1\/2__…` (escaped) | `my_card_width_1_2__…`, `my_card_width_0_5__…` ⚠️ different but cleaner |
+| `export const accent = createVar()` | `--accent__…` | ✅ (also works when the hash starts with a letter) |
+| `keyframes` / `fontFace` | `my_card_spin__…` / `my_card_font__…` | ✅ |
+| `recipe` base class / variant / compound variant | `card_card__…` / `…_size_sm__…` / `…_compound_0__…` | ✅ |
+| `style({}, 'custom')` explicit debugId | `my_card_custom__…` | ✅ kept |
+| `export { root as alias }` | depends on the declaration | ✅ uses `root` |
+| unexported `const internal = style(...)` | `my_card_internal__…` | ⚠️ `my_card__…`, file name only |
+| `export default style(...)` | implementation-dependent | ⚠️ `my_card__…`, file name only |
+
+Fallback: if users report that local variable names matter, an optional `debugIds: 'ast'` can be added that lazy-loads oxc-parser as an optional peer, without affecting the default install size.
+
+## 5. Plugin API and Rsbuild integration
+
+```ts
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+pluginVanillaExtract({
+  // 'short' | 'debug' | ({ hash, debugId, filePath, packageName }) => string
+  identifiers?: IdentifierOption; // default dev: 'debug', prod: 'short'
+});
+```
+
+The first version exposes only `identifiers`. The `inline` option of the v1 draft (controlling which dependencies are externalized) is dropped: the review showed that "externalizing node_modules" loses CSS and breaks watching, so bundling by default is the only correct behavior. `include` / `exclude` and the like can be added when there is demand.
+
+Integration points:
+
+- `api.modifyRspackConfig`: inserts the plugin's rules (`enforce: 'pre'`, to get the TS source before swc), the layer-only pipeline and externals; computes `identifiers`, `outputCss` and the store key (`hash(rootPath + environment.name)`) per environment.
+- `api.onAfterCreateCompiler`: wraps all third-party rules in the layer isolation (§3). It must happen here, because some plugins insert rules only in `apply()`.
+- `api.modifyRsbuildConfig`: when `performance.buildCache` is enabled, writes the plugin version, the VE version and the plugin options into `cacheDigest`.
+- environments: when the target is `node` and `output.emitCss !== true`, no CSS imports are generated, only the exports are kept. Class names are deterministic hashes, so SSR and the client match.
+- `api.transform`: not used. It does not give the full control the `issuerLayer` branch needs, and the loader order has to fit the layer pipeline; a raw loader is more direct.
+- The package name is `rsbuild-plugin-vanilla-extract` (`@rsbuild/plugin-*` is reserved for official plugins).
+
+Dependencies:
+
+| Package | Role | Notes |
+| --- | --- | --- |
+| `@vanilla-extract/css` | peer | users install it anyway |
+| `@emotion/hash` `^0.9.0` | computes the fileScope hash (to tell which file a token belongs to when renaming) and generates aliases for serialized imports | ~10 KB, with no dependencies of its own; the same version range as `@vanilla-extract/css`, so package managers reuse one copy; the hash algorithm must match VE's, so we do not port it ourselves |
+
+Built-in replacements in the plugin (all in `docs/spike/plugin/`): `file-scope.mjs` replaces `addFileScope` (without mlly or dedent), `serialize.mjs` replaces `serializeVanillaModule` (without javascript-stringify; it covers the values VE allows, export reuse and topological ordering, and reports "Invalid export" for other types); CSS serialization keeps the official gzip + base64url scheme.
+
+## 6. Rstack ecosystem
+
+| Tool | How | Status |
+| --- | --- | --- |
+| Rsbuild / Rspress / Modern.js / storybook-rsbuild | used directly as an Rsbuild plugin | verified for Rsbuild, not verified for the others |
+| Rslib bundle mode | used directly | not verified |
+| Rslib bundleless | M3: each `.css.ts` emits `.css.js` + `.css`, matching the library output shape of `@vanilla-extract/rollup-plugin` | not started |
+| Rstest | Rstest consumes Rsbuild plugins, so tests get the real class names, replacing `@vanilla-extract/jest-transform` | not verified; it remains to confirm that `importModule` and the layer work under Rstest |
+
+## 7. Risks and open items
+
+1. **No `require` in `executeModule`**: externals of type `node-commonjs` / `commonjs` fail with `require is not defined` during evaluation; it is now injected through globalThis. This could be raised as a feature request with Rspack.
+2. **Request length**: in dev, the named module id carries the whole base64 CSS (the review measured 776 bytes of CSS repeated 5 times in the dev output). Production is fine after minification. A possible direction: content hash + in-memory Map + `VirtualModulesPlugin`, but the Map being empty on a persistent cache hit has to be handled.
+3. **Renaming depends on VE internals**: the identifier format, the `__recipe__` field and the `getDebugFileName` rules are not public API. The peer version range must be pinned, and the `names-dev` case must run on every VE upgrade.
+4. **Side effects of the layer isolation**: user-defined loaders do not run inside the layer. When a `.css.ts` imports files that need a loader, such as `.svg` components or yaml, they are treated as assets. A plain CSS side-effect import such as `import './reset.css'` in a `.css.ts` does not reach the output either (the official plugin behaves the same). This needs to be documented.
+5. **Multiple copies of `@vanilla-extract/css`**: externals are resolved from the project root. If a library and an app in a monorepo use two incompatible VE versions, the library's `style()` goes to the copy at the root. The official plugin has the same problem.
+6. **Not verified**: the actual effect of browser HMR (only the dev server rebuild and the CSS served were verified), Windows paths, Rslib, Rstest, Rspress.
+
+## 8. Review record
+
+Findings of the first adversarial review (a Fable subagent, with its experiment directories in the scratchpad) and how they were handled:
+
+| ID | Issue | Resolution |
+| --- | --- | --- |
+| B1 | Rspack panics with `"sideEffects": false` | the root cause was the old entry attached to the user file; it disappeared with the fixed entry; sideEffects rules added as a defense |
+| B2 | in watch mode, editing a `.css.ts` makes the rebuild fail with no way to recover | fixed entry `runtime/entry.js` |
+| B3 | plugin-react's react-refresh enters the layer | layer-only pipeline + isolation in `onAfterCreateCompiler` |
+| B4 | renaming on the CSS text makes CSS and JS class names inconsistent | renaming moved to the structured data, before `transformCss` |
+| M1 | externals break alias; the claim "same as the official plugin" was wrong | externalize only `@vanilla-extract/*` and Node built-in modules |
+| M2 | an externalized library executes only once, its CSS is lost, and its edits are not watched | same as above; libraries are bundled into the layer |
+| M3 | §7.3 was wrong (TLA does not interleave; bundling VE into the layer needs the node condition) | TLA gives an explicit error; VE stays externalized |
+| M4 | a circular reference through a barrel makes the entry file evaluate twice | with the fixed entry, a file has only one module |
+| M5 | an image above the inline limit breaks the web build | asset marker + restoration in the main compilation |
+| M6 | virtual CSS is swallowed by a `/node_modules/` cacheGroup | the real resource is now the scope's source file |
+| minor | createVar detection, explicit debugId, alias order, fontFace, cacheDigest | all fixed, see §4, §5 |
+
+## 9. Milestones
+
+- **M0 (done)** spike v2: `docs/spike/plugin/`, `docs/spike/verify.mjs` 53/53.
+- **M1** core plugin: turn the spike into a TypeScript package; write unit tests with Rstest (the serializer against the cases of the official `serializeVanillaModule`, the renaming against the cases of `babel-plugin-debug-ids`); move the `verify.mjs` scenarios to e2e; add Playwright to verify browser HMR; handle the request length.
+- **M2** Rstack verification: Rslib bundle mode, Rstest, Rspress, storybook-rsbuild, Windows CI.
+- **M3** Rslib bundleless, documentation site (Rspress), migration guide from webpack-plugin.
+- **Upstream**: require support in Rspack's `executeModule`; propose to vanilla-extract splitting a babel-free core out of integration.
