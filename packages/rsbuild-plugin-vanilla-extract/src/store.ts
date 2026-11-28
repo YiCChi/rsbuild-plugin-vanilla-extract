@@ -7,9 +7,13 @@ import type { IdentifierOption } from './types';
 
 export type VeRequire = (id: string) => unknown;
 
-/** One entry per environment, keyed by `hash(rootPath + environment name)`. */
+/** One entry per environment, keyed by `hash(rootPath + environment name + identifiers)`. */
 export interface EnvironmentStore {
   identifiers: IdentifierOption;
+  /** Project root (Rsbuild's rootPath). */
+  root: string;
+  /** Package name given to the project's style files (from `<root>/package.json`). */
+  packageName: string;
   /**
    * Loads `@vanilla-extract/css` (and its subpaths) and Node builtins, for the eval
    * layer and for the loader's own transformCss: one VE instance per environment.

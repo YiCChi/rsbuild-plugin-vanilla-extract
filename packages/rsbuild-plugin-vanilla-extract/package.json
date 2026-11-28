@@ -31,7 +31,7 @@
     "build": "rslib build",
     "dev": "rslib build --watch",
     "prepack": "rslib build",
-    "test": "rslib build && rstest run",
+    "test": "rstest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
