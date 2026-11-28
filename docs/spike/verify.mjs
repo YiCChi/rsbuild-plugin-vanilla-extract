@@ -3,12 +3,16 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const RSBUILD = path.join(here, 'node_modules/@rsbuild/core/bin/rsbuild.js');
 const WORK = path.join(here, '.verify');
 const results = [];
+// VE_PLUGIN=/abs/path/to/plugin/entry.js runs every case against another build of the plugin
+// (e.g. packages/rsbuild-plugin-vanilla-extract/dist/index.js). Default: the spike.
+const PLUGIN_ENTRY = process.env.VE_PLUGIN ? path.resolve(process.env.VE_PLUGIN) : path.join(here, 'plugin/index.mjs');
+const PLUGIN_IMPORT = process.env.VE_PLUGIN ? pathToFileURL(PLUGIN_ENTRY).href : '../../plugin/index.mjs';
 
 const check = (kase, name, ok, detail = '') => results.push({ kase, name, ok: Boolean(ok), detail: ok ? '' : String(detail).slice(0, 400) });
 
@@ -22,7 +26,7 @@ function write(dir, files) {
 }
 
 const CONFIG = (body = '{}', imports = '') => `import { defineConfig } from '@rsbuild/core';
-import { pluginVanillaExtract } from '../../plugin/index.mjs';
+import { pluginVanillaExtract } from ${JSON.stringify(PLUGIN_IMPORT)};
 ${imports}
 const extra = ${body};
 export default defineConfig({ output: { minify: false }, ...extra, plugins: [...(extra.plugins ?? []), pluginVanillaExtract(extra.ve)] });
@@ -113,7 +117,8 @@ const cases = {
     check('basic-prod', 'short ids, vars resolved', /\.[a-z0-9_]+ \{\n  --[a-z0-9_]+: hotpink/.test(c) && c.includes('margin: 3px'), c);
     check('basic-prod', 'recipe serialized via createRuntimeFn', js(dir).includes('createRuntimeFn'), '');
     check('basic-prod', 'theme rule emitted once (dedupe across importers)', count(c, 'hotpink') === 1, c);
-    const plugin = fs.readdirSync(path.join(here, 'plugin')).map((f) => f.endsWith('.mjs') ? fs.readFileSync(path.join(here, 'plugin', f), 'utf8') : '').join('');
+    const pluginDir = path.dirname(PLUGIN_ENTRY);
+    const plugin = fs.readdirSync(pluginDir).map((f) => /\.m?js$/.test(f) ? fs.readFileSync(path.join(pluginDir, f), 'utf8') : '').join('');
     check('basic-prod', 'plugin imports no @vanilla-extract/integration / babel / esbuild', !/integration|@babel|esbuild/.test(plugin.replace(/\/\/.*$/gm, '')), '');
   },
 
@@ -395,6 +400,76 @@ export const label = \`img:\${big}\`;
     check('ssr-environments', 'node bundle uses the same class name as web CSS', id && serverJs.includes(id), `id=${id}`);
     check('ssr-environments', 'node environment emits no CSS', !readAll(path.join(dir, 'dist/server'), '.css') && !/vanilla\.css/.test(serverJs), '');
   },
+
+  // A composition without own rules that is used in a selector keeps its class in the export,
+  // in web and node builds alike (review M1a #1).
+  async 'selector-composition'() {
+    const COMP = `import { style, globalStyle } from '@vanilla-extract/css';
+const a = style({ color: 'red' });
+export const usedInSelector = style([a]);
+globalStyle(\`\${usedInSelector} span\`, { color: 'green' });
+export const neverUsed = style([a]);
+`;
+    const dir = makeCase(
+      'selector-composition',
+      {
+        'src/comp.css.ts': COMP,
+        'src/index.ts': `import * as c from './comp.css';\nconsole.log(c);\n`,
+        'src/server.ts': `import { usedInSelector } from './comp.css';\nexport const cls = usedInSelector;\n`,
+      },
+      {
+        config: CONFIG(`{ environments: {
+          web: { source: { entry: { index: './src/index.ts' } } },
+          node: { source: { entry: { server: './src/server.ts' } }, output: { target: 'node', distPath: { root: 'dist/server' } } },
+        } }`),
+      },
+    );
+    const r = build(dir);
+    check('selector-composition', 'build passes', r.ok, r.log);
+    const used = css(dir).match(/\.([\w-]+) span \{/)?.[1];
+    check('selector-composition', 'web JS keeps the class the selector uses', used && js(dir, 'dist/static').includes(used), `used=${used}`);
+    check('selector-composition', 'node JS keeps it too', used && js(dir, 'dist/server').includes(used), `used=${used}`);
+    const d = build(dir, ['--mode', 'development']);
+    check('selector-composition', 'dev: used composition kept, unused one stripped', d.ok && /comp_usedInSelector__/.test(js(dir, 'dist/static')) && !/comp_neverUsed__/.test(js(dir, 'dist/static')), d.log);
+  },
+
+  // A workspace package (outside node_modules) whose style files use recipes and a
+  // @vanilla-extract/* package the app itself cannot resolve (review M1a #2).
+  async 'workspace-package'() {
+    const dir = makeCase('workspace-package', {
+      'packages/ui/package.json': JSON.stringify({ name: '@acme/ui', private: true, type: 'module', exports: { '.': './src/index.ts' } }),
+      'packages/ui/node_modules/@vanilla-extract/private-tokens/package.json': JSON.stringify({ name: '@vanilla-extract/private-tokens', type: 'module', exports: './index.js' }),
+      'packages/ui/node_modules/@vanilla-extract/private-tokens/index.js': `export const pad = 4;\n`,
+      'packages/ui/src/button.css.ts': `import { style } from '@vanilla-extract/css';
+import { recipe } from '@vanilla-extract/recipes';
+import { pad } from '@vanilla-extract/private-tokens';
+export const root = style({ color: 'rebeccapurple' });
+export const button = recipe({ base: { padding: pad }, variants: { size: { sm: { fontSize: 13 } } } });
+`,
+      'packages/ui/src/index.ts': `export { root, button } from './button.css';\n`,
+      'src/index.ts': `import { root, button } from '@acme/ui';\nconsole.log(root, button({ size: 'sm' }));\n`,
+    });
+    fs.mkdirSync(path.join(dir, 'node_modules/@acme'), { recursive: true });
+    fs.symlinkSync(path.join(dir, 'packages/ui'), path.join(dir, 'node_modules/@acme/ui'), 'dir');
+    const r = build(dir);
+    const c = css(dir);
+    check('workspace-package', 'build passes', r.ok, r.log);
+    check('workspace-package', 'package CSS present (recipes + package-local dependency)', /#639/.test(c) && /padding: 4px/.test(c) && /font-size: 13px/.test(c), c);
+    check('workspace-package', 'recipe runtime serialized', js(dir).includes('createRuntimeFn'), '');
+  },
+
+  // An ES module that mentions require( in a comment is still treated as ESM (review M1a #4).
+  async 'mixed-syntax'() {
+    const dir = makeCase('mixed-syntax', {
+      'src/mixed.css.ts': `import { style } from '@vanilla-extract/css';
+// Note: do not use require() in this file. exports.foo is not a thing here.
+export const box = style({ color: 'red' });
+`,
+      'src/index.ts': `import { box } from './mixed.css';\nconsole.log(box);\n`,
+    });
+    const r = build(dir, ['--mode', 'development']);
+    check('mixed-syntax', 'debug names survive (ESM footer)', r.ok && /\.mixed_box__\w+ \{/.test(css(dir)) && /mixed_box__/.test(js(dir)), r.log + css(dir));
+  },
 };
 
 const only = process.argv.slice(2);
@@ -406,6 +481,7 @@ for (const [name, fn] of Object.entries(cases)) {
     check(name, 'harness error', false, e.stack);
   }
 }
+console.log(`plugin: ${PLUGIN_ENTRY}\n`);
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed++;

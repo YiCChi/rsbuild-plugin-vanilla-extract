@@ -1,0 +1,24 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// Loaders and runtime files are handed to Rspack by absolute path. They are
+// resolved next to this module, so the same code works from `src/` (tests)
+// and from the bundleless `dist/` output. (`new URL('./x', import.meta.url)`
+// would be picked up by Rspack as an asset reference when building `dist/`.)
+const here = path.dirname(fileURLToPath(import.meta.url));
+const resolveHere = (relative: string): string => path.join(here, relative);
+
+export const PLUGIN_NAME = 'rsbuild:vanilla-extract';
+export const LAYER = 'vanilla-extract';
+export const RUNTIME_DIR: string = resolveHere('./runtime');
+export const ENTRY: string = resolveHere('./runtime/entry.js');
+export const REGISTRY: string = resolveHere('./runtime/registry.js');
+export const COLLECTOR: string = resolveHere('./runtime/collector.js');
+export const LOADER: string = resolveHere('./loader.js');
+export const CSS_LOADER: string = resolveHere('./css-loader.js');
+// Per-environment state shared between the Node side and code executed by importModule.
+export const STORE_NAME = '__RSBUILD_VANILLA_EXTRACT__';
+export const STORE = `globalThis.${STORE_NAME}`;
+export const CSS_TS: RegExp = /\.css\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/;
+export const JS: RegExp = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/;
+export const VIRTUAL_CSS: RegExp = /\.vanilla\.css$/;
