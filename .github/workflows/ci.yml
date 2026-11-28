@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # engines (plugin, and Rsbuild 2.3.5 itself): ^20.19.0 || >=22.12.0.
+        # The floor of each range, plus the latest LTS.
+        node: ["20.19.0", "22.12.0", "lts/*"]
+    steps:
+      - uses: actions/checkout@v4
+
+      # Version from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # Chromium for the browser HMR tests (tests/e2e/tests/hmr.test.ts). With CI set,
+      # those tests fail instead of skipping when the browser cannot start. Browsers are
+      # cached per Playwright version; the system libraries are installed every time.
+      - id: playwright
+        run: echo "version=$(pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
+      - if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install --with-deps chromium
+      - if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install-deps chromium
+
+      - run: pnpm lint
+
+      # Builds the plugin once, then runs the unit tests and tests/e2e against dist/.
+      - run: pnpm test
+
+      # The published tarball: exports, files and types resolve (publint, strict).
+      - run: pnpm lint:package

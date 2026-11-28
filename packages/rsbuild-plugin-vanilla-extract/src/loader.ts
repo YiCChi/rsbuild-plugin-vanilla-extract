@@ -1,12 +1,12 @@
-import fs from 'node:fs';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import type { Rspack } from '@rsbuild/core';
-import { COLLECTOR, CSS_LOADER, ENTRY, LAYER, REGISTRY, STORE } from './constants';
+import { COLLECTOR, ENTRY, REGISTRY, STORE } from './constants';
+import { cssHash, cssRequest } from './css-loader';
+import { cssStore } from './css-store';
+import { ASSET_RE, assetMarker, type Evaluated, evaluateStyleFile, fromHex, toPosix } from './evaluate';
 import { addFileScope, declaredExportNames } from './file-scope';
-import { type EvalResult, processEvalResult, type VanillaCssApi } from './process';
 import { type StringMapper, serializeVanillaModule } from './serialize';
-import { type EnvironmentStore, getEnvironmentStore } from './store';
+import { getEnvironmentStore } from './store';
 
 interface BaseOptions {
   /** Store key of the current environment. */
@@ -20,16 +20,6 @@ export type MainOptions = BaseOptions & { mode: 'main'; outputCss: boolean };
 export type LoaderOptions = (BaseOptions & { mode: 'runtime' | 'asset' }) | ScopedOptions | MainOptions;
 
 type Context = Rspack.LoaderContext<LoaderOptions>;
-
-const toPosix = (p: string) => p.split(path.sep).join('/');
-const ASSET_RE = /__ve_asset_([0-9a-f]+)_/g;
-const assetMarker = (abs: string) => `__ve_asset_${Buffer.from(abs).toString('hex')}_`;
-const fromHex = (h: string) => Buffer.from(h, 'hex').toString();
-
-// Same scheme as @vanilla-extract/integration: gzip above 1000 bytes, '#' flag.
-export function serializeCss(css: string): string {
-  return css.length > 1000 ? `#${zlib.gzipSync(css).toString('base64url')}` : Buffer.from(css).toString('base64url');
-}
 
 export default function loader(this: Context, source: string): void {
   const opts = this.getOptions();
@@ -98,65 +88,36 @@ function scoped(ctx: Context, source: string, { root, packageName, debug }: Scop
   });
 }
 
-function friendlyError(err: unknown, file: string): unknown {
-  const msg = String((err as Error | undefined)?.message ?? err);
-  if (/await is only valid|top-level await|Top-level await/i.test(msg)) {
-    return new Error(
-      `[vanilla-extract] Top-level await is not supported in .css.ts files (${file}). Move the async work out of the style file.`,
-      { cause: err },
-    );
-  }
-  return err;
-}
-
-/** `@vanilla-extract/css` as seen by the eval layer: same `require`, same instance. */
-function loadVanillaCss(store: EnvironmentStore): VanillaCssApi {
-  const { transformCss } = store.require('@vanilla-extract/css/transformCss') as Pick<VanillaCssApi, 'transformCss'>;
-  const { setAdapter, removeAdapter } = store.require('@vanilla-extract/css/adapter') as Omit<
-    VanillaCssApi,
-    'transformCss'
-  >;
-  return { transformCss, setAdapter, removeAdapter };
-}
-
 async function main(ctx: Context, { key, root, packageName, outputCss }: MainOptions): Promise<string> {
   const file = ctx.resourcePath;
   const store = getEnvironmentStore(key);
-  let result: EvalResult;
+  let evaluated: Evaluated;
   try {
-    result = await ctx.importModule<EvalResult>(`${ENTRY}?ve-entry&file=${encodeURIComponent(file)}`, {
-      layer: LAYER,
-    });
+    evaluated = await evaluateStyleFile(ctx, file, store);
   } catch (err) {
-    throw friendlyError(err, file);
+    // A module of the eval layer failed to build (e.g. a syntax error in this file or in
+    // one it imports). Rspack reports that failure itself, for the module in the main
+    // graph and for its eval-layer copy, and fails the build; failing here as well only
+    // repeats it once per style file that imports the broken one. Emit code that throws
+    // if it ever runs, and rebuild next time: importModule recorded no dependencies.
+    if ((err as Error | undefined)?.name !== 'ModuleBuildError') throw err;
+    ctx.cacheable(false);
+    const rel = toPosix(path.relative(root, file));
+    return `throw new Error(${JSON.stringify(`[vanilla-extract] ${rel} was not evaluated: a module it imports failed to build.`)});`;
   }
+  const { result, rename, scopes, unusedCompositionRegex } = evaluated;
 
-  const { rename, scopes, unusedCompositionRegex } = processEvalResult({
-    result,
-    identifiers: store.identifiers,
-    packageName,
-    ve: loadVanillaCss(store),
-    rewriteCss: (s, fileScope) => {
-      const dir = path.dirname(path.resolve(root, fileScope.filePath));
-      return s.replace(ASSET_RE, (_, h: string) => {
-        const rel = toPosix(path.relative(dir, fromHex(h)));
-        return rel.startsWith('.') ? rel : `./${rel}`;
-      });
-    },
-  });
-
+  // One import per file scope. The request names the CSS by hash; the CSS itself goes
+  // to the compiler's CSS store, where the virtual CSS module reads it (css-loader.ts, design §7.2).
   const cssImports: string[] = [];
   if (outputCss) {
+    const stored = cssStore(ctx._compiler);
     for (const { fileScope, css } of scopes) {
-      const scopeFile = path.resolve(root, fileScope.filePath);
-      // Real resource = the scope's own source file: every importer then produces the same
-      // request (dedupe), and chunking / cacheGroups / url() see that file, not a plugin file (review M5, M6).
-      const resource = fs.existsSync(scopeFile) ? scopeFile : file;
-      const request = `${scopeFile}.vanilla.css!=!${CSS_LOADER}?source=${serializeCss(css)}!${resource}`;
-      cssImports.push(`import ${JSON.stringify(request)};`);
+      const hash = cssHash(css);
+      stored.set(hash, css);
+      cssImports.push(`import ${JSON.stringify(cssRequest({ key, root, packageName, fileScope, file, hash }))};`);
     }
   }
-
   const assetImports = new Map<string, string>();
   const mapString: StringMapper = (s) => {
     if (!ASSET_RE.test(s)) return s;

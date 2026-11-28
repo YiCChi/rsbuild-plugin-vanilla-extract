@@ -10,8 +10,8 @@ Derived parts:
 
 - `src/serialize.ts`: port of `serializeVanillaModule` (`packages/integration/src/processVanillaFile.ts`).
 - `src/file-scope.ts`: port of `addFileScope` (`packages/integration/src/addFileScope.ts`).
-- `src/process.ts`, `src/loader.ts`: CSS grouping by file scope, unused-composition handling and the
-  CSS serialization scheme of `processVanillaFile` / `serializeCss` (`packages/integration/src`).
+- `src/process.ts`, `src/loader.ts`: CSS grouping by file scope and unused-composition handling of
+  `processVanillaFile` (`packages/integration/src`).
 - `src/rename.ts`: `debugFileName`, a copy of `getDebugFileName` (`packages/css/src/getDebugFileName.ts`).
 - Tests marked `[upstream]` and the tests citing an upstream file are adapted from the vanilla-extract test suite.
 

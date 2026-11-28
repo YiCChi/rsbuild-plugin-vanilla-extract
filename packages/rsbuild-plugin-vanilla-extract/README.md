@@ -99,9 +99,77 @@ as an asset URL), not by your loaders or other plugins' rules. As a result:
 
 Top-level `await` is not supported in `.css.ts` files.
 
+## How the CSS reaches Rsbuild
+
+Each file scope's CSS becomes a virtual module that Rsbuild's CSS pipeline
+(Lightning CSS, extraction, HMR) handles like any `.css` file:
+
+```
+<scope file>.vanilla.css!=!<plugin>/css-loader.js?key=<environment>&hash=<CSS hash>!<scope file>
+```
+
+The request names the CSS by a 96-bit content hash. The CSS itself stays in
+memory, written by the loader of the style file before it returns the import and
+read back by the virtual module. If a new process restored the style module from
+the persistent cache (`performance.buildCache`) while the virtual module has to
+rebuild, the virtual module evaluates the style file again instead. Because the
+hash is part of the request, a cached virtual module is only reused for the same
+CSS, whichever side came from the cache.
+
+The in-memory CSS is kept per compiler and pruned after every successful
+compilation to the entries that compilation's virtual modules name, so it holds
+one CSS text per file scope however long a dev session runs. (In watch mode,
+Rspack rebuilds the previous compilation's virtual modules before the style
+modules, without `importModule`, so those entries must outlive the compilation
+that wrote them; a failed compilation prunes nothing.)
+
+Earlier versions put the whole CSS (base64, gzip above 1000 bytes) in the
+request, as the official plugins do. Development builds name modules after their
+request, so the CSS was repeated in every reference to the module. On a design
+system fixture (7 style files, 12.3 kB of CSS; `tests/e2e`), development JS went
+from 115.4 kB, 22 kB of it in 21 copies of the CSS, to 79.2 kB.
+
+Two alternatives were rejected:
+
+- A stable request (no hash) whose module evaluates its style file itself would
+  turn style-only edits into CSS-only updates. In watch mode, Rspack rebuilds the
+  module extracted by CssExtractRspackPlugin before the rest of the compilation,
+  where `importModule` is not available ("Module executor stopped").
+- A stable request reading the CSS from memory or from a file on disk can serve
+  stale CSS: a module restored from the persistent cache, or rebuilt ahead of the
+  style file, does not see the new content.
+
+### HMR
+
+A change to the CSS changes the hash, so the style module's code changes too
+and the update goes through JavaScript HMR: React Fast Refresh handles it, plain
+DOM code needs `import.meta.webpackHot.accept()` in the importing module (or the
+page reloads). The browser tests in `tests/e2e` cover both, with and without a
+`splitChunks` vendors group.
+
+Because the request changes, every style edit replaces the virtual CSS module
+(the old one is removed, a new one added) instead of updating it in place. With
+Rspack 2.3.4 this has two visible effects in development:
+
+- CssExtractRspackPlugin's hot code for the removed module reloads all
+  stylesheets ("[HMR] Reload all CSS"): 50 ms after each style edit, every
+  `<link rel="stylesheet">` of the page is fetched again, not only the one that
+  changed.
+- If the next update arrives within those 50 ms (saving again right after the
+  page updated, a formatter that writes the file twice, a branch switch that
+  touches several style files), that reload replaces the stylesheet the new
+  update is about to enable, the update fails with `TypeError: Cannot set
+  properties of null (setting 'disabled')` and the page reloads in full. Edits
+  a person makes one at a time do not hit it.
+
+`@vanilla-extract/webpack-plugin` on Rsbuild has the same behavior (its virtual
+CSS request also changes with the CSS); plain `.css` files do not, since their
+module stays the same. The cause is in Rspack's CSS HMR runtime; a report is
+drafted in `docs/upstream/rspack-css-hmr-race.md` of this repository.
+
 ## Credits
 
 Parts of this plugin are ported from [vanilla-extract](https://github.com/vanilla-extract-css/vanilla-extract)
-(MIT, Copyright (c) 2021 SEEK): the module serializer, `addFileScope`, the CSS
-serialization scheme and `getDebugFileName`. See
+(MIT, Copyright (c) 2021 SEEK): the module serializer, `addFileScope`, the
+grouping of CSS by file scope and `getDebugFileName`. See
 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).

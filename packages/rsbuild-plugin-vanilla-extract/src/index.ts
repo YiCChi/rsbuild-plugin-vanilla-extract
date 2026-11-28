@@ -4,6 +4,7 @@ import path from 'node:path';
 import hash from '@emotion/hash';
 import type { RsbuildPlugin, Rspack } from '@rsbuild/core';
 import { CSS_TS, JS, LAYER, LOADER, PLUGIN_NAME, RUNTIME_DIR, STORE, VIRTUAL_CSS } from './constants';
+import { cssStorePlugin } from './css-store';
 import type { LoaderOptions } from './loader';
 import { environmentStores, resolveVanillaExtract } from './store';
 import type { IdentifierOption } from './types';
@@ -29,6 +30,10 @@ function readPackageName(root: string): string {
   }
 }
 
+/** Deterministic text of plugin options (functions by their source). */
+const serializeOptions = (value: unknown): string =>
+  JSON.stringify(value, (_, v) => (typeof v === 'function' ? v.toString() : v)) ?? '';
+
 type LoaderMode = LoaderOptions['mode'];
 type ExternalsFunction = Extract<Rspack.ExternalItem, (...args: never[]) => unknown>;
 
@@ -52,16 +57,21 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
         const digest = [
           `rsbuild-plugin-vanilla-extract@${__PLUGIN_VERSION__}`,
           `@vanilla-extract/css@${veVersion}`,
-          JSON.stringify(options, (_, v) => (typeof v === 'function' ? v.toString() : v)),
+          serializeOptions(options),
         ];
         const base = bc === true ? {} : bc;
         config.performance.buildCache = { ...base, cacheDigest: [...(base.cacheDigest ?? []), ...digest] };
       });
 
       api.modifyRspackConfig((config, { isProd, environment }) => {
-        const key = hash(`${root}\0${environment.name}`);
         const identifiers = options.identifiers ?? (isProd ? 'short' : 'debug');
-        store[key] = { identifiers, require: veRequire };
+        // The key ends up in generated code, so it must be the same on every run (persistent
+        // cache). It includes the identifiers so that two Rsbuild instances on the same root
+        // and environment name with different settings do not share a store entry.
+        const key = hash(`${root}\0${environment.name}\0${serializeOptions(identifiers)}`);
+        store[key] = { identifiers, root, packageName, require: veRequire };
+        config.plugins ??= [];
+        config.plugins.push(cssStorePlugin(environment.name));
         // Same rule as Rsbuild's CSS pipeline (`emitCss ?? target === 'web'`): no CSS for
         // node / web-worker targets unless output.emitCss says so.
         const { target, emitCss } = environment.config.output;

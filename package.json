@@ -4,12 +4,14 @@
   "type": "module",
   "scripts": {
     "build": "pnpm -r run build",
-    "test": "pnpm -r run test",
+    "test": "pnpm -r run build && pnpm -r run test",
     "lint": "biome check . && pnpm -r run typecheck",
+    "lint:package": "rm -rf .pack && pnpm --filter rsbuild-plugin-vanilla-extract pack --pack-destination .pack && publint run --strict .pack/*.tgz",
     "format": "biome format --write ."
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.9"
+    "@biomejs/biome": "^2.6.9",
+    "publint": "^0.3.25"
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
