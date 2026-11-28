@@ -1,0 +1,53 @@
+{
+  "name": "rsbuild-plugin-vanilla-extract",
+  "version": "0.0.0",
+  "description": "vanilla-extract for Rsbuild, evaluated with Rspack importModule. No Babel, no esbuild.",
+  "keywords": [
+    "rsbuild",
+    "rsbuild-plugin",
+    "rspack",
+    "vanilla-extract",
+    "css-in-js"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "scripts": {
+    "build": "rslib build",
+    "dev": "rslib build --watch",
+    "prepack": "rslib build",
+    "test": "rslib build && rstest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@emotion/hash": "^0.9.1"
+  },
+  "peerDependencies": {
+    "@rsbuild/core": "^2.3.0",
+    "@vanilla-extract/css": "^1.21.0"
+  },
+  "devDependencies": {
+    "@rsbuild/core": "2.3.5",
+    "@rslib/core": "^1.1.0",
+    "@rstest/core": "^0.12.6",
+    "@types/node": "^24.0.0",
+    "@vanilla-extract/css": "1.21.3",
+    "@vanilla-extract/recipes": "0.5.7",
+    "typescript": "^6.0.3"
+  }
+}
