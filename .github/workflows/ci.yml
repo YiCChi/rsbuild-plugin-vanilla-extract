@@ -57,8 +57,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # engines (plugin): >=22.22.0. Every Node release line that is not end-of-life, the
-        # oldest at the floor of `engines` (exact), the others at their latest release.
+        # Every Node release line that is not end-of-life, the oldest at the floor of the
+        # plugin's `engines` (exact, checked by tests/release), the others at their latest
+        # release.
         node-version: ['22.22.0', 24, 26]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -160,12 +161,12 @@ jobs:
       # The published tarball, packed on Windows (scripts/lint-package.mjs).
       - run: pnpm lint:package
 
-  # The plugin is tested against the versions in the lockfile, but its peer ranges are
-  # open (`@rsbuild/core ^2.3.0`, `@vanilla-extract/css ^1.21.0`) and it relies on
-  # internals of both (docs/design.md, "Known limits"). Pack it and build a real
-  # consumer on the lowest version each range allows and on the latest release, so that
-  # the ranges stay honest and a release that breaks the plugin shows up here (weekly at
-  # the latest).
+  # The plugin is tested against the versions in the lockfile, but its peer ranges
+  # (`@rsbuild/core`, `@vanilla-extract/css`) are open and it relies on internals of both
+  # (docs/design.md, "Known limits"). Pack it and build a real consumer on the lowest
+  # version each range allows and on the latest release, so that the ranges stay honest
+  # and a release that breaks the plugin shows up here (weekly at the latest).
+  # tests/release/repo-contract.test.mjs checks that the lows are the floors of the ranges.
   compat:
     name: Compat (Rsbuild ${{ matrix.rsbuild }}, vanilla-extract ${{ matrix.vanilla-extract }})
     runs-on: ubuntu-latest

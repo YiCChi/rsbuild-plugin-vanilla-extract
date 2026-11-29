@@ -1,0 +1,277 @@
+// Facts that the repository states in more than one place, checked against their source:
+// the version floors of the plugin's manifest against the CI matrices and the docs, the
+// release workflow against scripts/release.mjs, the action pins against the convention of
+// .github/dependabot.yml, and the suites that the Windows job runs. The workflows are read
+// with line scans, not a YAML parser: they only need to keep the layout they have.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { COMMANDS, RELEASE_FIELDS, STATUS_OUTPUTS } from '../../scripts/release.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const WORKFLOWS = '.github/workflows';
+
+const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8').replace(/\r\n/g, '\n');
+const readJson = (file) => JSON.parse(read(file));
+
+const PLUGIN = readJson('packages/rsbuild-plugin-vanilla-extract/package.json');
+const CI = read(`${WORKFLOWS}/ci.yml`);
+const workflows = fs
+  .readdirSync(path.join(ROOT, WORKFLOWS))
+  .filter((f) => /\.ya?ml$/.test(f))
+  .map((f) => ({ file: `${WORKFLOWS}/${f}`, text: read(`${WORKFLOWS}/${f}`) }));
+
+/** The lowest version a range allows: `>=1.2.3`, `^1.2.3`, `~1.2.3` or `1.2.3`. */
+function floor(range) {
+  const m = /^(?:>=|\^|~)?\s*(\d+\.\d+\.\d+)$/.exec(range.trim());
+  assert.ok(m, `unsupported range ${JSON.stringify(range)}: this test reads >=x.y.z, ^x.y.z, ~x.y.z or x.y.z`);
+  return m[1];
+}
+
+const major = (version) => version.split('.')[0];
+
+/** A one-line flow list `key: [a, 'b', 3]` of a YAML file, as strings. */
+function flowList(text, key, file) {
+  const m = new RegExp(`^\\s*${key}:\\s*\\[(.*)\\]\\s*$`, 'm').exec(text);
+  assert.ok(m, `${file}: no one-line list \`${key}: [...]\``);
+  return m[1].split(',').map((v) => v.trim().replace(/^(['"])(.*)\1$/, '$2'));
+}
+
+/** The jobs of a workflow: id -> the lines of its block (keys at two spaces under `jobs:`). */
+function jobs(text) {
+  const lines = text.split('\n');
+  const start = lines.indexOf('jobs:');
+  assert.notEqual(start, -1, 'no top-level `jobs:`');
+  const result = new Map();
+  let current;
+  for (const line of lines.slice(start + 1)) {
+    if (/^\S/.test(line)) break;
+    const m = /^ {2}([\w-]+):\s*$/.exec(line);
+    if (m) result.set((current = m[1]), []);
+    else if (current) result.get(current).push(line);
+  }
+  return result;
+}
+
+/** The keys of a top-level mapping of a workflow (`on:`). */
+function topLevelKeys(text, key) {
+  const lines = text.split('\n');
+  const start = lines.indexOf(`${key}:`);
+  assert.notEqual(start, -1, `no top-level \`${key}:\``);
+  const keys = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^\S/.test(line)) break;
+    const m = /^ {2}([\w-]+):/.exec(line);
+    if (m) keys.push(m[1]);
+  }
+  return keys;
+}
+
+/** The workspace packages (the `packages:` globs of pnpm-workspace.yaml), with their manifest. */
+function workspacePackages() {
+  const text = read('pnpm-workspace.yaml');
+  const block = /^packages:\n((?: {2}- .*\n)+)/m.exec(text);
+  assert.ok(block, 'pnpm-workspace.yaml: no `packages:` list');
+  const globs = block[1].split('\n').filter(Boolean);
+  return globs.flatMap((line) => {
+    const glob = line.replace(/^ {2}- /, '').replace(/^(['"])(.*)\1$/, '$2');
+    assert.match(glob, /^[\w.-]+(?:\/[\w.-]+)*(?:\/\*)?$/, `pnpm-workspace.yaml: unsupported glob ${glob}`);
+    const dirs = glob.endsWith('/*')
+      ? fs
+          .readdirSync(path.join(ROOT, glob.slice(0, -2)), { withFileTypes: true })
+          .filter((d) => d.isDirectory())
+          .map((d) => `${glob.slice(0, -2)}/${d.name}`)
+      : [glob];
+    return dirs
+      .filter((dir) => fs.existsSync(path.join(ROOT, dir, 'package.json')))
+      .map((dir) => ({ dir, manifest: readJson(`${dir}/package.json`) }));
+  });
+}
+
+describe('version floors', () => {
+  const engines = PLUGIN.engines.node;
+  const nodeFloor = floor(engines);
+
+  test('the Node matrix of CI starts at the floor of `engines`, and @types/node is its major', () => {
+    const matrix = flowList(CI, 'node-version', 'ci.yml');
+    assert.equal(matrix[0], nodeFloor, `ci.yml: the first node-version is ${matrix[0]}, engines.node is ${engines}`);
+    const types = /^\s*'@types\/node':\s*['"]?([\d.]+)/m.exec(read('pnpm-workspace.yaml'));
+    assert.ok(types, 'pnpm-workspace.yaml: no `@types/node` catalog entry');
+    assert.equal(
+      major(types[1]),
+      major(nodeFloor),
+      `pnpm-workspace.yaml: @types/node ${types[1]} is not the major of engines.node (${engines})`,
+    );
+  });
+
+  test('the compat matrix of CI starts at the floors of the peer ranges', () => {
+    const peers = PLUGIN.peerDependencies;
+    for (const [key, peer] of [
+      ['rsbuild', '@rsbuild/core'],
+      ['vanilla-extract', '@vanilla-extract/css'],
+    ]) {
+      const low = flowList(CI, key, 'ci.yml')[0];
+      assert.equal(low, floor(peers[peer]), `ci.yml: compat ${key} starts at ${low}, the peer range is ${peers[peer]}`);
+    }
+  });
+
+  test('the `check:compat` examples use the floors of the peer ranges', () => {
+    const lows = [
+      floor(PLUGIN.peerDependencies['@rsbuild/core']),
+      floor(PLUGIN.peerDependencies['@vanilla-extract/css']),
+    ];
+    for (const file of ['README.md', 'scripts/check-compat.mjs']) {
+      const examples = [...read(file).matchAll(/pnpm check:compat (\d[\w.-]*) (\d[\w.-]*)/g)];
+      assert.ok(examples.length, `${file}: no \`pnpm check:compat <rsbuild> <vanilla-extract>\` example`);
+      for (const m of examples) {
+        assert.deepEqual(
+          [m[1], m[2]],
+          lows,
+          `${file}: \`${m[0]}\`, the floors of the peer ranges are ${lows.join(' ')}`,
+        );
+      }
+    }
+  });
+
+  test('the READMEs state `engines` and the peer ranges', () => {
+    const root = /The plugin itself supports Node\.js `([^`]+)`\./.exec(read('README.md'));
+    assert.ok(root, 'README.md: no sentence "The plugin itself supports Node.js `<range>`."');
+    assert.equal(root[1], engines, `README.md: Node.js ${root[1]}, engines.node is ${engines}`);
+
+    const file = 'packages/rsbuild-plugin-vanilla-extract/README.md';
+    const pkg = /Requires `@rsbuild\/core` `([^`]+)`, `@vanilla-extract\/css` `([^`]+)` and Node\.js `([^`]+)`\./.exec(
+      read(file),
+    );
+    assert.ok(
+      pkg,
+      `${file}: no sentence "Requires \`@rsbuild/core\` ..., \`@vanilla-extract/css\` ... and Node.js ..."`,
+    );
+    assert.deepEqual(
+      pkg.slice(1),
+      [PLUGIN.peerDependencies['@rsbuild/core'], PLUGIN.peerDependencies['@vanilla-extract/css'], engines],
+      `${file}: the requirements differ from package.json`,
+    );
+  });
+});
+
+describe('workflows', () => {
+  test('release.yml reads only the outputs that `release.mjs status` sets', () => {
+    const text = read(`${WORKFLOWS}/release.yml`);
+    const used = [...text.matchAll(/\b(?:needs|steps)\.status\.outputs\.([\w-]+)/g)].map((m) => m[1]);
+    assert.ok(used.length, 'release.yml: no `status` outputs found');
+    const unknown = [...new Set(used)].filter((k) => !STATUS_OUTPUTS.includes(k));
+    assert.deepEqual(
+      unknown,
+      [],
+      `release.yml reads outputs that status() does not set (${STATUS_OUTPUTS.join(', ')})`,
+    );
+  });
+
+  test('the workflows run only commands that release.mjs has', () => {
+    const calls = workflows.flatMap(({ file, text }) =>
+      [...text.matchAll(/node scripts\/release\.mjs ([\w-]+)/g)].map((m) => ({ file, command: m[1] })),
+    );
+    assert.ok(calls.length, 'no `node scripts/release.mjs <command>` in the workflows');
+    const unknown = calls.filter((c) => !Object.hasOwn(COMMANDS, c.command)).map((c) => `${c.file}: ${c.command}`);
+    assert.deepEqual(unknown, [], `unknown commands (release.mjs has ${Object.keys(COMMANDS).join(', ')})`);
+  });
+
+  test('ci.yml can be dispatched (release.mjs prepare starts it on the release branch)', () => {
+    assert.ok(topLevelKeys(CI, 'on').includes('workflow_dispatch'), 'ci.yml: no `workflow_dispatch` trigger');
+  });
+
+  test('the `CI` job needs every other job of ci.yml', () => {
+    const all = jobs(CI);
+    const ci = all.get('ci');
+    assert.ok(ci, 'ci.yml: no `ci` job');
+    assert.ok(ci.includes('    name: CI'), 'ci.yml: the `ci` job is not named `CI` (the required check)');
+    assert.ok(ci.includes('    if: always()'), 'ci.yml: the `ci` job does not run with `if: always()`');
+    const needs = flowList(ci.join('\n'), 'needs', 'ci.yml (ci job)');
+    const others = [...all.keys()].filter((id) => id !== 'ci');
+    assert.deepEqual(needs.toSorted(), others.toSorted(), 'ci.yml: `ci.needs` is not the list of the other jobs');
+  });
+
+  test('actions are pinned to a commit, with the version as a comment', () => {
+    const pin = /^[\w.-]+\/[\w.-]+(?:\/[\w.-]+)*@[0-9a-f]{40} # v\d+(?:\.\d+){0,2}$/;
+    const bad = workflows.flatMap(({ file, text }) =>
+      text
+        .split('\n')
+        .map((line, i) => ({ line: i + 1, uses: /^\s*(?:- )?uses:\s*(.*?)\s*$/.exec(line)?.[1] }))
+        .filter((u) => u.uses !== undefined && !pin.test(u.uses))
+        .map((u) => `${file}:${u.line}: ${u.uses}`),
+    );
+    assert.deepEqual(bad, [], 'expected `uses: owner/repo[/path]@<40 hex sha> # v<version>` (.github/dependabot.yml)');
+  });
+
+  // Suites that do not run on Windows, and why.
+  const NOT_ON_WINDOWS = {
+    '@rsbuild-plugin-vanilla-extract/release':
+      'scripts/release.mjs runs only in the release workflow, on Linux; the contract checks read files',
+  };
+
+  test('the Windows job runs every test suite, or the suite is listed here', () => {
+    const windows = jobs(CI).get('windows');
+    assert.ok(windows, 'ci.yml: no `windows` job');
+    const runs = windows.join('\n');
+    const suites = workspacePackages().filter((p) => p.manifest.scripts?.test);
+    for (const name of Object.keys(NOT_ON_WINDOWS)) {
+      assert.ok(
+        suites.some((p) => p.manifest.name === name),
+        `NOT_ON_WINDOWS lists ${name}, which is no workspace package with a test script`,
+      );
+    }
+    const missing = suites
+      .map((p) => p.manifest.name)
+      .filter((name) => !Object.hasOwn(NOT_ON_WINDOWS, name) && !runs.includes(`pnpm --filter ${name} test`));
+    assert.deepEqual(missing, [], 'not tested in the Windows job of ci.yml: add a step, or list it in NOT_ON_WINDOWS');
+  });
+});
+
+describe('CONTRIBUTING.md', () => {
+  const text = read('CONTRIBUTING.md');
+  const headings = text
+    .replace(/^```[\s\S]*?^```$/gm, '')
+    .split('\n')
+    .map((l) => /^#{1,6}\s+(.+?)\s*$/.exec(l)?.[1])
+    .filter(Boolean);
+
+  test('the sections release.mjs refers to exist', () => {
+    const refs = [...read('scripts/release.mjs').matchAll(/CONTRIBUTING\.md, "([^"]+)"/g)].map((m) => m[1]);
+    assert.ok(refs.length, 'scripts/release.mjs: no (CONTRIBUTING.md, "<section>") reference');
+    const missing = [...new Set(refs)].filter((r) => !headings.includes(r));
+    assert.deepEqual(missing, [], `no such heading in CONTRIBUTING.md (it has: ${headings.join(', ')})`);
+  });
+
+  test('it names every manifest field that needs a change intent (RELEASE_FIELDS)', () => {
+    const missing = RELEASE_FIELDS.filter((f) => !text.includes(`\`${f}\``));
+    assert.deepEqual(missing, [], 'CONTRIBUTING.md, "Change intents": fields of RELEASE_FIELDS not listed');
+  });
+});
+
+test('no tracked text file contains CJK characters', () => {
+  const git = spawnSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' });
+  assert.equal(git.status, 0, git.stderr);
+  // Han, kana, Hangul, CJK punctuation (U+3000-303F) and fullwidth forms (U+FF00-FFEF). The
+  // ranges are built from code points: the formatter would write them out as characters.
+  const [a, b, c, d] = [0x3000, 0x303f, 0xff00, 0xffef].map((x) => String.fromCodePoint(x));
+  const cjk = new RegExp(
+    `[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}${a}-${b}${c}-${d}]`,
+    'u',
+  );
+  const offending = [];
+  for (const file of git.stdout.split('\0').filter(Boolean)) {
+    if (file.startsWith('tests/conformance/upstream/')) continue;
+    const abs = path.join(ROOT, file);
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
+    const bytes = fs.readFileSync(abs);
+    if (bytes.subarray(0, 8000).includes(0)) continue;
+    const lines = bytes.toString('utf8').split('\n');
+    const hit = lines.findIndex((l) => cjk.test(l));
+    if (hit !== -1) offending.push(`${file}:${hit + 1}`);
+  }
+  assert.deepEqual(offending, [], 'CJK characters in tracked files (the repository is English only)');
+});
