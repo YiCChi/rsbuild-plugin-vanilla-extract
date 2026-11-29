@@ -47,8 +47,10 @@ The browser tests need Chromium:
 it they skip on a local machine; with `CI` set they fail.
 
 CI (`.github/workflows/ci.yml`) runs the format check, lint, typecheck, tests and
-`lint:package` on Linux (Node 22, 24, 26) and Windows, and `check:compat` on the lowest and
-latest `@rsbuild/core` and `@vanilla-extract/css`. It also runs once a week.
+`lint:package` on Linux and Windows; on Linux with every Node.js release line that is not
+end-of-life, the oldest at the floor of `engines`. `check:compat` runs on the lowest and
+latest `@rsbuild/core` and `@vanilla-extract/css`. CI also runs once a week. Its last job,
+`CI`, passes when all the others pass; branch protection requires it.
 
 ## Docs
 
