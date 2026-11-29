@@ -1,11 +1,12 @@
 # Conformance with vanilla-extract's own tests
 
 This package builds vanilla-extract's upstream test fixtures, and a few fixtures of its
-own, with Rsbuild 2.3.5 twice: once with `rsbuild-plugin-vanilla-extract` ("ours") and
-once with `@vanilla-extract/webpack-plugin` 2.3.27 registered through
-`tools.rspack.plugins` as [Rsbuild's CSS-in-JS guide](https://rsbuild.rs/guide/styling/css-in-js)
-describes ("official"). It compares what the two builds export, render and emit, and
-checks ours against the expectations upstream's own tests store.
+own, with Rsbuild twice: once with `rsbuild-plugin-vanilla-extract` ("ours") and once
+with `@vanilla-extract/webpack-plugin` registered through `tools.rspack.plugins` as
+[Rsbuild's CSS-in-JS guide](https://rsbuild.rs/guide/styling/css-in-js) describes
+("official"). It compares what the two builds export, render and emit, and checks ours
+against the expectations upstream's own tests store. The versions of Rsbuild and the
+vanilla-extract packages are those of the catalog in `pnpm-workspace.yaml`.
 
 ```sh
 pnpm test:conformance                  # from the repository root; also part of `pnpm test`
@@ -98,7 +99,7 @@ file scopes hash the same inputs (`packageName + path relative to the root`):
 
 In that directory the harness adds:
 
-- `node_modules` links to the packages installed here (`@vanilla-extract/css` 1.21.3,
+- `node_modules` links to the packages installed here (`@vanilla-extract/css`,
   `dynamic`, `recipes`, `sprinkles`, the two plugins, `@rsbuild/core`), for `thirdparty`
   the two workspace links pnpm makes upstream (`@fixtures/thirdparty-dep`,
   `@fixtures/thirdparty-dep-dep`), and for `supplemental/packages` copies of its libraries;

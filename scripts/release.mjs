@@ -265,20 +265,23 @@ const openReleasePullRequests = (ctx) =>
 const bootstrapNotice = (ctx, unpublished) =>
   ctx.notice(
     `${unpublished.map((p) => p.name).join(', ')} not on npm yet: the first release is published by hand ` +
-      `(CONTRIBUTING.md, "Maintainers: setup"). Nothing to do.`,
+      `(CONTRIBUTING.md, "Publishing by hand"). Nothing to do.`,
   );
 
 // ---------------------------------------------------------------------------------------
 // Commands
 
 /**
- * Job outputs of the release workflow: `bootstrap`, `publish`, `tag`, `prepare`, and
- * `stale` (no pending intents, but a release pull request is open).
+ * Job outputs of the release workflow (`status`): `bootstrap`, `publish`, `tag`, `prepare`,
+ * and `stale` (no pending intents, but a release pull request is open).
  */
+export const STATUS_OUTPUTS = ['bootstrap', 'publish', 'tag', 'prepare', 'stale'];
+
 export async function status(ctx) {
   const packages = await npmVersions(ctx, publicPackages(ctx));
   const unpublished = packages.filter((p) => p.published === null);
-  const out = { bootstrap: unpublished.length > 0, publish: false, tag: false, prepare: false, stale: false };
+  const out = Object.fromEntries(STATUS_OUTPUTS.map((k) => [k, false]));
+  out.bootstrap = unpublished.length > 0;
   if (out.bootstrap) {
     bootstrapNotice(ctx, unpublished);
   } else {
@@ -398,7 +401,8 @@ export async function tag(ctx, { wait = false } = {}) {
     if (!tagged && !target) {
       ctx.warn(
         `${t.name}@${t.version}: ${first ? 'the first release' : 'no commit introduced this version'}; push the ` +
-          `tag ${t.tag} for the commit it was published from, the next run creates the release (CONTRIBUTING.md).`,
+          `tag ${t.tag} for the commit it was published from, the next run creates the release ` +
+          `(CONTRIBUTING.md, "Publishing by hand").`,
       );
       continue;
     }
@@ -533,7 +537,7 @@ export async function checkIntents(ctx, { base, head }) {
       ok = false;
       ctx.error(
         `${file}: ${p.name} is not on npm yet, so its intents can only be \`none\` until the first release ` +
-          `(CONTRIBUTING.md, "Maintainers: setup"); this one is \`${bump}\`.`,
+          `(CONTRIBUTING.md, "Change intents"); this one is \`${bump}\`.`,
       );
     }
   }
@@ -630,29 +634,29 @@ function option(argv, name) {
   return i === -1 ? undefined : argv[i + 1];
 }
 
+const absolute = (dir) => dir && path.resolve(dir);
+
+/** The commands of `node scripts/release.mjs <command>`. */
+export const COMMANDS = {
+  status: async (ctx) => void (await status(ctx)),
+  pack: async (ctx, argv) => void (await pack(ctx, { out: absolute(option(argv, '--out')) })),
+  publish: (ctx, argv) => publish(ctx, { dir: absolute(option(argv, '--dir')) }),
+  tag: (ctx, argv) => tag(ctx, { wait: argv.includes('--wait') }),
+  prepare: (ctx) => prepare(ctx),
+  'check-intents': async (ctx, argv) => {
+    if (!(await checkIntents(ctx, { base: option(argv, '--base'), head: option(argv, '--head') }))) {
+      process.exitCode = 1;
+    }
+  },
+};
+
 async function main(argv) {
-  const ctx = createContext({ cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..') });
-  const absolute = (dir) => dir && path.resolve(dir);
   const [command] = argv;
-  switch (command) {
-    case 'status':
-      return void (await status(ctx));
-    case 'pack':
-      return void (await pack(ctx, { out: absolute(option(argv, '--out')) }));
-    case 'publish':
-      return publish(ctx, { dir: absolute(option(argv, '--dir')) });
-    case 'tag':
-      return tag(ctx, { wait: argv.includes('--wait') });
-    case 'prepare':
-      return prepare(ctx);
-    case 'check-intents':
-      if (!(await checkIntents(ctx, { base: option(argv, '--base'), head: option(argv, '--head') }))) {
-        process.exitCode = 1;
-      }
-      return;
-    default:
-      throw new Error(`usage: node scripts/release.mjs <status|pack|publish|tag|prepare|check-intents>`);
+  if (!Object.hasOwn(COMMANDS, command)) {
+    throw new Error(`usage: node scripts/release.mjs <${Object.keys(COMMANDS).join('|')}>`);
   }
+  const ctx = createContext({ cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..') });
+  await COMMANDS[command](ctx, argv);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
