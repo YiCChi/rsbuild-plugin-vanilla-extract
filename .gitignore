@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.verify/
+coverage/
+.rslib/
+.rstest/
+.cache/
+*.tsbuildinfo
+.pack/
+doc_build/

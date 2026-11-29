@@ -1,0 +1,211 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Rspack } from '@rsbuild/core';
+import { COLLECTOR, ENTRY, ENTRY_RE, REGISTRY, STORE } from './constants';
+import { cssHash, cssRequest } from './css-loader';
+import { cssStore } from './css-store';
+import { ASSET_RE, assetMarker, type Evaluated, evaluateStyleFile, fromHex } from './evaluate';
+import { addFileScope, declaredExportNames, detectSyntax, exportLocalNames } from './file-scope';
+import {
+  collidingFiles,
+  collisionCandidates,
+  libCssFile,
+  libCssImports,
+  outputPathOf,
+  relativeImport,
+} from './lib-css';
+import { relativePosix } from './paths';
+import { type StringMapper, serializeVanillaModule } from './serialize';
+import { getEnvironmentStore } from './store';
+
+interface BaseOptions {
+  /** Store key of the current environment. */
+  key: string;
+  root: string;
+  packageName: string;
+}
+
+export type ScopedOptions = BaseOptions & { mode: 'scoped'; debug: boolean };
+export type MainOptions = BaseOptions & {
+  mode: 'main';
+  outputCss: boolean;
+  /** Rslib bundleless output: a published file of its own. */
+  bundleless?: boolean;
+};
+export type LoaderOptions = (BaseOptions & { mode: 'runtime' | 'asset' }) | ScopedOptions | MainOptions;
+
+type Context = Rspack.LoaderContext<LoaderOptions>;
+
+export default function loader(this: Context, source: string): void {
+  const opts = this.getOptions();
+  const callback = this.async();
+  run(this, source, opts).then(
+    (code) => {
+      // Library output: source maps point at the style file itself (every generated line at
+      // its start), not at the generated module, which holds the plugin's requests and
+      // absolute paths. (With no mappings at all, Rspack emits no map for ESM output.)
+      if (opts.mode === 'main' && opts.bundleless && this.sourceMap) {
+        const mappings = Array.from({ length: code.split('\n').length }, () => 'AAAA').join(';');
+        const map = { version: 3, sources: [this.resourcePath], sourcesContent: [source], names: [], mappings };
+        callback(null, code, map as unknown as string);
+      } else callback(null, code);
+    },
+    (err: Error) => callback(err),
+  );
+}
+
+async function run(ctx: Context, source: string, opts: LoaderOptions): Promise<string> {
+  switch (opts.mode) {
+    case 'runtime':
+      return runtime(ctx, source, opts.key);
+    case 'scoped':
+      return scoped(ctx, source, opts);
+    case 'asset':
+      return `export default ${JSON.stringify(assetMarker(ctx.resourcePath))};`;
+    case 'main':
+      return main(ctx, source, opts);
+    default:
+      throw new Error(`unknown mode ${(opts as { mode: unknown }).mode}`);
+  }
+}
+
+function runtime(ctx: Context, source: string, key: string): string {
+  if (!ENTRY_RE.test(ctx.resourcePath)) return source; // registry.js, collector.js
+  const q = new URLSearchParams(ctx.resourceQuery.slice(1));
+  if (q.has('ve-setup')) {
+    return `
+import { setAdapter } from '@vanilla-extract/css/adapter';
+import { createCollector } from ${JSON.stringify(COLLECTOR)};
+const created = createCollector(() => ${STORE}[${JSON.stringify(key)}].identifiers);
+export const collector = created.collector;
+setAdapter(created.adapter);`;
+  }
+  if (q.has('ve-teardown')) {
+    return `import { removeAdapter } from '@vanilla-extract/css/adapter';\nremoveAdapter();`;
+  }
+  if (q.has('ve-entry')) {
+    // A stable plugin-owned entry: editing the user's file must not rebuild the entry itself (review B2).
+    return `
+export { collector } from ${JSON.stringify(`${ENTRY}?ve-setup`)};
+export { registry } from ${JSON.stringify(REGISTRY)};
+import * as exportsNs from ${JSON.stringify(q.get('file'))};
+import ${JSON.stringify(`${ENTRY}?ve-teardown`)};
+export { exportsNs };`;
+  }
+  throw new Error(`unexpected runtime request ${ctx.resource}`);
+}
+
+function scoped(ctx: Context, source: string, { root, packageName, debug }: ScopedOptions): string {
+  const filePath = relativePosix(root, ctx.resourcePath);
+  if (!debug) return addFileScope({ source, filePath, packageName });
+  const args = [filePath, declaredExportNames(source), exportLocalNames(source)]
+    .map((v) => JSON.stringify(v))
+    .join(', ');
+  return addFileScope({
+    source,
+    filePath,
+    packageName,
+    footer: [
+      `import * as __ve_self from ${JSON.stringify(ctx.resource)};`,
+      `import { register as __ve_register } from ${JSON.stringify(REGISTRY)};`,
+      `__ve_register(${args}, __ve_self);`,
+    ].join('\n'),
+    cjsFooter: `require(${JSON.stringify(REGISTRY)}).register(${args}, module.exports);`,
+  });
+}
+
+/**
+ * The exports of a style file, as upstream sees them (its eval returns `module.exports`).
+ * `import * as ns` of a CommonJS module gives a namespace Rspack creates
+ * (`__webpack_require__.t`: no prototype, `default` = `module.exports`, plus copies of
+ * its properties); serializing it would add an `export default` the file does not have.
+ * A CommonJS module compiled from ESM (`__esModule`) is its own namespace, `default`
+ * included, as upstream sees it too.
+ */
+export function moduleExports(ns: Record<string, unknown>, esm: boolean): Record<string, unknown> {
+  if (esm || Object.getPrototypeOf(ns) !== null) return ns;
+  const cjs = ns.default;
+  if (cjs === null || (typeof cjs !== 'object' && typeof cjs !== 'function')) return ns;
+  return Object.fromEntries(Object.entries(cjs as Record<string, unknown>));
+}
+
+async function main(ctx: Context, source: string, { key, root, packageName, outputCss }: MainOptions): Promise<string> {
+  const file = ctx.resourcePath;
+  const store = getEnvironmentStore(key);
+  let evaluated: Evaluated;
+  try {
+    evaluated = await evaluateStyleFile(ctx, file, store);
+  } catch (err) {
+    // A module of the eval layer failed to build (e.g. a syntax error in this file or in
+    // one it imports). Rspack reports that failure itself, for the module in the main
+    // graph and for its eval-layer copy, and fails the build; failing here as well only
+    // repeats it once per style file that imports the broken one. Emit code that throws
+    // if it ever runs, and rebuild next time: importModule recorded no dependencies.
+    if ((err as Error | undefined)?.name !== 'ModuleBuildError') throw err;
+    ctx.cacheable(false);
+    const rel = relativePosix(root, file);
+    return `throw new Error(${JSON.stringify(`[vanilla-extract] ${rel} was not evaluated: a module it imports failed to build.`)});`;
+  }
+  const { result, rename, scopes, unusedCompositionRegex } = evaluated;
+
+  // One import per file scope. The request names the CSS by hash; the CSS itself goes
+  // to the compiler's CSS store, where the virtual CSS module reads it (css-loader.ts, design §7.2).
+  // Rslib bundleless output: imports of CSS files instead (lib-css.ts, design §6.1).
+  const cssImports: string[] = [];
+  if (outputCss) {
+    const stored = cssStore(ctx._compiler);
+    const { lib } = evaluated;
+    if (lib) {
+      // A file created later must rebuild this module (persistent cache too).
+      for (const f of collisionCandidates(file)) if (!fs.existsSync(f)) ctx.addMissingDependency(f);
+      const colliding = collidingFiles(file);
+      if (colliding.length) {
+        throw new Error(
+          `[vanilla-extract] ${relativePosix(root, file)} becomes ${path.basename(libCssFile(file)).replace(/\.css$/, '.{js,css}')} in the library output, and so would ${colliding.map((f) => relativePosix(root, f)).join(', ')}. Rename one of them.`,
+        );
+      }
+      // Imports are relative to where the output goes (a symlinked entry's own path).
+      const dir = path.dirname(outputPathOf(file, lib.entries));
+      for (const { cssFile, emit } of libCssImports(scopes, lib)) {
+        cssImports.push(`import ${JSON.stringify(relativeImport(dir, cssFile))};`);
+        if (!emit) continue;
+        // A CSS file this style file emits, through Rsbuild's CSS pipeline.
+        const hash = cssHash(emit.css);
+        stored.set(hash, emit.css);
+        const out = relativePosix(lib.rootDir, cssFile);
+        const fileScope = emit.fileScope;
+        const request = cssRequest({ key, root, packageName, fileScope, file, hash, resource: file, out });
+        cssImports.push(`import ${JSON.stringify(request)};`);
+      }
+    } else {
+      for (const { fileScope, css } of scopes) {
+        const hash = cssHash(css);
+        stored.set(hash, css);
+        cssImports.push(`import ${JSON.stringify(cssRequest({ key, root, packageName, fileScope, file, hash }))};`);
+      }
+    }
+  }
+  const assetImports = new Map<string, string>();
+  const mapString: StringMapper = (s) => {
+    if (!ASSET_RE.test(s)) return s;
+    ASSET_RE.lastIndex = 0;
+    const parts: string[] = [];
+    let last = 0;
+    for (const m of s.matchAll(ASSET_RE)) {
+      const abs = fromHex(m[1] as string);
+      let id = assetImports.get(abs);
+      if (!id) {
+        id = `__ve_asset_${assetImports.size}`;
+        assetImports.set(abs, id);
+      }
+      parts.push(JSON.stringify(s.slice(last, m.index)), id);
+      last = m.index + m[0].length;
+    }
+    parts.push(JSON.stringify(s.slice(last)));
+    return { code: `(${parts.join(' + ')})` };
+  };
+  const exports = moduleExports(result.exportsNs, detectSyntax(source).hasESM);
+  const code = serializeVanillaModule(cssImports, exports, { rename, unusedCompositionRegex, mapString });
+  const assets = [...assetImports].map(([abs, id]) => `import ${id} from ${JSON.stringify(abs)};`);
+  return [...assets, code].join('\n');
+}

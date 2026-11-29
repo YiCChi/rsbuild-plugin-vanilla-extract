@@ -1,0 +1,17 @@
+packages:
+  - packages/*
+  - tests/*
+  - website
+allowBuilds:
+  esbuild: false
+  # Modern.js (tests/integrations): the build runs without their postinstall scripts.
+  "@swc/core": false
+  core-js: false
+  # Vite (tests/integrations, consumer builds): no watcher needed for `vite build`.
+  "@parcel/watcher": false
+catalog:
+  playwright: 1.65.1
+# @rspress/core ships agent skills; the tests do not install them (pnpm asked on every install).
+permissions:
+  "@rspress/core":
+    skills: false
