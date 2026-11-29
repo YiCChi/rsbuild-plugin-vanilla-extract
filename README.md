@@ -11,6 +11,8 @@ dependency (`@emotion/hash`). Production class names are the same as those of
 - Documentation: [`website/`](./website), an Rspress site in English and Simplified Chinese
   (`website/docs/en`, `website/docs/zh`)
 - Design notes (Chinese): [`docs/design.md`](./docs/design.md)
+- Repository: <https://github.com/YiCChi/rsbuild-plugin-vanilla-extract> (issues: [GitHub issues](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/issues))
+- Changelog: [`packages/rsbuild-plugin-vanilla-extract/CHANGELOG.md`](./packages/rsbuild-plugin-vanilla-extract/CHANGELOG.md)
 
 ## Workspace
 
@@ -63,3 +65,9 @@ Every page exists in `website/docs/en` and `website/docs/zh` with the same headi
 site and checks every internal link and anchor of the output. Configuration snippets marked
 `fixture="<fixture>/<file>"` and files included from `tests/integrations/fixtures` are built by
 `tests/integrations/tests/docs.test.ts` and `migration.test.ts`.
+
+## License
+
+[MIT](./LICENSE), Copyright (c) 2026 YiCChi. Parts of the plugin are ported from
+[vanilla-extract](https://github.com/vanilla-extract-css/vanilla-extract) (MIT, Copyright (c) 2021 SEEK),
+and one pattern follows [mlly](https://github.com/unjs/mlly) (MIT); see [`THIRD_PARTY_NOTICES.md`](./packages/rsbuild-plugin-vanilla-extract/THIRD_PARTY_NOTICES.md).

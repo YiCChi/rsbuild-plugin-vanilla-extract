@@ -10,9 +10,11 @@ no esbuild, no `@vanilla-extract/integration`, no parser, no native binary.
 Production class names are the same as those of `@vanilla-extract/webpack-plugin`.
 
 **Documentation:** the full guide (how it works, every difference from the official
-plugin, troubleshooting) is a documentation site, in English and Simplified Chinese, that has no
-public URL yet. Until it has one, read its source in the repository:
-`website/docs/en/guide/` (placeholder link: [introduction](../../website/docs/en/guide/introduction.mdx)).
+plugin, troubleshooting) is a documentation site, in English and Simplified Chinese. The hosted
+site is not online yet; its pages are readable in the repository:
+[English](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/tree/main/website/docs/en/guide)
+(start with the [introduction](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/blob/main/website/docs/en/guide/introduction.mdx)),
+[Simplified Chinese](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/tree/main/website/docs/zh/guide).
 This README holds what you need without it.
 
 ## Install
@@ -107,7 +109,9 @@ Node cannot import the CSS files: SSR and tests must bundle the library or stub 
 
 ## Migrating from @vanilla-extract/webpack-plugin
 
-Style files do not change and production class names stay the same. In the Rsbuild config:
+Style files do not change and production class names stay the same (full guide:
+[migration](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/blob/main/website/docs/en/guide/migration.mdx)).
+In the Rsbuild config:
 
 1. replace `tools.rspack.plugins: [new VanillaExtractPlugin()]` with
    `plugins: [pluginVanillaExtract()]` (carry over `identifiers` and `externals`);
@@ -138,4 +142,11 @@ Also remove `@vanilla-extract/babel-plugin-debug-ids` / `@vanilla-extract/babel-
 Parts of this plugin are ported from [vanilla-extract](https://github.com/vanilla-extract-css/vanilla-extract)
 (MIT, Copyright (c) 2021 SEEK): the module serializer, `addFileScope`, the
 grouping of CSS by file scope and `getDebugFileName`. Their notices are in
-[THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md), which is part of the published package.
+[THIRD_PARTY_NOTICES.md](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/blob/main/packages/rsbuild-plugin-vanilla-extract/THIRD_PARTY_NOTICES.md),
+which is part of the published package.
+
+## License
+
+[MIT](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/blob/main/packages/rsbuild-plugin-vanilla-extract/LICENSE).
+Changes: [CHANGELOG.md](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/blob/main/packages/rsbuild-plugin-vanilla-extract/CHANGELOG.md).
+Issues: [GitHub](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/issues).

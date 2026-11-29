@@ -1,14 +1,26 @@
 {
   "name": "rsbuild-plugin-vanilla-extract",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "vanilla-extract for Rsbuild, evaluated with Rspack importModule. No Babel, no esbuild.",
   "keywords": [
     "rsbuild",
     "rsbuild-plugin",
     "rspack",
+    "rslib",
     "vanilla-extract",
-    "css-in-js"
+    "css-in-js",
+    "css"
   ],
+  "homepage": "https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/tree/main/packages/rsbuild-plugin-vanilla-extract#readme",
+  "bugs": {
+    "url": "https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/YiCChi/rsbuild-plugin-vanilla-extract.git",
+    "directory": "packages/rsbuild-plugin-vanilla-extract"
+  },
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": {
@@ -22,6 +34,8 @@
   "files": [
     "dist",
     "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
     "THIRD_PARTY_NOTICES.md"
   ],
   "engines": {
