@@ -42,7 +42,7 @@ describe('build-cache', () => {
 });
 
 // The eval layer's SWC options inherit Rsbuild's (decorators, parser settings) on the final
-// config, which Rspack does not hash into the style module's cache (review of PR #2, 2.3):
+// config, which Rspack does not hash into the style module's cache:
 // switching `source.decorators` through an environment variable, same config file, must
 // not reuse what the other semantics evaluated.
 describe('build-cache: inherited SWC options', () => {

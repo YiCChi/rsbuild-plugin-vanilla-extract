@@ -391,7 +391,7 @@ describe('babel-plugin-debug-ids cases we do not match (documented)', () => {
 
 // VE prefixes identifiers that would start with a digit with "_" (normalizeIdentifier):
 // `src/2xl.css.ts` gives `_2xl__<hash>`, and Babel's debug id `_2xl_heading__<hash>`.
-describe('file and directory names that start with a digit (PR review 2.3)', () => {
+describe('file and directory names that start with a digit', () => {
   test.each(['src/2xl.css.ts', 'src/pages/404/index.css.ts', '500.css.ts'])('%s', (file) => {
     const { strings } = expectParity(
       'export const heading = style({}); export const sizes = styleVariants({}); export const v = createVar(); export const button = recipe({});',

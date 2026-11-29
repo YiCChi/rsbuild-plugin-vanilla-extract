@@ -5,7 +5,6 @@ import { globalStyle, style } from '@vanilla-extract/css';
 
 import { evaluate } from './helpers/evaluate';
 
-// Shape of the reviewer's src2/comp.css.ts.
 const comp = () => {
   const a = style({ color: 'red' });
   const usedInSelector = style([a]);

@@ -7,15 +7,15 @@ releases: [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## Layout
 
-| Directory                                 | Package                                        | Contents                                                                                                       |
-| ----------------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `packages/rsbuild-plugin-vanilla-extract` | `rsbuild-plugin-vanilla-extract`               | the plugin (TypeScript, built with Rslib), unit and build tests                                                |
-| `tests/e2e`                               | `@rsbuild-plugin-vanilla-extract/e2e`          | Rsbuild builds, dev server, watch mode, persistent cache, browser HMR (Playwright)                             |
-| `tests/conformance`                       | `@rsbuild-plugin-vanilla-extract/conformance`  | vanilla-extract's fixtures built with this plugin and `@vanilla-extract/webpack-plugin`, compared              |
-| `tests/integrations`                      | `@rsbuild-plugin-vanilla-extract/integrations` | Rslib, Rstest, Rspress, storybook-rsbuild, Modern.js through their CLIs; the docs' snippets, options and links |
-| `tests/release`                           | `@rsbuild-plugin-vanilla-extract/release`      | tests of `scripts/release.mjs` (`node:test`)                                                                   |
-| `docs`                                    |                                                | user docs, and `design.md` for contributors                                                                    |
-| `scripts`                                 |                                                | `ensure-plugin-dist.mjs` (builds `dist/` when stale), `lint-package.mjs`, `check-compat.mjs`, `release.mjs`    |
+| Directory                                 | Package                                        | Contents                                                                                                                |
+| ----------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `packages/rsbuild-plugin-vanilla-extract` | `rsbuild-plugin-vanilla-extract`               | the plugin (TypeScript, built with Rslib), unit and build tests                                                         |
+| `tests/e2e`                               | `@rsbuild-plugin-vanilla-extract/e2e`          | Rsbuild builds, dev server, watch mode, persistent cache, browser HMR (Playwright)                                      |
+| `tests/conformance`                       | `@rsbuild-plugin-vanilla-extract/conformance`  | vanilla-extract's fixtures built with this plugin and `@vanilla-extract/webpack-plugin`, compared                       |
+| `tests/integrations`                      | `@rsbuild-plugin-vanilla-extract/integrations` | Rslib, Rstest, Rspress, storybook-rsbuild, Modern.js through their CLIs; the docs' snippets, options and links          |
+| `tests/release`                           | `@rsbuild-plugin-vanilla-extract/release`      | tests of `scripts/release.mjs` (`node:test`)                                                                            |
+| `docs`                                    |                                                | user docs, and `design.md` for contributors                                                                             |
+| `scripts`                                 |                                                | `ensure-plugin-dist.mjs` (builds `dist/` when stale), `lint-package.mjs`, `check-compat.mjs`, `release.mjs`, `pnpm.mjs` |
 
 ## Commands
 

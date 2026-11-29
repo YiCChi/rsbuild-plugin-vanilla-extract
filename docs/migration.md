@@ -128,5 +128,5 @@ leaving out `VanillaExtractPlugin` and its loader rules, then follow steps 1 to 
 | `external: [/^@vanilla-extract\//]` | Rslib's autoExternal (`dependencies`, `peerDependencies`)                 |
 
 The file names change: update `exports` and `sideEffects` as shown in [rslib.md](./rslib.md).
-The tests do not compare class names between the two plugins; check those consumers depend
-on.
+The tests do not compare the class names of the two plugins. If consumers rely on specific
+class names, compare the old and new output before publishing.

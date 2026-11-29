@@ -253,7 +253,7 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
       // Environments that emit CSS.
       const cssEnvs = new Set<string>();
 
-      // The persistent cache does not track plugin code and options (review: buildCache),
+      // The persistent cache does not track plugin code and options,
       // and Rsbuild's cache version does not include the target. Rspack 2.3.4 panics when
       // it restores a cache written with more module rules than the current config has
       // ("index out of bounds"), which a target switch through an environment variable
@@ -339,7 +339,7 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
           // Virtual CSS must survive `"sideEffects": false`.
           { test: VIRTUAL_CSS, sideEffects: true },
           // Everything evaluated at build time is side-effectful; a side-effect-free
-          // module graph inside importModule panics Rspack 2.3.4 (review B1).
+          // module graph inside importModule panics Rspack 2.3.4.
           { issuerLayer: LAYER, sideEffects: true },
           { test: RUNTIME_DIR_RE, sideEffects: true, enforce: 'pre', use: use('runtime', {}) },
           {
@@ -365,7 +365,7 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
             ],
           },
           // A clean module pipeline for the eval layer: no react-refresh, no client
-          // dev transforms, no user loaders (review B3). Foreign rules are fenced off
+          // dev transforms, no user loaders. Foreign rules are fenced off
           // in onAfterCreateCompiler below.
           {
             issuerLayer: LAYER,
@@ -381,7 +381,7 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
               { test: JS, type: 'javascript/auto' },
               { test: /\.json$/i, type: 'json' },
               // Images, fonts, ... become markers; the main loader turns them into real
-              // imports / relative url()s in the main compilation (review M5).
+              // imports / relative url()s in the main compilation.
               { type: 'javascript/auto', use: use('asset', {}) },
             ],
           },

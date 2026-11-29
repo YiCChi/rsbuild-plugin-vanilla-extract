@@ -1,4 +1,4 @@
-// SWC options of the eval layer, from Rsbuild's (PR review 1.2): parser-relevant settings
+// SWC options of the eval layer, from Rsbuild's: parser-relevant settings
 // only, no plugins, no React Refresh, no browser targets or helper imports.
 import { describe, expect, test } from '@rstest/core';
 

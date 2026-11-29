@@ -386,7 +386,7 @@ describe('output checks', () => {
     expect(stripVirtualRequests(js)).toBe(';// CONCATENATED MODULE: ./src/a.css.ts.vanilla.css\nconst a = 1;');
   });
 
-  test('… also when paths have spaces, and with CRLF line ends (PR review 2.6)', () => {
+  test('… also when paths have spaces, and with CRLF line ends', () => {
     const js = [
       ';// CONCATENATED MODULE: ./src/my button.css.ts.vanilla.css!=!/Users/Jane Doe/my lib/node_modules/x/css-loader.js?key=abc&file=%2FUsers%2FJane Doe!./src/my button.css.ts',
       'const a = 1;',

@@ -5,7 +5,7 @@ Each configuration below is built through the tool's CLI by
 
 ## Rspress
 
-Tested with Rspress 2.1.5, `rspress build` and `rspress dev`.
+CI builds this with `rspress build` and runs `rspress dev`.
 
 ```ts fixture="rspress-site/rspress.config.ts"
 // rspress.config.ts
@@ -26,8 +26,8 @@ CSS the pages link. For dark mode, target the `dark` class Rspress sets on `<htm
 
 ## Storybook
 
-Tested with storybook-react-rsbuild 3.6.4 and Storybook 10.6.9, `storybook build` and
-`storybook dev`. storybook-rsbuild loads the project's Rsbuild config:
+CI runs `storybook build` and `storybook dev` with storybook-react-rsbuild.
+storybook-rsbuild loads the project's Rsbuild config:
 
 ```ts fixture="storybook/rsbuild.config.ts"
 // rsbuild.config.ts
@@ -60,7 +60,7 @@ export default config;
 
 ## Rstest
 
-Tested with Rstest 0.12.6 in `node`, `jsdom` and `happy-dom`. Tests get the real class names
+CI runs it in `node`, `jsdom` and `happy-dom` environments. Tests get the real class names
 (debug names: Rstest builds in development mode). `@vanilla-extract/jest-transform` is not
 needed. Registering the plugin per project in `projects` works too.
 
@@ -99,12 +99,12 @@ export default defineConfig({
 });
 ```
 
-jsdom 28 returns `var(--…)` from `getComputedStyle` for values that come from a theme
+jsdom returns `var(--…)` from `getComputedStyle` for values that come from a theme
 variable; happy-dom resolves them.
 
 ## Modern.js
 
-Tested with Modern.js 3.13.0 and SSR. The server bundle has the client's class names and no
+CI builds this with SSR. The server bundle has the client's class names and no
 CSS; the server-rendered HTML links the CSS of its route.
 
 ```ts fixture="modern-app/modern.config.ts"
