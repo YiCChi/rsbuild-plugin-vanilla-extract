@@ -6,6 +6,7 @@
 // `__ve_fileScope`, the caller passes a root-relative posix path, and footers
 // (the debug-name self registration) are appended after endFileScope().
 import { describe, expect, test } from '@rstest/core';
+
 import {
   addFileScope,
   compiledCssImports,
@@ -160,7 +161,6 @@ describe('mixed ESM + CJS', () => {
   });
 
   test('require() in a comment does not make an ES module mixed', () => {
-    // Shape of the reviewer's src3/mixed.css.ts.
     const source = [
       "import { style } from '@vanilla-extract/css';",
       '// Note: do not use require() in this file.',
@@ -177,7 +177,6 @@ describe('mixed ESM + CJS', () => {
       "const _css = require('@vanilla-extract/css');",
       '/* export const x = 1; */',
       'const note = \'import x from "y"\';',
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
       'const tpl = `export default ${1}`;',
       'exports.a = _css.style({});',
     ].join('\n');
@@ -190,7 +189,7 @@ describe('mixed ESM + CJS', () => {
 
 describe('pre-compiled vanilla-extract output', () => {
   test('re-points the scope of a library build to the importing project', () => {
-    // Shape of the `node-modules-lib` case of the M0 spike (`git show f718207:docs/spike/verify.mjs`).
+    // Shape of the `node-modules-lib` case of the first prototype (`git show f718207:docs/spike/verify.mjs`).
     const source = [
       "import { setFileScope, endFileScope } from '@vanilla-extract/css/fileScope';",
       "import { style } from '@vanilla-extract/css';",
@@ -258,10 +257,9 @@ describe('detectSyntax', () => {
 });
 
 // The lexer behind detectSyntax, declaredExportNames, exportLocalNames and
-// hasDefaultExport (PR review 2.4): each case has real code after the tricky part, which
+// hasDefaultExport: each case has real code after the tricky part, which
 // must still be seen as code.
 describe('lexing: template expressions, regex or division, line continuations', () => {
-  /* biome-ignore-start lint/suspicious/noTemplateCurlyInString: JS source text under test. */
   test.each([
     [
       'a string with } and ` in a template expression',
@@ -286,7 +284,6 @@ describe('lexing: template expressions, regex or division, line continuations', 
     ['a line continuation in a template', 'const s = `a\\\r\nb`;\r\nexport const a = 1;'],
     ['an escaped quote', "const s = 'it\\'s';\nexport const a = 1;"],
     ['an escaped backtick and ${ in a template', 'const s = `\\` \\${ x`;\nexport const a = 1;'],
-    // Fix review 4.
     ['division after a TypeScript non-null `!`', 'const y = sizes[0]! / 2; const s = "/"; export const a = 1;'],
     ['division after a property named like a keyword', 'const y = a.of / 2; const s = "/"; export const a = 1;'],
     [
@@ -297,13 +294,11 @@ describe('lexing: template expressions, regex or division, line continuations', 
     expect(detectSyntax(source).hasESM).toBe(true);
     expect(declaredExportNames(source).length).toBe(1);
   });
-  /* biome-ignore-end lint/suspicious/noTemplateCurlyInString: JS source text under test. */
 
-  test('a non-null `!` before a division in a template expression (fix review 4)', () => {
+  test('a non-null `!` before a division in a template expression', () => {
     const source = [
       "import { style } from '@vanilla-extract/css';",
       'const sizes = [1, 2];',
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
       'export const box = style({ aspectRatio: `${sizes[0]! / 2} / ${sizes[1]}` });',
       'export const other = style({});',
       'const local = style({});',
@@ -334,24 +329,19 @@ describe('lexing: template expressions, regex or division, line continuations', 
   });
 
   test('code inside template expressions is code: require() there makes an ES module mixed', () => {
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
     expect(detectSyntax('export const a = `${ require("x") }`;')).toEqual({ hasESM: true, isMixed: true });
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
     expect(detectSyntax('exports.a = `${"export default"}`;')).toEqual({ hasESM: false, isMixed: false });
   });
 });
 
 describe('stripCommentsAndStrings', () => {
   test('keeps delimiters and line breaks, blanks contents', () => {
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
     expect(stripCommentsAndStrings('a = "x"; // c\nb = `t${1}`; /* m\n */ c = /r/g;')).toBe(
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
       'a = ""; \nb = `${1}`;     \n    c = / /g;',
     );
   });
 
   test('template expressions are code: their strings and comments are blanked, nesting kept', () => {
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
     expect(stripCommentsAndStrings('`a${ "}" /* ` */ + `b${c}d` }e`; f')).toBe('`${ ""         + `${c}` }`; f');
   });
 });
@@ -396,12 +386,11 @@ describe('declaredExportNames', () => {
     expect(declaredExportNames('export const [, second] = pair;')).toEqual(['second']);
   });
 
-  test('several declarators in one declaration (PR review 2.4)', () => {
+  test('several declarators in one declaration', () => {
     expect(declaredExportNames('export const a = style({}), b = style({});')).toEqual(['a', 'b']);
     expect(
       declaredExportNames('export const a = style({ x: [1, 2], y: f(3, 4) }),\n  { c, d } = obj, [e] = arr, g;'),
     ).toEqual(['a', 'c', 'd', 'e', 'g']);
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
     expect(declaredExportNames('export let a = cond ? 1 : 2, b = `${x, y}`;')).toEqual(['a', 'b']);
   });
 
@@ -412,7 +401,7 @@ describe('declaredExportNames', () => {
     expect(declaredExportNames('export const a = 1,\n  b = 2;')).toEqual(['a', 'b']);
   });
 
-  test('type arguments of a call are not declarators (fix review 4)', () => {
+  test('type arguments of a call are not declarators', () => {
     expect(declaredExportNames('export const B = forwardRef<A, Props>((p, r) => null), C = 1;')).toEqual(['B', 'C']);
     expect(declaredExportNames('export const m = new Map<string, Array<number>>(), n = 2;')).toEqual(['m', 'n']);
     // Comparisons are not type arguments.
@@ -469,7 +458,7 @@ describe('exportLocalNames', () => {
 });
 
 // Compiled output of another integration, left to the JS / CSS pipeline, and source files
-// that only look like it (fix review 2, 7).
+// that only look like it.
 describe('isCompiledStyleModule', () => {
   test.each([
     ['rollup-plugin, `[name][extname]`', "import './button.css.js.vanilla.css';\nvar a = 'x';\nexport { a };", true],
@@ -511,9 +500,9 @@ describe('isCompiledStyleModule', () => {
   });
 });
 
-// Review of PR #2, 2.2: what decides how a style file is handled is read with the lexer,
+// What decides how a style file is handled is read with the lexer,
 // never on the raw source, and the lexer keeps its place in JSX and after a few more tokens.
-describe('module specifiers, as the lexer reads them (review of PR #2)', () => {
+describe('module specifiers, as the lexer reads them', () => {
   test.each([
     ['import x from "a";', ['a']],
     ["import 'a'; import * as b from 'b'; export * from './c'; export { d } from './d';", ['a', 'b', './c', './d']],
@@ -529,7 +518,7 @@ describe('module specifiers, as the lexer reads them (review of PR #2)', () => {
   });
 });
 
-describe('addFileScope: a file scope is pre-compiled only when the module imports it (review of PR #2)', () => {
+describe('addFileScope: a file scope is pre-compiled only when the module imports it', () => {
   test.each([
     [
       'a line comment',
@@ -591,7 +580,7 @@ describe('addFileScope: a file scope is pre-compiled only when the module import
   });
 });
 
-describe('isCompiledStyleModule: specifiers from the lexer, createUtils (review of PR #2)', () => {
+describe('isCompiledStyleModule: specifiers from the lexer, createUtils', () => {
   test.each([
     [
       'a CSS import in a comment',
@@ -619,7 +608,7 @@ describe('isCompiledStyleModule: specifiers from the lexer, createUtils (review 
   });
 });
 
-describe('compiledCssImports (review of PR #2)', () => {
+describe('compiledCssImports', () => {
   test('a module known to be compiled: every relative CSS import, whatever its name', () => {
     const source = [
       "import './assets/8f9a1b.css';",
@@ -633,7 +622,7 @@ describe('compiledCssImports (review of PR #2)', () => {
   });
 });
 
-describe('lexing: JSX and a few more tokens (review of PR #2)', () => {
+describe('lexing: JSX and a few more tokens', () => {
   test.each([
     ['a JSX closing tag', 'const el = <div>hi</div>; export const box = style({ width: 10 / 2 });'],
     ['nested JSX closing tags', 'const el = <a><b>x</b></a>;\nexport const box = style({ width: 10 / 2 });'],
@@ -652,7 +641,7 @@ describe('lexing: JSX and a few more tokens (review of PR #2)', () => {
   });
 });
 
-// Review of the second fix round: blanked comments are runs of spaces, which the specifier
+// Blanked comments are runs of spaces, which the specifier
 // pattern must cross in linear time.
 describe('moduleSpecifiers: linear', () => {
   test.each([

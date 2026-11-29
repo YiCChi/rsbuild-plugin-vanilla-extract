@@ -1,4 +1,4 @@
-// Rslib bundleless output (design §6.1) against the official plugin, for upstream's `themed`
+// Rslib bundleless output (design §5) against the official plugin, for upstream's `themed`
 // fixture, the input of @vanilla-extract/rollup-plugin's own library tests
 // (preserveModules). The fixture's style files are built as a bundleless library with
 // Rslib and this plugin, and compared, in production, with what the same files give with
@@ -12,8 +12,10 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
 import { type Browser, chromium } from 'playwright';
+
 import { diffPng, launch, openPage, type PageResult } from './helpers/browser';
 import { normalizeCss, topLevelNodes } from './helpers/css';
 import {

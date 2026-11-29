@@ -1,6 +1,8 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
+
 import logo from './logo.svg';
+
 import { vars } from './theme.css';
 
 globalStyle('body', { margin: 0, fontFamily: 'system-ui, sans-serif' });

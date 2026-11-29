@@ -46,7 +46,7 @@ any stylesheet holding such a URL would need, and the page's request for it is e
 Not used, and why:
 
 - `fixtures/next-16-app-pages-router`, `tests/e2e/fixtures-next-unified.playwright.ts`,
-  `tests/e2e/css-deduplication.playwright.ts`: Next.js (out of scope, design §2).
+  `tests/e2e/css-deduplication.playwright.ts`: Next.js (out of scope, design §1).
 - `fixtures/react-library-example`: input of the Rollup plugin's library build tests; no
   page, no snapshot. Library output is checked with `themed` instead (see below).
 - `tests/compiler/fixtures/vite-config/plugin.css.ts` (see above).
@@ -145,7 +145,7 @@ For each fixture, in a production build (`rsbuild build`) and a development-mode
 **Rslib bundleless library** (`tests/bundleless.test.ts`, production only): `themed`, the
 fixture of the Rollup plugin's `preserveModules` tests, built as a bundleless library with
 Rslib 1.1.0 and this plugin (one `<name>_css.js` and one `<name>_css.css` per style file,
-design §6.1). Its style modules, imported in Node, export what the official plugin's and
+design §5). Its style modules, imported in Node, export what the official plugin's and
 this plugin's bundle-mode probes export; its CSS files (raw) hold the official raw CSS's
 top-level nodes, each once and in the official order within every file; a plain Rsbuild
 app consuming the library (no vanilla-extract plugin) renders the same DOM, computed
@@ -200,7 +200,7 @@ prefixes that differ and requires them to equal the documented list.
 
 ## Documented deviations (development-mode build)
 
-The docs site's "Differences" page (`website/docs/en/guide/differences.mdx`) explains them. Rules:
+[docs/differences.md](../../docs/differences.md#debug-class-names) explains them. Rules:
 `not-exported` (no export holds the value: file name only, or VE's own partial id),
 `escaped-key` (characters outside `[A-Za-z0-9_-]` become `_`), `named-by-export` (an export
 holds a value VE created without an id: named after the export), `array-index` (a value in

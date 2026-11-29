@@ -9,6 +9,7 @@ import { describe, expect, test } from '@rstest/core';
 import { generateIdentifier } from '@vanilla-extract/css';
 import { removeAdapter, setAdapter } from '@vanilla-extract/css/adapter';
 import { endFileScope, setFileScope } from '@vanilla-extract/css/fileScope';
+
 import { debugFileName } from '../src/rename';
 
 /** The debug file name VE itself derives for `filePath` (identifier prefix before `__`). */
@@ -65,7 +66,7 @@ const cases: Array<{ name: string; input: string; expected: string; upstream?: t
   { name: 'index file in nested dirs', input: 'src/components/card/index.css.ts', expected: 'card' },
   { name: 'index file at top level dir', input: 'card/index.css.ts', expected: 'card' },
   { name: 'index file with no dir', input: 'index.css.ts', expected: 'index' },
-  // VE keeps the dots when there is no directory (the spike replaced them; fixed in M1a).
+  // VE keeps the dots when there is no directory (the first prototype replaced them).
   { name: 'dotted name, no slash', input: 'my.card.css.ts', expected: 'my.card' },
   { name: 'dotted name in nested dir', input: 'src/a/b/my.card.css.ts', expected: 'my_card' },
   { name: 'last .css wins', input: 'src/x.css/theme.css.ts', expected: 'theme' },

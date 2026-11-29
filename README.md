@@ -1,79 +1,72 @@
 # rsbuild-plugin-vanilla-extract
 
-[vanilla-extract](https://vanilla-extract.style) for [Rsbuild](https://rsbuild.rs): `.css.ts`
-files are compiled and evaluated with Rspack's `importModule` in a dedicated layer of the same
-compilation, and their CSS goes through Rsbuild's CSS pipeline. No Babel, no esbuild, one runtime
-dependency (`@emotion/hash`). Production class names are the same as those of
-`@vanilla-extract/webpack-plugin`.
+Monorepo of `rsbuild-plugin-vanilla-extract`. The package README in
+[`packages/rsbuild-plugin-vanilla-extract`](./packages/rsbuild-plugin-vanilla-extract/README.md)
+is the one npm shows; the other user docs are in [`docs/`](./docs). Change intents and
+releases: [CONTRIBUTING.md](./CONTRIBUTING.md).
 
-- Package: [`packages/rsbuild-plugin-vanilla-extract`](./packages/rsbuild-plugin-vanilla-extract)
-  (its README is the one published to npm)
-- Documentation: [`website/`](./website), an Rspress site in English and Simplified Chinese
-  (`website/docs/en`, `website/docs/zh`)
-- Design notes: [`docs/design.md`](./docs/design.md)
-- Repository: <https://github.com/YiCChi/rsbuild-plugin-vanilla-extract> (issues: [GitHub issues](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/issues))
-- Changelog: [`packages/rsbuild-plugin-vanilla-extract/CHANGELOG.md`](./packages/rsbuild-plugin-vanilla-extract/CHANGELOG.md)
+## Layout
 
-## Workspace
+| Directory                                 | Package                                        | Contents                                                                                                                |
+| ----------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `packages/rsbuild-plugin-vanilla-extract` | `rsbuild-plugin-vanilla-extract`               | the plugin (TypeScript, built with Rslib), unit and build tests                                                         |
+| `tests/e2e`                               | `@rsbuild-plugin-vanilla-extract/e2e`          | Rsbuild builds, dev server, watch mode, persistent cache, browser HMR (Playwright)                                      |
+| `tests/conformance`                       | `@rsbuild-plugin-vanilla-extract/conformance`  | vanilla-extract's fixtures built with this plugin and `@vanilla-extract/webpack-plugin`, compared                       |
+| `tests/integrations`                      | `@rsbuild-plugin-vanilla-extract/integrations` | Rslib, Rstest, Rspress, storybook-rsbuild, Modern.js through their CLIs; the docs' snippets, options and links          |
+| `tests/release`                           | `@rsbuild-plugin-vanilla-extract/release`      | tests of `scripts/release.mjs` (`node:test`)                                                                            |
+| `docs`                                    |                                                | user docs, and `design.md` for contributors                                                                             |
+| `scripts`                                 |                                                | `ensure-plugin-dist.mjs` (builds `dist/` when stale), `lint-package.mjs`, `check-compat.mjs`, `release.mjs`, `pnpm.mjs` |
 
-| Directory                                 | Package                                        | What it is                                                                                                                                                         |
-| ----------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `packages/rsbuild-plugin-vanilla-extract` | `rsbuild-plugin-vanilla-extract`               | the plugin (TypeScript, built with Rslib), with its unit and build tests                                                                                           |
-| `tests/e2e`                               | `@rsbuild-plugin-vanilla-extract/e2e`          | Rsbuild builds, dev server, watch mode, persistent cache, browser HMR (Playwright)                                                                                 |
-| `tests/conformance`                       | `@rsbuild-plugin-vanilla-extract/conformance`  | vanilla-extract's own fixtures built with this plugin and with `@vanilla-extract/webpack-plugin`, compared; results in its [README](./tests/conformance/README.md) |
-| `tests/integrations`                      | `@rsbuild-plugin-vanilla-extract/integrations` | Rslib (bundle and bundleless), Rstest, Rspress, storybook-rsbuild and Modern.js through their CLIs; the docs' configuration snippets and the migration example     |
-| `website`                                 | `@rsbuild-plugin-vanilla-extract/website`      | the documentation site, styled with the plugin itself                                                                                                              |
-| `docs`                                    |                                                | design notes and drafts of upstream issues (`docs/upstream`, not filed); the M0 spike is in git history (`f718207`)                                                |
-| `scripts`                                 |                                                | `ensure-plugin-dist.mjs`: builds the plugin before a suite or a typecheck when `dist/` is stale; `lint-package.mjs`: `pnpm lint:package`                           |
+## Commands
 
-## Development
-
-Requirements: Node.js `^20.19.0 || >=22.12.0` and pnpm (the version in `packageManager`).
+pnpm (the version in `packageManager`) downloads the Node.js of `devEngines.runtime` on
+install. The plugin itself supports Node.js `>=22.22.0`.
 
 ```sh
 pnpm install
-pnpm build          # the plugin, and the docs site
-pnpm lint           # Biome, then tsc in every package (builds the plugin first when dist/ is stale)
-pnpm test           # every package's tests, one package at a time (same)
+pnpm build          # the plugin
+pnpm fmt            # oxfmt; pnpm fmt:check only checks
+pnpm lint           # rslint
+pnpm typecheck      # tsc in every package (builds the plugin first when dist/ is stale)
+pnpm test           # every package's tests, one package at a time
 pnpm lint:package   # publint on the packed tarball
+pnpm check:compat 2.3.0 1.21.0   # the packed plugin on these @rsbuild/core and @vanilla-extract/css versions
 ```
 
-CI (`.github/workflows/ci.yml`) runs lint, tests and `lint:package` on Linux (Node 20.19.0,
-22.12.0 and the latest LTS) and on Windows. A separate weekly workflow
-(`.github/workflows/canary.yml`, also started by hand) installs the latest releases of Rsbuild,
-Rspack, Rslib, Rstest, Rspress and the vanilla-extract packages over the lockfile and runs lint
-and tests on Linux; it does not run on pull requests.
-
-One suite at a time:
+One suite:
 
 ```sh
-pnpm --filter rsbuild-plugin-vanilla-extract test               # unit and build tests
+pnpm --filter rsbuild-plugin-vanilla-extract test
 pnpm --filter @rsbuild-plugin-vanilla-extract/e2e test
-pnpm test:conformance                                           # UPDATE_CONFORMANCE_README=1 to refresh its README
+pnpm test:conformance                       # UPDATE_CONFORMANCE_README=1 rewrites its tables
 pnpm --filter @rsbuild-plugin-vanilla-extract/integrations test
-pnpm --filter @rsbuild-plugin-vanilla-extract/website test      # builds the site, checks links and translations
 ```
 
-The browser tests (e2e HMR, conformance, integrations) need Chromium from Playwright:
-`pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install chromium`. Without it
-they skip locally; with `CI` set they fail.
+The browser tests need Chromium:
+`pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install chromium`. Without
+it they skip on a local machine; with `CI` set they fail.
 
-### Documentation site
+CI (`.github/workflows/ci.yml`) runs the format check, lint, typecheck, tests and
+`lint:package` on Linux (Node 22, 24, 26) and Windows, and `check:compat` on the lowest and
+latest `@rsbuild/core` and `@vanilla-extract/css`. It also runs once a week.
 
-```sh
-pnpm --filter @rsbuild-plugin-vanilla-extract/website dev    # rspress dev
-pnpm --filter @rsbuild-plugin-vanilla-extract/website build  # rspress build, into website/doc_build
-pnpm --filter @rsbuild-plugin-vanilla-extract/website sync   # copy the conformance tables into the site
-```
+## Docs
 
-Every page exists in `website/docs/en` and `website/docs/zh` with the same headings (explicit
-`{#id}` anchors), code blocks and components; `website/tests/site.test.ts` checks that, builds the
-site and checks every internal link and anchor of the output. Configuration snippets marked
-`fixture="<fixture>/<file>"` and files included from `tests/integrations/fixtures` are built by
-`tests/integrations/tests/docs.test.ts` and `migration.test.ts`.
+Code blocks in `docs/*.md` and the package README carry test attributes after the language,
+which GitHub and npm do not render:
+
+- `fixture="<fixture>/<file>"`: `tests/integrations/tests/docs.test.ts` writes the block into
+  a copy of that fixture in `tests/integrations/fixtures` and builds it with the tool's CLI.
+  A JSON block must be part of the fixture's file.
+- `file="<fixture>/<file>"`: the block equals that fixture file (after an optional first
+  `// <name>` comment line).
+
+The same test checks that the package README's options table lists every option of
+`PluginVanillaExtractOptions`, and that relative links and anchors resolve.
 
 ## License
 
-[MIT](./LICENSE), Copyright (c) 2026 YiCChi. Parts of the plugin are ported from
+[MIT](./LICENSE). Parts of the plugin are ported from
 [vanilla-extract](https://github.com/vanilla-extract-css/vanilla-extract) (MIT, Copyright (c) 2021 SEEK),
-and one pattern follows [mlly](https://github.com/unjs/mlly) (MIT); see [`THIRD_PARTY_NOTICES.md`](./packages/rsbuild-plugin-vanilla-extract/THIRD_PARTY_NOTICES.md).
+and one pattern follows [mlly](https://github.com/unjs/mlly) (MIT); see
+[`THIRD_PARTY_NOTICES.md`](./packages/rsbuild-plugin-vanilla-extract/THIRD_PARTY_NOTICES.md).

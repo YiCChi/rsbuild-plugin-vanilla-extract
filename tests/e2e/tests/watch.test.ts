@@ -1,7 +1,9 @@
 // `rsbuild build --watch`: rebuilds after edits to style files and their dependencies.
 import fs from 'node:fs';
 import path from 'node:path';
+
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
+
 import { APP } from './helpers/app';
 import {
   BUILD_DONE,
@@ -185,7 +187,7 @@ endFileScope();
     expect(count(css(dir), '#639')).toBe(1);
   });
 
-  test('library CSS survives editing its importer (review M2)', async () => {
+  test('library CSS survives editing its importer', async () => {
     const p = path.join(dir, 'src/panel.css.ts');
     fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace('padding: 1', 'padding: 2'));
     expect(await w.waitFor(DONE, 2)).toBe(true);

@@ -1,4 +1,4 @@
-// Debug names from exports (design §4), driven by real vanilla-extract code:
+// Debug names from exports (design §3), driven by real vanilla-extract code:
 // style definitions run under `setAdapter` / `setFileScope` with `identOption: 'debug'`,
 // the namespace goes through buildRenameMap, and the assertions read the renamed
 // identifiers and the CSS produced from the renamed structured data.
@@ -6,9 +6,10 @@ import hash from '@emotion/hash';
 import { describe, expect, test } from '@rstest/core';
 import { createTheme, createVar, fontFace, keyframes, style, styleVariants } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
+
 import { buildRenameMap, createStringRenamer, mapDeep } from '../src/rename';
 import { getFunctionSerializer } from '../src/serialize';
-import { evaluate, own, varName } from './helpers/evaluate';
+import { evaluate, type ModuleExports, own, varName } from './helpers/evaluate';
 
 const PKG = 'my-app';
 const ID = '[0-9a-z]+';
@@ -24,7 +25,7 @@ function findPath(base: string, pred: (h: string) => boolean): string {
   throw new Error('no path found');
 }
 
-// Same shape as the `names-dev` case of the M0 spike (`git show f718207:docs/spike/verify.mjs`).
+// Same shape as the `names-dev` case of the first prototype (`git show f718207:docs/spike/verify.mjs`).
 const CARD_SOURCE = `
 import { vars } from './theme.css';
 const internal = style({ outline: 'none' });
@@ -40,7 +41,7 @@ export const card = recipe({ base: [root], variants: { size: { sm: { fontSize: 1
 export default style({ color: 'black' });
 `;
 
-describe('design §4.3 naming table', () => {
+describe('naming table (debug names)', () => {
   const result = evaluate(
     [
       {
@@ -120,7 +121,7 @@ describe('design §4.3 naming table', () => {
   });
 
   test('recipe base, variant and compound variant', () => {
-    const cfg = getFunctionSerializer(ns.card)?.args[0] as any;
+    const cfg = getFunctionSerializer(ns.card)?.args[0] as ModuleExports;
     expect(r(own(cfg.defaultClassName))).toMatch(re(`^my_card_card__${ID}$`));
     expect(r(own(cfg.variantClassNames.size.sm))).toMatch(re(`^my_card_card_size_sm__${ID}$`));
     expect(r(own(cfg.compoundVariants[0][1]))).toMatch(re(`^my_card_card_compound_0__${ID}$`));
@@ -280,7 +281,7 @@ describe('dotted file names', () => {
   });
 });
 
-describe('export lists name values after their local variable, as Babel does (M3b review)', () => {
+describe('export lists name values after their local variable, as Babel does', () => {
   const source = [
     'const root = style({ color: "red" });',
     'export { root as alias };',

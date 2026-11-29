@@ -54,14 +54,42 @@ export function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv 
 const created: string[] = [];
 const live = new Set<ChildProcess>();
 
-/** Kill every child process still running, then remove the fixtures. For afterAll(). */
-export function cleanup(): void {
+// Every tool must write into its fixture copy. A tool that resolves its root from the
+// process instead (the cwd is this package, its parent is the repository) would leave build
+// output next to the sources: directories that were not there when this module loaded.
+const REPO = path.resolve(PKG_DIR, '../..');
+const dirsOf = (dir: string): string[] =>
+  fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
+    .map((e) => e.name);
+const knownDirs = new Map([REPO, PKG_DIR].map((d) => [d, new Set(dirsOf(d))]));
+for (const d of knownDirs.keys()) {
+  if (fs.existsSync(path.join(d, 'dist')))
+    throw new Error(`${path.join(d, 'dist')} is build output a test leaked earlier: delete it`);
+}
+
+function removeFixtures(): void {
   for (const p of live) p.kill('SIGKILL');
   live.clear();
   for (const dir of created.splice(0))
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
-process.once('exit', cleanup);
+
+/**
+ * Kill every child process still running, remove the fixtures, and fail when a test wrote
+ * into the repository instead of its fixture. For afterAll().
+ */
+export function cleanup(): void {
+  removeFixtures();
+  const leaked = [...knownDirs].flatMap(([d, known]) =>
+    dirsOf(d)
+      .filter((n) => !known.has(n))
+      .map((n) => path.join(d, n)),
+  );
+  if (leaked.length) throw new Error(`a test wrote into the repository: ${leaked.join(', ')}`);
+}
+process.once('exit', removeFixtures);
 
 function track<T extends ChildProcess>(p: T): T {
   live.add(p);

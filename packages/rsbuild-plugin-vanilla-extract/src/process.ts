@@ -3,6 +3,7 @@
 // the unit tests drive this exact code.
 import type { Adapter, FileScope } from '@vanilla-extract/css';
 import type { transformCss as TransformCss } from '@vanilla-extract/css/transformCss';
+
 import { buildRenameMap, createStringRenamer, mapDeep, type RegistryEntry } from './rename';
 import type { IdentifierOption } from './types';
 
@@ -63,7 +64,7 @@ export interface Processed {
 
 export function processEvalResult({ result, identifiers, packageName, ve, rewriteCss }: ProcessOptions): Processed {
   const { collector, registry } = result;
-  // Debug names (design §4): rename on structured data, before transformCss escapes anything (review B4).
+  // Debug names (design §3): rename on structured data, before transformCss escapes anything.
   const rename =
     identifiers === 'debug' ? createStringRenamer(buildRenameMap(registry, packageName)) : (s: string) => s;
 

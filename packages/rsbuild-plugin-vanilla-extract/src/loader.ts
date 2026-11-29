@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
+
 import type { Rspack } from '@rsbuild/core';
+
 import { COLLECTOR, ENTRY, ENTRY_RE, REGISTRY, STORE } from './constants';
 import { cssHash, cssRequest } from './css-loader';
 import { cssStore } from './css-store';
@@ -102,7 +104,7 @@ removeAdapter();
 store.pushedAdapters -= 1;`;
   }
   if (q.has('ve-entry')) {
-    // A stable plugin-owned entry: editing the user's file must not rebuild the entry itself (review B2).
+    // A stable plugin-owned entry: editing the user's file must not rebuild the entry itself.
     return `
 export { collector } from ${JSON.stringify(`${ENTRY}?ve-setup`)};
 export { registry } from ${JSON.stringify(REGISTRY)};
@@ -187,8 +189,8 @@ async function main(ctx: Context, source: string, { key, root, packageName, outp
   const { result, rename, scopes, unusedCompositionRegex } = evaluated;
 
   // One import per file scope. The request names the CSS by hash; the CSS itself goes
-  // to the compiler's CSS store, where the virtual CSS module reads it (css-loader.ts, design §7.2).
-  // Rslib bundleless output: imports of CSS files instead (lib-css.ts, design §6.1).
+  // to the compiler's CSS store, where the virtual CSS module reads it (css-loader.ts, design §4).
+  // Rslib bundleless output: imports of CSS files instead (lib-css.ts, design §5).
   const cssImports: string[] = [];
   if (outputCss) {
     const stored = cssStore(ctx._compiler);

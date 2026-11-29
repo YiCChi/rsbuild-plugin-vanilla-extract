@@ -1,5 +1,6 @@
 // Runs in every project (node, jsdom, happy-dom).
 import { expect, test } from '@rstest/core';
+
 import { button, label } from '../src/button.css';
 import { themeClass, vars } from '../src/theme.css';
 

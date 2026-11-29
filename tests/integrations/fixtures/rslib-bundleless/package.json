@@ -2,6 +2,13 @@
   "name": "ve-kit",
   "private": true,
   "type": "module",
+  "sideEffects": [
+    "*.css",
+    "*_css.js",
+    "*_css.cjs",
+    "./dist/esm/index.js",
+    "./dist/cjs/index.cjs"
+  ],
   "exports": {
     ".": {
       "types": "./dist/esm/index.d.ts",
@@ -19,13 +26,6 @@
       "require": "./dist/cjs/*.cjs"
     }
   },
-  "sideEffects": [
-    "*.css",
-    "*_css.js",
-    "*_css.cjs",
-    "./dist/esm/index.js",
-    "./dist/cjs/index.cjs"
-  ],
   "dependencies": {
     "@vanilla-extract/recipes": "^0.5.7"
   },

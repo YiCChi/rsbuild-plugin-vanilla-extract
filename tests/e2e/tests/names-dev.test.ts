@@ -1,5 +1,6 @@
-// Debug class names in development (design §4), through a real dev build.
+// Debug class names in development (design §3), through a real dev build.
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
+
 import { APP } from './helpers/app';
 import { type BuildResult, build, cleanup, css, js, makeFixture } from './helpers/fixture';
 

@@ -6,4 +6,3 @@ coverage/
 .cache/
 *.tsbuildinfo
 .pack/
-doc_build/

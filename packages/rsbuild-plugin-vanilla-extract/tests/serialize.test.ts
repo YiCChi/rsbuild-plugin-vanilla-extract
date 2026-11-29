@@ -12,6 +12,7 @@
 // Where our output differs in substance, the test says so.
 import { describe, expect, test } from '@rstest/core';
 import { addFunctionSerializer } from '@vanilla-extract/css/functionSerializer';
+
 import { serializeVanillaModule } from '../src/serialize';
 
 const lines = (...l: string[]) => l.join('\n');
@@ -202,7 +203,6 @@ describe('serializeVanillaModule', () => {
   });
 
   test('an object exported under several names keeps its identity', () => {
-    // Shape of the reviewer's src4/keys.css.ts.
     const shared = { a: 1 };
     const code = serializeVanillaModule([], { one: shared, two: shared, nested: { shared } });
     expect(code).toBe(
@@ -452,7 +452,7 @@ describe('values', () => {
   });
 });
 
-// Values JSON-style output would get wrong (PR review 2.5). Upstream's javascript-stringify
+// Values JSON-style output would get wrong. Upstream's javascript-stringify
 // gets them wrong too (`{__proto__:…}` sets the prototype, `[,]`-less holes shorten arrays).
 describe('own __proto__ keys and sparse arrays', () => {
   const run = (code: string, names: string[]) =>

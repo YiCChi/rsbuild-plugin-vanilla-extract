@@ -1,8 +1,10 @@
-// Design §7.2: in development, module ids are named after their request. The virtual CSS
+// Design §4: in development, module ids are named after their request. The virtual CSS
 // request must not carry the CSS itself, or every reference to the module repeats it.
 import fs from 'node:fs';
 import path from 'node:path';
+
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
+
 import { DESIGN_SYSTEM } from './helpers/design-system';
 import { type BuildResult, build, cleanup, css, js, makeFixture } from './helpers/fixture';
 

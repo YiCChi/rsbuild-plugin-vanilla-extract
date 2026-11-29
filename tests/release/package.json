@@ -1,0 +1,9 @@
+{
+  "name": "@rsbuild-plugin-vanilla-extract/release",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

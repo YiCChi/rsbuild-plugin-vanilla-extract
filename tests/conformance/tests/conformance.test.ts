@@ -6,8 +6,10 @@
 // screenshots) and checked against upstream's snapshots. See README.md.
 import fs from 'node:fs';
 import path from 'node:path';
+
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
 import { chromium } from 'playwright';
+
 import { EXCEPTIONS, OFFICIAL_FAILS, TEMPLATE_STRING_PATHS_COLORS, UPSTREAM_DIFFERENCES } from './expected';
 import { CONFORMANCE_DIR, FIXTURES, MODES } from './helpers/project';
 import {
