@@ -161,14 +161,36 @@ describe('version floors', () => {
 describe('workflows', () => {
   test('release.yml reads only the outputs that `release.mjs status` sets', () => {
     const text = read(`${WORKFLOWS}/release.yml`);
-    const used = [...text.matchAll(/\b(?:needs|steps)\.status\.outputs\.([\w-]+)/g)].map((m) => m[1]);
-    assert.ok(used.length, 'release.yml: no `status` outputs found');
-    const unknown = [...new Set(used)].filter((k) => !STATUS_OUTPUTS.includes(k));
+    const job = jobs(text).get('status');
+    assert.ok(job, 'release.yml: no `status` job');
+    // The job's `outputs:` map: `key: ${{ steps.status.outputs.<key> }}`, one per line.
+    const start = job.indexOf('    outputs:');
+    assert.notEqual(start, -1, 'release.yml: the `status` job has no `outputs:`');
+    const outputs = new Map();
+    for (const line of job.slice(start + 1)) {
+      if (!/^ {6}\S/.test(line)) break;
+      const m = /^ {6}([\w-]+):\s*\$\{\{\s*steps\.status\.outputs\.([\w-]+)\s*\}\}\s*$/.exec(line);
+      assert.ok(
+        m,
+        `release.yml, status job outputs: expected \`<key>: \${{ steps.status.outputs.<key> }}\`, got ${line.trim()}`,
+      );
+      assert.equal(m[2], m[1], `release.yml: status output ${m[1]} maps to steps.status.outputs.${m[2]}`);
+      outputs.set(m[1], m[2]);
+    }
+    assert.ok(outputs.size, 'release.yml: the `status` job declares no outputs');
+
+    const fromStep = [...text.matchAll(/\bsteps\.status\.outputs\.([\w-]+)/g)].map((m) => m[1]);
+    const unknown = [...new Set(fromStep)].filter((k) => !STATUS_OUTPUTS.includes(k));
     assert.deepEqual(
       unknown,
       [],
       `release.yml reads outputs that status() does not set (${STATUS_OUTPUTS.join(', ')})`,
     );
+
+    const fromJob = [...text.matchAll(/\bneeds\.status\.outputs\.([\w-]+)/g)].map((m) => m[1]);
+    assert.ok(fromJob.length, 'release.yml: no `needs.status.outputs.<key>` found');
+    const undeclared = [...new Set(fromJob)].filter((k) => !outputs.has(k));
+    assert.deepEqual(undeclared, [], 'release.yml reads `needs.status.outputs` that the status job does not declare');
   });
 
   test('the workflows run only commands that release.mjs has', () => {
@@ -195,28 +217,38 @@ describe('workflows', () => {
     assert.deepEqual(needs.toSorted(), others.toSorted(), 'ci.yml: `ci.needs` is not the list of the other jobs');
   });
 
+  // The `CI` job lets only `intents` be skipped: a condition on another job would make it fail.
+  test('in ci.yml only `intents` (and `ci`) has a job-level `if:`', () => {
+    const conditional = [...jobs(CI)]
+      .filter(([id, lines]) => id !== 'ci' && lines.some((l) => /^ {4}if:/.test(l)))
+      .map(([id]) => id);
+    assert.deepEqual(conditional, ['intents'], 'ci.yml: jobs with a job-level `if:`');
+  });
+
   test('actions are pinned to a commit, with the version as a comment', () => {
     const pin = /^[\w.-]+\/[\w.-]+(?:\/[\w.-]+)*@[0-9a-f]{40} # v\d+(?:\.\d+){0,2}$/;
-    const bad = workflows.flatMap(({ file, text }) =>
+    const uses = workflows.flatMap(({ file, text }) =>
       text
         .split('\n')
-        .map((line, i) => ({ line: i + 1, uses: /^\s*(?:- )?uses:\s*(.*?)\s*$/.exec(line)?.[1] }))
-        .filter((u) => u.uses !== undefined && !pin.test(u.uses))
-        .map((u) => `${file}:${u.line}: ${u.uses}`),
+        .map((line, i) => ({ file, line: i + 1, uses: /^\s*(?:-\s+)?(['"]?)uses\1\s*:\s*(.*?)\s*$/.exec(line)?.[2] }))
+        .filter((u) => u.uses !== undefined),
     );
+    assert.ok(uses.length, 'no `uses:` lines found in the workflows');
+    const bad = uses.filter((u) => !pin.test(u.uses)).map((u) => `${u.file}:${u.line}: ${u.uses}`);
     assert.deepEqual(bad, [], 'expected `uses: owner/repo[/path]@<40 hex sha> # v<version>` (.github/dependabot.yml)');
   });
 
   // Suites that do not run on Windows, and why.
   const NOT_ON_WINDOWS = {
     '@rsbuild-plugin-vanilla-extract/release':
-      'scripts/release.mjs runs only in the release workflow, on Linux; the contract checks read files',
+      'scripts/release.mjs runs only on Linux runners (release.yml, the `intents` job of ci.yml); the ' +
+      'repository checks only read files',
   };
 
   test('the Windows job runs every test suite, or the suite is listed here', () => {
     const windows = jobs(CI).get('windows');
     assert.ok(windows, 'ci.yml: no `windows` job');
-    const runs = windows.join('\n');
+    const tested = new Set(windows.map((l) => /^\s+- run: pnpm --filter (\S+) test\s*$/.exec(l)?.[1]).filter(Boolean));
     const suites = workspacePackages().filter((p) => p.manifest.scripts?.test);
     for (const name of Object.keys(NOT_ON_WINDOWS)) {
       assert.ok(
@@ -226,7 +258,7 @@ describe('workflows', () => {
     }
     const missing = suites
       .map((p) => p.manifest.name)
-      .filter((name) => !Object.hasOwn(NOT_ON_WINDOWS, name) && !runs.includes(`pnpm --filter ${name} test`));
+      .filter((name) => !Object.hasOwn(NOT_ON_WINDOWS, name) && !tested.has(name));
     assert.deepEqual(missing, [], 'not tested in the Windows job of ci.yml: add a step, or list it in NOT_ON_WINDOWS');
   });
 });
@@ -247,7 +279,9 @@ describe('CONTRIBUTING.md', () => {
   });
 
   test('it names every manifest field that needs a change intent (RELEASE_FIELDS)', () => {
-    const missing = RELEASE_FIELDS.filter((f) => !text.includes(`\`${f}\``));
+    const section = /^## Change intents\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text)?.[1];
+    assert.ok(section, 'CONTRIBUTING.md: no "## Change intents" section');
+    const missing = RELEASE_FIELDS.filter((f) => !section.includes(`\`${f}\``));
     assert.deepEqual(missing, [], 'CONTRIBUTING.md, "Change intents": fields of RELEASE_FIELDS not listed');
   });
 });
@@ -255,11 +289,12 @@ describe('CONTRIBUTING.md', () => {
 test('no tracked text file contains CJK characters', () => {
   const git = spawnSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' });
   assert.equal(git.status, 0, git.stderr);
-  // Han, kana, Hangul, CJK punctuation (U+3000-303F) and fullwidth forms (U+FF00-FFEF). The
-  // ranges are built from code points: the formatter would write them out as characters.
+  // Han, kana (with the marks they share, as U+30FC), Hangul, CJK punctuation (U+3000-303F)
+  // and fullwidth forms (U+FF00-FFEF). The ranges are built from code points: the formatter
+  // would write them out as characters.
   const [a, b, c, d] = [0x3000, 0x303f, 0xff00, 0xffef].map((x) => String.fromCodePoint(x));
   const cjk = new RegExp(
-    `[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}${a}-${b}${c}-${d}]`,
+    `[\\p{Script=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{Script=Hangul}${a}-${b}${c}-${d}]`,
     'u',
   );
   const offending = [];

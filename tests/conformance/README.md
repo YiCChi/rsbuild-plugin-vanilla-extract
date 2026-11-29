@@ -5,8 +5,8 @@ own, with Rsbuild twice: once with `rsbuild-plugin-vanilla-extract` ("ours") and
 with `@vanilla-extract/webpack-plugin` registered through `tools.rspack.plugins` as
 [Rsbuild's CSS-in-JS guide](https://rsbuild.rs/guide/styling/css-in-js) describes
 ("official"). It compares what the two builds export, render and emit, and checks ours
-against the expectations upstream's own tests store. The versions of Rsbuild and the
-vanilla-extract packages are those of the catalog in `pnpm-workspace.yaml`.
+against the expectations upstream's own tests store, at the versions this package
+installs.
 
 ```sh
 pnpm test:conformance                  # from the repository root; also part of `pnpm test`
@@ -145,7 +145,7 @@ For each fixture, in a production build (`rsbuild build`) and a development-mode
 
 **Rslib bundleless library** (`tests/bundleless.test.ts`, production only): `themed`, the
 fixture of the Rollup plugin's `preserveModules` tests, built as a bundleless library with
-Rslib 1.1.0 and this plugin (one `<name>_css.js` and one `<name>_css.css` per style file,
+Rslib and this plugin (one `<name>_css.js` and one `<name>_css.css` per style file,
 design §5). Its style modules, imported in Node, export what the official plugin's and
 this plugin's bundle-mode probes export; its CSS files (raw) hold the official raw CSS's
 top-level nodes, each once and in the official order within every file; a plain Rsbuild
