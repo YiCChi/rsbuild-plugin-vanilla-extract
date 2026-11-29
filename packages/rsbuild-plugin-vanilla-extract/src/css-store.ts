@@ -1,6 +1,7 @@
 // CSS of each file scope by content hash, one map per Rspack compiler (one per Rsbuild
 // environment and instance). The main loader writes an entry before it returns the
-// import of `<scope>.vanilla.css!=!css-loader.js?...&hash=<h>`; the CSS loader reads it.
+// import of the scope's virtual CSS module, whose request names the hash (css-request.ts);
+// the CSS loader reads it.
 //
 // Pruning (after each compilation): in watch mode Rspack rebuilds the modules of the
 // previous compilation whose dependencies changed *before* the main loaders run, and
