@@ -6,9 +6,10 @@ import hash from '@emotion/hash';
 import { describe, expect, test } from '@rstest/core';
 import { createTheme, createVar, fontFace, keyframes, style, styleVariants } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
+
 import { buildRenameMap, createStringRenamer, mapDeep } from '../src/rename';
 import { getFunctionSerializer } from '../src/serialize';
-import { evaluate, own, varName } from './helpers/evaluate';
+import { evaluate, type ModuleExports, own, varName } from './helpers/evaluate';
 
 const PKG = 'my-app';
 const ID = '[0-9a-z]+';
@@ -120,7 +121,7 @@ describe('design §4.3 naming table', () => {
   });
 
   test('recipe base, variant and compound variant', () => {
-    const cfg = getFunctionSerializer(ns.card)?.args[0] as any;
+    const cfg = getFunctionSerializer(ns.card)?.args[0] as ModuleExports;
     expect(r(own(cfg.defaultClassName))).toMatch(re(`^my_card_card__${ID}$`));
     expect(r(own(cfg.variantClassNames.size.sm))).toMatch(re(`^my_card_card_size_sm__${ID}$`));
     expect(r(own(cfg.compoundVariants[0][1]))).toMatch(re(`^my_card_card_compound_0__${ID}$`));

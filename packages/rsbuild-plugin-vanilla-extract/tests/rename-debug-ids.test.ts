@@ -30,7 +30,8 @@ import {
   styleVariants,
 } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
-import { evaluate } from './helpers/evaluate';
+
+import { evaluate, type ModuleExports } from './helpers/evaluate';
 
 // Upstream transforms './dir/mockFilename.css.ts'.
 const FILE = 'dir/mockFilename.css.ts';
@@ -38,7 +39,7 @@ const PKG = 'my-package';
 const ID = '[0-9a-z]+';
 const re = (pattern: string) => new RegExp(pattern);
 
-type Ns = Record<string, any>;
+type Ns = ModuleExports;
 
 /** Flatten every string reachable from the exports (recipes: their class name config). */
 function strings(value: unknown, path = '', out: Record<string, string> = {}): Record<string, string> {
@@ -168,8 +169,8 @@ describe('babel-plugin-debug-ids parity (supported)', () => {
     expectParity(
       'export let reset;\nreset = layer();',
       () => {
-        // biome-ignore lint/style/useConst: mirrors the upstream case (declaration, then assignment).
         let reset: string;
+        // rslint-disable-next-line prefer-const -- mirrors the upstream case (declaration, then assignment).
         reset = layer();
         return { reset };
       },
@@ -264,9 +265,7 @@ describe('babel-plugin-debug-ids parity (supported)', () => {
     const counter = { n: 0 };
     expectParity(
       'export const one = (something++, style({ zIndex: 1 }));',
-      // biome-ignore lint/complexity/noCommaOperator: the upstream case is about the comma operator.
       () => ({ one: (counter.n++, style({ zIndex: 1 })) }),
-      // biome-ignore lint/complexity/noCommaOperator: the upstream case is about the comma operator.
       () => ({ one: (counter.n++, style({ zIndex: 1 }, 'one')) }),
     );
     expect(counter.n).toBe(2);

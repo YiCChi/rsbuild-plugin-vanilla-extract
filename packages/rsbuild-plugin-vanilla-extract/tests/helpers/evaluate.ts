@@ -7,6 +7,7 @@ import type { FileScope } from '@vanilla-extract/css';
 import * as adapter from '@vanilla-extract/css/adapter';
 import { endFileScope, setFileScope } from '@vanilla-extract/css/fileScope';
 import { transformCss } from '@vanilla-extract/css/transformCss';
+
 import { declaredExportNames, exportLocalNames } from '../../src/file-scope';
 import { type Collector, processEvalResult } from '../../src/process';
 import type { RegistryEntry } from '../../src/rename';
@@ -15,13 +16,20 @@ import { register, registry } from '../../src/runtime/registry.js';
 import { serializeVanillaModule } from '../../src/serialize';
 import type { IdentifierOption } from '../../src/types';
 
+/**
+ * The exports of an evaluated style file. The tests index into them freely (nested
+ * vars, recipe configs), so the values are left untyped.
+ */
+// rslint-disable-next-line @typescript-eslint/no-explicit-any -- dynamic module exports, the single escape hatch of the tests.
+export type ModuleExports = Record<string, any>;
+
 export interface StyleFile {
   filePath: string;
   /**
    * Evaluated inside the file scope; the returned object stands in for the module namespace.
    * Receives the namespaces of the files evaluated before it (its "imports").
    */
-  define: (imports: Record<string, Record<string, any>>) => Record<string, unknown>;
+  define: (imports: Record<string, ModuleExports>) => Record<string, unknown>;
   /** Source text, read for its declared export names (as the scoped loader does). */
   source?: string;
   /** Explicit declared names; overrides `source`. */
@@ -32,7 +40,7 @@ export interface Evaluated {
   registry: RegistryEntry[];
   collector: Collector;
   /** Namespace of each file, by file path. */
-  ns: Record<string, Record<string, any>>;
+  ns: Record<string, ModuleExports>;
   rename: (s: string) => string;
   /** CSS of all file scopes, as the main loader would emit it. */
   css: string;
@@ -54,7 +62,7 @@ export function evaluate(files: StyleFile[], packageName = '', options: Evaluate
   const identifiers = options.identifiers ?? 'debug';
   const { collector, adapter: collecting } = createCollector(() => identifiers);
   registry.length = 0;
-  const ns: Record<string, Record<string, any>> = {};
+  const ns: Record<string, ModuleExports> = {};
   adapter.setAdapter(collecting);
   try {
     for (const file of files) {

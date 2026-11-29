@@ -24,7 +24,7 @@ pnpm add -D rsbuild-plugin-vanilla-extract @vanilla-extract/css
 ```
 
 Peer dependencies: `@rsbuild/core` `^2.3.0`, `@vanilla-extract/css` `^1.21.0`.
-Node.js `^20.19.0 || >=22.12.0`. `@vanilla-extract/recipes`, `sprinkles` and
+Node.js `>=22.22.0`. `@vanilla-extract/recipes`, `sprinkles` and
 `dynamic` need no setting.
 
 ## Usage

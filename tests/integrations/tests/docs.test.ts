@@ -11,7 +11,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
+
 import {
   BIN,
   cleanup,
@@ -72,7 +74,9 @@ function snippets(): Snippet[] {
 function isPart(a: unknown, b: unknown): boolean {
   if (Array.isArray(a)) return JSON.stringify(a) === JSON.stringify(b);
   if (a && typeof a === 'object')
-    return !!b && typeof b === 'object' && Object.entries(a).every(([k, v]) => isPart(v, (b as any)[k]));
+    return (
+      !!b && typeof b === 'object' && Object.entries(a).every(([k, v]) => isPart(v, (b as Record<string, unknown>)[k]))
+    );
   return a === b;
 }
 

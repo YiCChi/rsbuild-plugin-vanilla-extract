@@ -2,6 +2,7 @@
 // reproduces a defect found in review; see the comments for the item numbers.
 import fs from 'node:fs';
 import path from 'node:path';
+
 import hash from '@emotion/hash';
 import {
   createLogger,
@@ -12,6 +13,7 @@ import {
   type Rspack,
 } from '@rsbuild/core';
 import { afterAll, describe, expect, rs, test } from '@rstest/core';
+
 import { build, installed, loadPlugin, makeFixture, readAll, removeFixtures, veLinks } from './helpers/build';
 
 afterAll(removeFixtures);
@@ -289,7 +291,14 @@ export const nested = { shared };
     });
     const css = out.css('dist/static');
     const r = (await out.run('dist/server/index.js', 'KEYS')) as {
-      ns: Record<string, any>;
+      ns: {
+        accent: string;
+        cls: string;
+        inlineVars: Record<string, string>;
+        byClass: Record<string, unknown>;
+        vars: { color: string };
+        flat: { foo: string };
+      };
       same: boolean;
       nested: boolean;
     };

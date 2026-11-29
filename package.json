@@ -7,16 +7,25 @@
     "build": "pnpm -r run build",
     "test": "pnpm -r --workspace-concurrency=1 run test",
     "test:conformance": "pnpm --filter @rsbuild-plugin-vanilla-extract/conformance test",
-    "lint": "biome check . && node scripts/ensure-plugin-dist.mjs && pnpm -r run typecheck",
+    "fmt": "oxfmt --write",
+    "fmt:check": "oxfmt --check",
+    "lint": "rslint",
+    "typecheck": "tsc && node scripts/ensure-plugin-dist.mjs && pnpm -r run typecheck",
     "lint:package": "node scripts/lint-package.mjs",
-    "format": "biome format --write ."
+    "check:compat": "node scripts/check-compat.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.9",
-    "publint": "^0.3.25"
+    "@rslint/core": "0.10.1",
+    "oxfmt": "0.80.0",
+    "publint": "0.3.25",
+    "typescript": "catalog:"
   },
-  "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "26.13.1",
+      "onFail": "download"
+    }
   },
-  "packageManager": "pnpm@12.21.0"
+  "packageManager": "pnpm@12.23.0"
 }

@@ -6,6 +6,7 @@
 // `__ve_fileScope`, the caller passes a root-relative posix path, and footers
 // (the debug-name self registration) are appended after endFileScope().
 import { describe, expect, test } from '@rstest/core';
+
 import {
   addFileScope,
   compiledCssImports,
@@ -177,7 +178,6 @@ describe('mixed ESM + CJS', () => {
       "const _css = require('@vanilla-extract/css');",
       '/* export const x = 1; */',
       'const note = \'import x from "y"\';',
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
       'const tpl = `export default ${1}`;',
       'exports.a = _css.style({});',
     ].join('\n');
@@ -261,7 +261,6 @@ describe('detectSyntax', () => {
 // hasDefaultExport (PR review 2.4): each case has real code after the tricky part, which
 // must still be seen as code.
 describe('lexing: template expressions, regex or division, line continuations', () => {
-  /* biome-ignore-start lint/suspicious/noTemplateCurlyInString: JS source text under test. */
   test.each([
     [
       'a string with } and ` in a template expression',
@@ -297,13 +296,11 @@ describe('lexing: template expressions, regex or division, line continuations', 
     expect(detectSyntax(source).hasESM).toBe(true);
     expect(declaredExportNames(source).length).toBe(1);
   });
-  /* biome-ignore-end lint/suspicious/noTemplateCurlyInString: JS source text under test. */
 
   test('a non-null `!` before a division in a template expression (fix review 4)', () => {
     const source = [
       "import { style } from '@vanilla-extract/css';",
       'const sizes = [1, 2];',
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
       'export const box = style({ aspectRatio: `${sizes[0]! / 2} / ${sizes[1]}` });',
       'export const other = style({});',
       'const local = style({});',
@@ -334,24 +331,19 @@ describe('lexing: template expressions, regex or division, line continuations', 
   });
 
   test('code inside template expressions is code: require() there makes an ES module mixed', () => {
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
     expect(detectSyntax('export const a = `${ require("x") }`;')).toEqual({ hasESM: true, isMixed: true });
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
     expect(detectSyntax('exports.a = `${"export default"}`;')).toEqual({ hasESM: false, isMixed: false });
   });
 });
 
 describe('stripCommentsAndStrings', () => {
   test('keeps delimiters and line breaks, blanks contents', () => {
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
     expect(stripCommentsAndStrings('a = "x"; // c\nb = `t${1}`; /* m\n */ c = /r/g;')).toBe(
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
       'a = ""; \nb = `${1}`;     \n    c = / /g;',
     );
   });
 
   test('template expressions are code: their strings and comments are blanked, nesting kept', () => {
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
     expect(stripCommentsAndStrings('`a${ "}" /* ` */ + `b${c}d` }e`; f')).toBe('`${ ""         + `${c}` }`; f');
   });
 });
@@ -401,7 +393,6 @@ describe('declaredExportNames', () => {
     expect(
       declaredExportNames('export const a = style({ x: [1, 2], y: f(3, 4) }),\n  { c, d } = obj, [e] = arr, g;'),
     ).toEqual(['a', 'c', 'd', 'e', 'g']);
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
     expect(declaredExportNames('export let a = cond ? 1 : 2, b = `${x, y}`;')).toEqual(['a', 'b']);
   });
 

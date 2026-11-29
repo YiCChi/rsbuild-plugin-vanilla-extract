@@ -28,21 +28,23 @@ dependency (`@emotion/hash`). Production class names are the same as those of
 
 ## Development
 
-Requirements: Node.js `^20.19.0 || >=22.12.0` and pnpm (the version in `packageManager`).
+Requirements: pnpm (the version in `packageManager`). pnpm downloads the Node.js of
+`devEngines.runtime` on install; the plugin itself supports Node.js `>=22.22.0`.
 
 ```sh
 pnpm install
 pnpm build          # the plugin, and the docs site
-pnpm lint           # Biome, then tsc in every package (builds the plugin first when dist/ is stale)
+pnpm fmt            # oxfmt (`pnpm fmt:check` to check only)
+pnpm lint           # rslint
+pnpm typecheck      # tsc in every package (builds the plugin first when dist/ is stale)
 pnpm test           # every package's tests, one package at a time (same)
 pnpm lint:package   # publint on the packed tarball
+pnpm check:compat 2.3.0 1.21.0   # the packed plugin in a consumer on these @rsbuild/core and @vanilla-extract/css versions
 ```
 
-CI (`.github/workflows/ci.yml`) runs lint, tests and `lint:package` on Linux (Node 20.19.0,
-22.12.0 and the latest LTS) and on Windows. A separate weekly workflow
-(`.github/workflows/canary.yml`, also started by hand) installs the latest releases of Rsbuild,
-Rspack, Rslib, Rstest, Rspress and the vanilla-extract packages over the lockfile and runs lint
-and tests on Linux; it does not run on pull requests.
+CI (`.github/workflows/ci.yml`) runs the format check, lint, typecheck, tests and `lint:package`
+on Linux (Node 22, 24 and 26) and on Windows, and `check:compat` on the lowest and the latest
+releases of `@rsbuild/core` and `@vanilla-extract/css`. It also runs weekly and by hand.
 
 One suite at a time:
 
