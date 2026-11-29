@@ -30,7 +30,10 @@ export function installed(name: string): string {
   return path.dirname(fs.realpathSync(pkgRequire.resolve(`${name}/package.json`)));
 }
 
-type PluginFactory = (options?: { identifiers?: 'short' | 'debug' }) => RsbuildPlugin;
+type PluginFactory = (options?: {
+  identifiers?: 'short' | 'debug';
+  externals?: string | RegExp | Array<string | RegExp>;
+}) => RsbuildPlugin;
 
 let plugin: Promise<PluginFactory> | undefined;
 export function loadPlugin(): Promise<PluginFactory> {

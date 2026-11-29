@@ -279,3 +279,44 @@ describe('dotted file names', () => {
     expect(rename(String(ns[filePath]?.tone.info))).toMatch(re(`^my\\.card_tone_info__${ID}$`));
   });
 });
+
+describe('export lists name values after their local variable, as Babel does (M3b review)', () => {
+  const source = [
+    'const root = style({ color: "red" });',
+    'export { root as alias };',
+    'const a = style({ color: "blue" });',
+    'const c = style({ color: "green" });',
+    'export { a as b, c };',
+    'const d = style({ color: "navy" });',
+    'export { d as default };',
+  ].join('\n');
+  const result = evaluate([
+    {
+      filePath: 'src/list.css.ts',
+      source,
+      define: () => {
+        const root = style({ color: 'red' });
+        const a = style({ color: 'blue' });
+        const c = style({ color: 'green' });
+        const d = style({ color: 'navy' });
+        return { alias: root, b: a, c, default: d };
+      },
+    },
+  ]);
+  const ns = result.ns['src/list.css.ts'] as Record<string, string>;
+  const name = (k: string) => result.rename(ns[k] as string);
+
+  test.each([
+    ['alias', 'root'],
+    ['b', 'a'],
+    ['c', 'c'],
+    ['default', 'd'],
+  ])('`%s` is named `%s`', (exported, local) => {
+    expect(name(exported)).toMatch(re(`^list_${local}__${ID}$`));
+    expect(result.css).toContain(`.${name(exported)} {`);
+  });
+
+  test('the exported names do not appear', () => {
+    expect(result.css).not.toMatch(/list_(alias|b|default)__/);
+  });
+});

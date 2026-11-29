@@ -1,0 +1,65 @@
+# rsbuild-plugin-vanilla-extract
+
+[vanilla-extract](https://vanilla-extract.style) for [Rsbuild](https://rsbuild.rs): `.css.ts`
+files are compiled and evaluated with Rspack's `importModule` in a dedicated layer of the same
+compilation, and their CSS goes through Rsbuild's CSS pipeline. No Babel, no esbuild, one runtime
+dependency (`@emotion/hash`). Production class names are the same as those of
+`@vanilla-extract/webpack-plugin`.
+
+- Package: [`packages/rsbuild-plugin-vanilla-extract`](./packages/rsbuild-plugin-vanilla-extract)
+  (its README is the one published to npm)
+- Documentation: [`website/`](./website), an Rspress site in English and Simplified Chinese
+  (`website/docs/en`, `website/docs/zh`)
+- Design notes (Chinese): [`docs/design.md`](./docs/design.md)
+
+## Workspace
+
+| Directory                                 | Package                                        | What it is                                                                                                                                                         |
+| ----------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `packages/rsbuild-plugin-vanilla-extract` | `rsbuild-plugin-vanilla-extract`               | the plugin (TypeScript, built with Rslib), with its unit and build tests                                                                                           |
+| `tests/e2e`                               | `@rsbuild-plugin-vanilla-extract/e2e`          | Rsbuild builds, dev server, watch mode, persistent cache, browser HMR (Playwright)                                                                                 |
+| `tests/conformance`                       | `@rsbuild-plugin-vanilla-extract/conformance`  | vanilla-extract's own fixtures built with this plugin and with `@vanilla-extract/webpack-plugin`, compared; results in its [README](./tests/conformance/README.md) |
+| `tests/integrations`                      | `@rsbuild-plugin-vanilla-extract/integrations` | Rslib (bundle and bundleless), Rstest, Rspress, storybook-rsbuild and Modern.js through their CLIs; the docs' configuration snippets and the migration example     |
+| `website`                                 | `@rsbuild-plugin-vanilla-extract/website`      | the documentation site, styled with the plugin itself                                                                                                              |
+| `docs`                                    |                                                | design notes, the M0 spike, drafts of upstream issues (`docs/upstream`, not filed)                                                                                 |
+| `scripts`                                 |                                                | `ensure-plugin-dist.mjs`: builds the plugin before a suite when `dist/` is stale                                                                                   |
+
+## Development
+
+Requirements: Node.js `^20.19.0 || >=22.12.0` and pnpm (the version in `packageManager`).
+
+```sh
+pnpm install
+pnpm build          # the plugin, and the docs site
+pnpm lint           # Biome, then tsc in every package
+pnpm test           # build, then every package's tests, one package at a time
+pnpm lint:package   # publint on the packed tarball
+```
+
+One suite at a time:
+
+```sh
+pnpm --filter rsbuild-plugin-vanilla-extract test               # unit and build tests
+pnpm --filter @rsbuild-plugin-vanilla-extract/e2e test
+pnpm test:conformance                                           # UPDATE_CONFORMANCE_README=1 to refresh its README
+pnpm --filter @rsbuild-plugin-vanilla-extract/integrations test
+pnpm --filter @rsbuild-plugin-vanilla-extract/website test      # builds the site, checks links and translations
+```
+
+The browser tests (e2e HMR, conformance, integrations) need Chromium from Playwright:
+`pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install chromium`. Without it
+they skip locally; with `CI` set they fail.
+
+### Documentation site
+
+```sh
+pnpm --filter @rsbuild-plugin-vanilla-extract/website dev    # rspress dev
+pnpm --filter @rsbuild-plugin-vanilla-extract/website build  # rspress build, into website/doc_build
+pnpm --filter @rsbuild-plugin-vanilla-extract/website sync   # copy the conformance tables into the site
+```
+
+Every page exists in `website/docs/en` and `website/docs/zh` with the same headings (explicit
+`{#id}` anchors), code blocks and components; `website/tests/site.test.ts` checks that, builds the
+site and checks every internal link and anchor of the output. Configuration snippets marked
+`fixture="<fixture>/<file>"` and files included from `tests/integrations/fixtures` are built by
+`tests/integrations/tests/docs.test.ts` and `migration.test.ts`.

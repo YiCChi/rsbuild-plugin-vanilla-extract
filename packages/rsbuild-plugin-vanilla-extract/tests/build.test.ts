@@ -2,7 +2,9 @@
 // reproduces a defect found in review; see the comments for the item numbers.
 import fs from 'node:fs';
 import path from 'node:path';
+import hash from '@emotion/hash';
 import {
+  createLogger,
   createRsbuild,
   type ModifyRspackConfigUtils,
   type RsbuildConfig,
@@ -593,5 +595,100 @@ describe('Rslib', () => {
     const out = await rslib(makeFixture('lib-bundle', files, veLinks()), true);
     expect(out.list).toEqual(['index.css', 'index.js', 'static/image/dot.png']);
     expect(out.read('index.css')).toMatch(/--\w+: plum[\s\S]*background: url\(\.\/static\/image\/dot\.png\)/);
+  });
+});
+
+describe('the externals option (M3b review: packages that cannot be bundled)', () => {
+  // A package that reads a file next to its own code: bundled into the eval layer, its
+  // __dirname is not its directory.
+  const tokensPkg = {
+    'node_modules/tokens-pkg/package.json': JSON.stringify({ name: 'tokens-pkg', version: '1.0.0', main: 'index.js' }),
+    'node_modules/tokens-pkg/tokens.json': JSON.stringify({ brand: 'rgb(12, 34, 56)' }),
+    'node_modules/tokens-pkg/index.js':
+      "const fs = require('fs');\nconst path = require('path');\nmodule.exports = JSON.parse(fs.readFileSync(path.join(__dirname, 'tokens.json'), 'utf8'));\n",
+  };
+  // Like a native addon loader (bindings, node-gyp-build): loads a file by a path the
+  // bundler cannot see, at run time.
+  const addonPkg = {
+    'node_modules/addon-like/package.json': JSON.stringify({ name: 'addon-like', version: '1.0.0', main: 'index.js' }),
+    'node_modules/addon-like/build/Release/impl.cjs': 'module.exports = { size: 7 };\n',
+    'node_modules/addon-like/index.js':
+      "const { createRequire } = require('module');\nconst path = require('path');\nmodule.exports = createRequire(__filename)(path.join(__dirname, 'build', 'Release', 'impl.cjs'));\n",
+  };
+  const files = {
+    ...tokensPkg,
+    ...addonPkg,
+    'src/a.css.ts': `import { style } from '@vanilla-extract/css';
+import tokens from 'tokens-pkg';
+import { size } from 'addon-like';
+export const a = style({ color: tokens.brand, padding: size });
+`,
+    'src/index.ts': `import { a } from './a.css';\nconsole.log(a);\n`,
+  };
+
+  test('without it, such a package fails to evaluate', async () => {
+    const dir = makeFixture('externals-none', files, veLinks());
+    await expect(build(dir, { mode: 'production' })).rejects.toThrow();
+  });
+
+  test.each([
+    ['strings', ['tokens-pkg', 'addon-like']],
+    ['RegExps', [/^tokens-pkg$/, /^addon-/]],
+  ] as const)('%s: loaded with Node require, from the project root; the output is unchanged', async (_, externals) => {
+    const dir = makeFixture('externals-option', files, veLinks());
+    const out = await build(dir, { mode: 'production' }, { externals: [...externals] });
+    expect(out.css()).toMatch(/color: #0c2238;\s*padding: 7px/);
+    // Evaluation only: nothing of the packages reaches the output.
+    expect(out.js()).not.toMatch(/tokens-pkg|addon-like|requireExternal/);
+  });
+});
+
+describe('package name of the file scopes (M3b review: as getPackageInfo finds it)', () => {
+  const files = {
+    'app/src/a.css.ts': `import { style } from '@vanilla-extract/css';\nexport const a = style({ color: 'plum' });\n`,
+    'app/src/index.ts': `import { a } from './a.css';\n(globalThis as any).PKG_A = a;\n`,
+  };
+  const cls = (name: string) => `_${hash(`${name}src/a.css.ts`)}0`.replace(/^_(?=[a-z])/, '');
+
+  test.each([
+    ['no package.json at the root: the closest one above', {}],
+    ['a package.json without a name at the root: the closest named one above', { 'app/package.json': '{}' }],
+  ])('%s', async (_, extra) => {
+    const dir = makeFixture('outer-pkg', { ...files, ...extra }, veLinks());
+    // makeFixture writes <dir>/package.json named "outer-pkg"; the root is <dir>/app.
+    const out = await build(`${dir}/app`, { mode: 'production' });
+    expect(out.css()).toContain(`.${cls('outer-pkg')} {`);
+  });
+});
+
+describe('tools.cssLoader.url: false (M3b review)', () => {
+  const files = {
+    'src/a.css.ts': `import { style } from '@vanilla-extract/css';\nexport const a = style({ color: 'plum' });\n`,
+    'src/index.ts': `import { a } from './a.css';\nconsole.log(a);\n`,
+  };
+  const warnings = async (config: RsbuildConfig) => {
+    const pluginVanillaExtract = await loadPlugin();
+    const dir = makeFixture('url-false', files, veLinks());
+    const logger = createLogger({ level: 'warn' });
+    const seen: string[] = [];
+    logger.override({ warn: (...args: unknown[]) => seen.push(args.map(String).join(' ')) });
+    const rsbuild = await createRsbuild({
+      cwd: dir,
+      config: { ...config, customLogger: logger, plugins: [pluginVanillaExtract()] } as RsbuildConfig,
+    });
+    await rsbuild.initConfigs();
+    await rsbuild.createCompiler();
+    return seen.filter((w) => w.includes('[vanilla-extract]'));
+  };
+
+  test('warns, naming the environment', async () => {
+    const seen = await warnings({ tools: { cssLoader: { url: false } } });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatch(/environment "web": css-loader has `url: false`/);
+  });
+
+  test('no warning with a filter, or for an environment without CSS', async () => {
+    expect(await warnings({ tools: { cssLoader: { url: { filter: () => true } } } })).toEqual([]);
+    expect(await warnings({ output: { target: 'node' }, tools: { cssLoader: { url: false } } })).toEqual([]);
   });
 });

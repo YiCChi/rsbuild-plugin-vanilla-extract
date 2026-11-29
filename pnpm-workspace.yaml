@@ -1,6 +1,7 @@
 packages:
   - packages/*
   - tests/*
+  - website
 allowBuilds:
   esbuild: false
   # Modern.js (tests/integrations): the build runs without their postinstall scripts.

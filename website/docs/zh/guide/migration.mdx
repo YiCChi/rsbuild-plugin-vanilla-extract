@@ -1,0 +1,162 @@
+---
+title: 从 webpack 插件迁移
+description: 在 Rsbuild 项目里替换 @vanilla-extract/webpack-plugin（以及 @vanilla-extract/babel-plugin），包含配置项对照和检查清单，也适用于从 Vite 迁移的项目。
+---
+
+import { PackageManagerTabs } from '@rspress/core/theme';
+
+# 从 webpack 插件迁移
+
+本指南把一个按 [Rsbuild 的 CSS-in-JS 指南](https://rsbuild.rs/guide/styling/css-in-js)配置了
+`@vanilla-extract/webpack-plugin` 的 Rsbuild 项目迁移到 `rsbuild-plugin-vanilla-extract`。样式文件不需要改动。
+生产环境类名保持不变，所以保存了类名的服务端、CDN 缓存或快照测试都能继续工作。
+
+## 迁移前后 {#example}
+
+示例是一个 React 应用，包含主题、recipe、全局样式和在 CSS 里使用的 SVG。两份配置文件都是仓库的一个 fixture：
+测试分别用它们构建这个应用，要求生产环境下 CSS 规则、渲染出的 HTML 和 Chromium 里的计算样式都相同，开发环境下类名相同。
+
+迁移前，使用 Rsbuild 指南给出的配置（加上指南在样式文件导入资源文件时要求的 `tools.cssLoader.url: false`）：
+
+```ts title="rsbuild.config.ts (before)" file="<root>/../tests/integrations/fixtures/migration/rsbuild.webpack-plugin.config.ts"
+```
+
+迁移后：
+
+```ts title="rsbuild.config.ts (after)" file="<root>/../tests/integrations/fixtures/migration/rsbuild.config.ts"
+```
+
+示例的样式文件，迁移时不需要改动：
+
+```ts title="src/app.css.ts" file="<root>/../tests/integrations/fixtures/migration/src/app.css.ts"
+```
+
+```ts title="src/theme.css.ts" file="<root>/../tests/integrations/fixtures/migration/src/theme.css.ts"
+```
+
+## 步骤 {#steps}
+
+### 1. 替换依赖 {#packages}
+
+<PackageManagerTabs command="install -D rsbuild-plugin-vanilla-extract" />
+
+然后移除 webpack 插件；如果 `webpack` 只是作为它的 peer dependency 安装的，也一并移除：
+
+<PackageManagerTabs command={{ npm: 'npm uninstall @vanilla-extract/webpack-plugin webpack', yarn: 'yarn remove @vanilla-extract/webpack-plugin webpack', pnpm: 'pnpm remove @vanilla-extract/webpack-plugin webpack', bun: 'bun remove @vanilla-extract/webpack-plugin webpack' }} />
+
+`@vanilla-extract/css`、`recipes`、`sprinkles` 和 `dynamic` 保持不变。
+
+### 2. 移除为 vanilla-extract 引入的 Babel {#babel}
+
+有些项目自己加了 vanilla-extract 的 Babel 插件：`@vanilla-extract/babel-plugin-debug-ids`（现在的包，按变量名命名
+debug 标识符），或者更早的 `@vanilla-extract/babel-plugin`（debug id 和 file scope）。这些都不再需要：本插件自己设置
+file scope，并按导出名命名 debug 标识符。如果项目里的 `@rsbuild/plugin-babel` 只是为它而装，两者都移除：
+
+```ts title="rsbuild.config.ts"
+// Remove:
+// import { pluginBabel } from '@rsbuild/plugin-babel';
+// pluginBabel({
+//   include: /\.css\.ts$/,
+//   babelLoaderOptions: (config, { addPlugins }) => {
+//     addPlugins(['@vanilla-extract/babel-plugin-debug-ids']);
+//   },
+// }),
+```
+
+<PackageManagerTabs command={{ npm: 'npm uninstall @vanilla-extract/babel-plugin-debug-ids @vanilla-extract/babel-plugin @rsbuild/plugin-babel', yarn: 'yarn remove @vanilla-extract/babel-plugin-debug-ids @vanilla-extract/babel-plugin @rsbuild/plugin-babel', pnpm: 'pnpm remove @vanilla-extract/babel-plugin-debug-ids @vanilla-extract/babel-plugin @rsbuild/plugin-babel', bun: 'bun remove @vanilla-extract/babel-plugin-debug-ids @vanilla-extract/babel-plugin @rsbuild/plugin-babel' }} />
+
+如果其他 Babel 插件还需要 `@rsbuild/plugin-babel`，就保留它。
+
+### 3. 替换配置 {#config}
+
+- 从 `tools.rspack.plugins` 里移除 `new VanillaExtractPlugin()`，在 `plugins` 里加上 `pluginVanillaExtract()`。
+- 移除 `splitChunks.cacheGroups.vanilla` 分组。它绕过的是 webpack 插件子编译 chunk 的 HMR 问题
+  （[rsbuild#6049](https://github.com/web-infra-dev/rsbuild/issues/6049)）。本插件没有子编译；
+  它的 HMR 在有和没有 vendors `splitChunks` 分组时都经过测试。
+- 移除 `reactRefreshOptions.exclude: [/\.css\.ts$/]`，除非你另有用途。React Refresh 不会作用于插件求值的模块
+  （见[求值 layer](/guide/how-it-works#fence)），HMR 测试也是在样式文件开着 React Refresh 的情况下跑的。
+- 移除 `tools.cssLoader.url: false`。使用本插件时它会破坏样式文件里的资源文件：这些 URL 相对于源文件，需要 css-loader 解析
+  （见[常见问题](/guide/troubleshooting#css-loader-url)）；设置了它时插件会在构建时发出警告。如果其他 CSS 需要某些 URL
+  保持原样，用 `url.filter` 处理它们。
+- 把 webpack 插件的 `externals` 移到本插件的 [`externals`](/guide/options#externals) 配置项。
+
+### 4. 检查开发环境类名 {#dev-names}
+
+生产环境类名不变。开发环境类名改为取自导出名而不是变量名，所以少数名字不同：没有导出持有的值只保留文件名
+（`card__…` 而不是 `card_internal__…`），`'1/2'` 这样的 `styleVariants` key 变成 `1_2`，一些原本没有变量名的值现在得到导出名。
+[差异](/guide/differences#debug-names)页列出了每一种写法。只有在有东西匹配开发环境类名时（端到端测试的选择器、开发模式下的快照测试）才需要关心。
+
+### 5. 构建并对比 {#compare}
+
+迁移前后各跑一次 `rsbuild build`；项目根目录和 `package.json` 的 `name` 不变时，生产环境 CSS 文件里的规则相同。
+再跑 `rsbuild dev`，编辑一个样式文件，检查 HMR。
+
+## 配置项对照 {#option-mapping}
+
+`@vanilla-extract/webpack-plugin` 的配置项：
+
+| webpack 插件 | 本插件 | 原因 |
+| --- | --- | --- |
+| `identifiers` | [`identifiers`](/guide/options#identifiers) | 取值和默认值相同（开发环境 `'debug'`，生产环境 `'short'`）。 |
+| `outputCss` | 不需要 | CSS 按每个 environment 跟随 Rsbuild 的 `output.emitCss`（web 为 `true`，node 和 web-worker 为 `false`）。改为设置 `output.emitCss`。 |
+| `externals` | [`externals`](/guide/options#externals) | 用途相同：样式文件执行时用 Node 的 `require` 加载这些包，而不是打包。接受字符串和 RegExp；从项目根目录解析。 |
+| `test` | 不支持 | 样式文件就是匹配 `/\.css\.(ts\|tsx\|js\|jsx\|mjs\|cjs\|mts\|cts)$/` 的文件（webpack 插件的默认值，加上 `.mts` 和 `.cts`）。 |
+| `allowRuntime`（已废弃） | 不支持 | 上游已废弃。 |
+
+`@vanilla-extract/vite-plugin` 的配置项（适用于从 Vite 迁移的项目）：
+
+| Vite 插件 | 本插件 | 原因 |
+| --- | --- | --- |
+| `identifiers` | [`identifiers`](/guide/options#identifiers) | 取值相同。 |
+| `unstable_mode: 'emitCss'` | 默认行为 | 只要 `output.emitCss` 开启，CSS 就经 Rsbuild 的 CSS 管线产出。 |
+| `unstable_mode: 'transform'` | 不支持 | 样式文件总是在构建时求值。 |
+| `unstable_mode: 'inlineCssInDev'` | 只在 dev server 下设置 `output.injectStyles` | 只写 `output.injectStyles: true` 也会作用于生产构建；按命令设置（见下文）。 |
+| `unstable_pluginFilter` | 不需要 | 插件在隔离的管线里求值样式文件，其他插件不会作用于那里。 |
+
+```ts title="rsbuild.config.ts" fixture="getting-started/rsbuild.config.ts"
+import { defineConfig } from '@rsbuild/core';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+// Like `unstable_mode: 'inlineCssInDev'`: <style> tags with the dev server only.
+export default defineConfig(({ command }) => ({
+  plugins: [pluginVanillaExtract()],
+  output: { injectStyles: command === 'dev' },
+}));
+```
+
+官方方案需要的 Rsbuild 设置：
+
+| 设置 | 使用本插件时 |
+| --- | --- |
+| `splitChunks.cacheGroups.vanilla` | 移除 |
+| `pluginReact({ reactRefreshOptions: { exclude: [/\.css\.ts$/] } })` | 移除这个选项 |
+| `tools.cssLoader.url: false` | 移除（它会破坏样式文件里的资源文件） |
+| `@rsbuild/plugin-babel` + `@vanilla-extract/babel-plugin-debug-ids`（或 `@vanilla-extract/babel-plugin`） | 移除 |
+
+## 从 Vite 迁移 {#vite}
+
+从 Vite 迁移到 Rsbuild 的项目，用本插件替换 `@vanilla-extract/vite-plugin`；样式文件不需要改动。
+两个插件都用 `package.json` 的 `name` 和相对项目根目录的路径生成 file scope，所以根目录相同时生产环境类名应当不变；
+本仓库的测试对比的是 webpack 插件，不包括 Vite。需要注意：
+
+- Vite 提供的是虚拟的 `*.vanilla.css` 模块；这里 CSS 走 Rsbuild 的 CSS 管线，所以 Rsbuild 配置里的 CSS 设置
+  （`tools.lightningcssLoader`、`output.minify` 等）会作用于它。
+- Vite `resolve.alias` 里的别名移到 Rsbuild 的 `resolve.alias`；tsconfig 的 `paths` 不需要插件就能用。
+- 导入了其他 Vite 插件提供的虚拟模块的样式文件无法求值：求值 layer 不运行其他插件或 loader。
+- vanilla-extract 的 Vite 编译器会在导出字符串里保留未使用组合的类，本插件（和 webpack 插件一样）会去掉它；见
+  [上游差异](/guide/differences#upstream)。
+
+## 检查清单 {#checklist}
+
+- [ ] 已安装 `rsbuild-plugin-vanilla-extract`，已移除 `@vanilla-extract/webpack-plugin`
+  （以及只作为它的 peer 安装的 `webpack`）
+- [ ] 已移除 `@vanilla-extract/babel-plugin-debug-ids` / `@vanilla-extract/babel-plugin`（以及只为它安装的
+  `@rsbuild/plugin-babel`）
+- [ ] `plugins` 里有 `pluginVanillaExtract()`；`tools.rspack.plugins` 里已没有 `VanillaExtractPlugin`
+- [ ] 已移除 `vanilla` 这个 `splitChunks` 分组
+- [ ] 已移除 React Refresh 的 exclude
+- [ ] 已移除 `tools.cssLoader.url: false`（构建时不再出现 `url: false` 警告）
+- [ ] 已把 webpack 插件的 `externals` 移到本插件的 `externals`
+- [ ] 如果设置过 `identifiers`，已迁移过来
+- [ ] 已对照[差异](/guide/differences#debug-names)检查匹配开发环境类名的选择器或快照
+- [ ] 已对比生产构建；已检查 dev server 和 HMR

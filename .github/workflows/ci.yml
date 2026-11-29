@@ -53,8 +53,10 @@ jobs:
 
       - run: pnpm lint
 
-      # Builds the plugin once, then runs the unit tests, tests/conformance, tests/e2e and
-      # tests/integrations (Rslib, Rstest, Rspress, storybook-rsbuild, Modern.js) against dist/.
+      # Builds the plugin (and the docs site) once, then runs the unit tests, tests/conformance,
+      # tests/e2e, tests/integrations (Rslib, Rstest, Rspress, storybook-rsbuild, Modern.js, the
+      # docs' snippets and migration example) against dist/, and the docs site's tests (links,
+      # translations).
       - run: pnpm test
 
       # The published tarball: exports, files and types resolve (publint, strict).
@@ -106,3 +108,4 @@ jobs:
       - run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e test
       - run: pnpm --filter @rsbuild-plugin-vanilla-extract/integrations test
       - run: pnpm --filter @rsbuild-plugin-vanilla-extract/conformance test
+      - run: pnpm --filter @rsbuild-plugin-vanilla-extract/website test

@@ -1,0 +1,49 @@
+---
+title: Rspress
+description: 用 vanilla-extract 为 Rspress 的组件和主题编写样式。
+---
+
+# Rspress
+
+在 [Rspress](https://rspress.rs) 2 里，把插件注册在 `builderConfig` 中。测试版本 Rspress 2.1.5，
+覆盖 `rspress build`（SSG）和 `rspress dev`。
+
+```ts title="rspress.config.ts" fixture="rspress-site/rspress.config.ts"
+import { defineConfig } from '@rspress/core';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+export default defineConfig({
+  builderConfig: {
+    plugins: [pluginVanillaExtract()],
+  },
+});
+```
+
+样式文件可以用于 MDX 里使用的组件，也可以用于 `theme/`（例如 `Layout` 的插槽）：
+
+```tsx title="theme/index.tsx"
+import { Layout as BaseLayout } from '@rspress/core/theme-original';
+import { footer } from './footer.css';
+
+export * from '@rspress/core/theme-original';
+
+export function Layout() {
+  return <BaseLayout bottom={<footer className={footer}>…</footer>} />;
+}
+```
+
+`rspress build` 在不产出 CSS 的 node environment 里渲染页面；HTML 里的类名和客户端产物相同，
+页面链接客户端产物的 CSS（路由 chunk 带着各自组件的 CSS）。
+
+Rspress 用 `<html>` 上的 `dark` class 表示暗色模式。为每种模式各写一个全局主题，组件就能跟着切换：
+
+```ts title="theme/tokens.css.ts"
+import { createGlobalTheme, createGlobalThemeContract } from '@vanilla-extract/css';
+
+export const tokens = createGlobalThemeContract({ surface: 'surface' }, (name) => `site-${name}`);
+
+createGlobalTheme(':root', tokens, { surface: '#f5f7fb' });
+createGlobalTheme('html.dark', tokens, { surface: '#1c2230' });
+```
+
+本站就是一个例子：它的示意图组件和页脚都用 `.css.ts` 文件编写样式（仓库中的 `website/theme` 和 `website/components`）。

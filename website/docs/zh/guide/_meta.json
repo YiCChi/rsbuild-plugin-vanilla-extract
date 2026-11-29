@@ -1,0 +1,14 @@
+[
+  { "type": "section-header", "label": "开始" },
+  "introduction",
+  "getting-started",
+  { "type": "section-header", "label": "指南" },
+  "options",
+  "how-it-works",
+  { "type": "dir-section-header", "name": "integrations", "label": "集成" },
+  { "type": "section-header", "label": "迁移" },
+  "migration",
+  "differences",
+  { "type": "section-header", "label": "帮助" },
+  "troubleshooting"
+]

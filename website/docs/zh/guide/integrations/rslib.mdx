@@ -1,0 +1,173 @@
+---
+title: Rslib
+description: 在 Rslib 里用 vanilla-extract 构建组件库，bundle 模式，或每个样式文件一个 CSS 文件的 bundleless 模式。
+---
+
+# Rslib
+
+插件在 [Rslib](https://rslib.rs) 1.1 的 bundle 和 bundleless 模式下都能使用。组件库的使用方不需要
+vanilla-extract 工具链：他们拿到的是 JavaScript 和 CSS。
+
+本页的每个配置都由仓库的测试构建（代码片段取自测试 fixture，按页面上的样子构建），Rslib 版本 1.1.0。
+
+## 开始之前 {#target}
+
+Rslib 默认的 `output.target` 是 `'node'`，这时 Rsbuild 不产出 CSS（vanilla-extract 和普通 CSS 都一样）。
+组件库要设置 `target: 'web'`，或者 `output.emitCss: true`。
+
+组件库在 `dependencies` 里列出的包在产物里保持 external（Rslib 的 autoExternal），例如
+`@vanilla-extract/recipes/createRuntimeFn`；插件求值样式文件时仍会打包它们。编译产物不会 import
+`@vanilla-extract/css`；测试 fixture 把它列在 `peerDependencies` 里，供基于组件库主题合约编写自己样式文件的使用方使用。
+
+## Bundle 模式 {#bundle}
+
+```ts title="rslib.config.ts" fixture="rslib-lib/rslib.config.ts"
+import { defineConfig } from '@rslib/core';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+export default defineConfig({
+  lib: [{ format: 'esm', bundle: true }],
+  output: { target: 'web' },
+  plugins: [pluginVanillaExtract()],
+});
+```
+
+JavaScript 导出类名；所有样式文件的 CSS 进入 `dist/index.css`。和 Rslib bundle 模式下的任何 CSS 一样，
+JavaScript 不会 import 它：在 `exports` 里暴露这个文件，由使用方 import 一次。
+
+```json title="package.json" fixture="rslib-lib/package.json"
+{
+  "exports": {
+    ".": "./dist/index.js",
+    "./index.css": "./dist/index.css"
+  },
+  "sideEffects": ["*.css"]
+}
+```
+
+```ts title="consumer: src/index.ts"
+import 'ui-kit/index.css';
+import { button } from 'ui-kit';
+```
+
+## Bundleless 模式 {#bundleless}
+
+`bundle: false` 时，每个样式文件变成一个导出自身值并 import 自身 CSS 的模块，每个 file scope 得到一个 CSS 文件。
+插件从 Rslib 的配置识别这种模式，不需要设置选项。
+
+```ts title="rslib.config.ts" fixture="rslib-bundleless/rslib.config.ts"
+import { defineConfig } from '@rslib/core';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+export default defineConfig({
+  lib: [
+    { format: 'esm', bundle: false, dts: true, output: { distPath: { root: './dist/esm' } } },
+    {
+      format: 'cjs',
+      bundle: false,
+      // Rslib's import.meta.url shim for CommonJS requires 'url': not for a web library.
+      shims: { cjs: { 'import.meta.url': false } },
+      output: { distPath: { root: './dist/cjs' } },
+    },
+  ],
+  output: { target: 'web' },
+  plugins: [pluginVanillaExtract()],
+});
+```
+
+产物镜像 `src/` 的结构：
+
+```
+src/theme/theme.css.ts    ->  dist/esm/theme/theme_css.js     import "./theme_css.css"; exports
+                              dist/esm/theme/theme_css.css    the theme's CSS
+                              dist/esm/theme/theme.css.d.ts   types
+src/button/button.css.ts  ->  dist/esm/button/button_css.js   import "../theme/theme_css.css";
+                                                              import "./button_css.css"; exports
+                              dist/esm/button/button_css.css  the button's CSS only
+```
+
+### 用 `_css`，不用 `.css` {#naming}
+
+样式文件的产物叫 `<名字>_css.js`，不叫 `<名字>.css.js`。所有 vanilla-extract 集成（本插件、
+`@vanilla-extract/vite-plugin`、`@vanilla-extract/webpack-plugin` 等）都会编译匹配 `.css.(js|ts|…)`
+的文件，`node_modules` 里的也不例外。使用方跑着其中一个时，会把 `.css.js` 产物再编译一遍：recipe 报
+"Invalid export"，普通样式的 CSS 全部丢失且不报错。组件库内部对样式文件的 import 会改写成新名字
+（开不开 `redirect.js.extension` 都一样）。
+
+CSS 文件叫 `<名字>_css.css`，沿用 Rslib 对 CSS Modules 的命名（`button.module.css` 产出
+`button_module.css`），不用 `*.vanilla.css`，因为 `@vanilla-extract/vite-plugin` 会把它当成自己的虚拟模块。
+如果某个源文件会得到同样的名字（`button.css.ts` 旁边的 `button_css.css` 或 `button_css.ts`），构建报错。
+
+类型声明文件保持源文件名（`button.css.d.ts`，TypeScript 把 `./button.css.js` 解析到它）。开启 `dts` 时，
+每个 `<名字>_css.js` 旁边还会有一个 `<名字>_css.d.ts`，重新导出 `<名字>.css.d.ts`，供按 JavaScript 文件名
+导入时使用。这个 shim 假定声明文件和 JavaScript 在同一目录（没有 `dts.distPath`、`declarationDir` 或
+`dts.autoExtension`）。
+
+跑着这些集成的使用方不需要任何设置；测试分别用本插件、Vite 8 + `@vanilla-extract/vite-plugin` 5.2、
+webpack 5 + `@vanilla-extract/webpack-plugin` 2.3 构建了使用方。
+
+### `package.json` {#package-json}
+
+在 `exports` 里用源文件名暴露样式模块，使用方 import `ui-kit/theme/theme.css` 时拿到源文件的类型和
+`theme_css.js`。TypeScript 的 `bundler`、`node16`、`nodenext` 解析方式和打包器都支持：
+
+```json title="package.json" fixture="rslib-bundleless/package.json"
+{
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.cjs"
+    },
+    "./*.css": {
+      "types": "./dist/esm/*.css.d.ts",
+      "import": "./dist/esm/*_css.js",
+      "require": "./dist/cjs/*_css.cjs"
+    }
+  },
+  "sideEffects": ["*.css", "*_css.js", "*_css.cjs", "./dist/esm/index.js", "./dist/cjs/index.cjs"]
+}
+```
+
+`sideEffects` 要列出 CSS 文件、样式模块，以及每个只为副作用而 import 样式文件的模块（通常是入口，
+对应只有 `globalStyle()` 调用的样式文件）。使用方会丢掉被标记为无副作用、且没有用到任何导出的模块，
+连同它自己的副作用 import 一起丢掉。代价是：没用到的样式模块会和它的 CSS 一起保留，CSS import 本来也是这样。
+
+### 每个 file scope 一个 CSS 文件 {#css-files}
+
+当定义某个 file scope 的样式文件是组件库的 entry 时，它的 CSS 放在这个样式文件旁边的 `<名字>_css.css`。
+否则（样式文件在 Rslib 的根目录 `outBase` 之外，或者被排除出 entry）放在
+`_vanilla-extract/<名字>-<hash>_css.css`，每个用到它的样式文件都产出这个同名同内容的文件。
+样式文件按求值得到的顺序 import 每个 scope 的 CSS 文件：使用方得到的每条规则只出现一次，层叠顺序和 bundle 构建一致。
+
+CSS 经过 Rsbuild 的 CSS 管线（Lightning CSS、`url()` 资源文件、压缩、`banner.css` / `footer.css`、source map）。
+`dts`、ESM 和 CJS、`identifiers`、`output.target` 和其他文件一样生效；类名和 bundle 模式相同。
+`target: 'node'` 时，除非设置 `output.emitCss: true`，否则没有 CSS。产物和检出路径无关。
+
+`output.cssModules.auto` 从不作用于 vanilla-extract 的 CSS（本插件的虚拟 CSS 和 `*_css.css` 文件），
+bundle 和 bundleless 模式都是如此。不用本插件、但使用 CSS Modules 的使用方，要把 `*_css.css` 排除在自己的
+`auto` 匹配之外。
+
+### 使用方 {#consumers}
+
+- **打包器** 只需要能处理 JavaScript 里的 CSS import（测试了 Rsbuild 应用，以及开启 `experiments.css`
+  并 require CommonJS 产物的裸 Rspack 构建）。
+- **Node**（SSR、测试）无法 `import` 或 `require` `.css` 文件。在服务端或测试构建里打包这个组件库
+  （由它的打包器处理 CSS import），或者用 Node loader hook、Jest 的 `moduleNameMapper` 把 `.css` stub 掉。
+  见[常见问题](/guide/troubleshooting#node-consumers)。
+- **浏览器里使用 Rslib 的 CommonJS 产物**：像上面那样关掉 `import.meta.url` shim，它需要 `url` 模块。
+
+### bundleless 模式不支持的功能 {#bundleless-limits}
+
+- `output.injectStyles`：能构建，但共享样式文件的 CSS 会从生成的 chunk 注入。
+- watch 模式（`rslib build --watch`）会把已删除或已改名的样式文件的产物留在输出目录，和 Rslib 对其他文件的处理一样：
+  发布前先清理输出目录。
+
+## 资源文件 {#assets}
+
+样式文件在 CSS 里用到的资源文件（`url(${logo})`）由 Rslib 像普通 `.css` 文件里的资源文件一样产出，bundle 和 bundleless 模式都是。
+
+## 持久化缓存 {#cache}
+
+Rslib 默认开启 Rspack 的持久化缓存。插件把 target 和 `output.emitCss` 写进缓存 digest：Rspack 2.3.4
+在恢复一个规则数比当前配置多的缓存时会 panic（"index out of bounds"），通过环境变量切换 target 就会触发。

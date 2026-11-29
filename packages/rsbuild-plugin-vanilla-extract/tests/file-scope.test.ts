@@ -6,7 +6,13 @@
 // `__ve_fileScope`, the caller passes a root-relative posix path, and footers
 // (the debug-name self registration) are appended after endFileScope().
 import { describe, expect, test } from '@rstest/core';
-import { addFileScope, declaredExportNames, detectSyntax, stripCommentsAndStrings } from '../src/file-scope';
+import {
+  addFileScope,
+  declaredExportNames,
+  detectSyntax,
+  exportLocalNames,
+  stripCommentsAndStrings,
+} from '../src/file-scope';
 
 const ESM_HEAD = [
   'import { setFileScope as __ve_setFileScope, endFileScope as __ve_endFileScope } from "@vanilla-extract/css/fileScope";',
@@ -294,5 +300,25 @@ describe('declaredExportNames', () => {
 
   test('names a regex does not see (holes, nested patterns) are skipped, not guessed', () => {
     expect(declaredExportNames('export const [, second] = pair;')).toEqual(['second']);
+  });
+});
+
+describe('exportLocalNames', () => {
+  test('`export { a as b }`, `export { a as b, c }`, `export { a as default }`', () => {
+    expect(exportLocalNames('const root = 1;\nexport { root as alias };')).toEqual({ alias: 'root' });
+    expect(exportLocalNames('export { a as b, c };')).toEqual({ b: 'a' });
+    expect(exportLocalNames('export {\n  a as default,\n  b as  c ,\n};')).toEqual({ default: 'a', c: 'b' });
+  });
+
+  test('re-exports, declarations, comments and strings do not count', () => {
+    const source = [
+      "export { x as y } from './other.css';",
+      "export { p as q }from'./other.css';",
+      'export const z = 1;',
+      '// export { commented as out };',
+      "const s = 'export { inString as out }';",
+      'export { own };',
+    ].join('\n');
+    expect(exportLocalNames(source)).toEqual({});
   });
 });

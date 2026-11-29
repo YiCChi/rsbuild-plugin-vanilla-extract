@@ -1,0 +1,136 @@
+---
+title: 工作原理
+description: rsbuild-plugin-vanilla-extract 的求值 layer、按导出名生成的 debug 名、虚拟 CSS 模块、缓存和 HMR。
+---
+
+import { Pipeline } from '../../../components/Pipeline';
+
+# 工作原理
+
+vanilla-extract 的样式文件是一段程序：它在构建时执行，通过 `style()`、`createTheme()` 等函数登记 CSS，
+并导出类名。打包器集成需要把它和它的依赖一起编译、执行，收集 CSS，再把这个模块替换成它的导出值加上 CSS。
+本页说明本插件如何完成每一步。使用插件不需要了解这些；这里解释的是[差异](/guide/differences)和
+[常见问题](/guide/troubleshooting)里描述的行为从何而来。
+
+## 概览 {#overview}
+
+<Pipeline />
+
+（这张图是本站的一个 React 组件，样式写在 `.css.ts` 文件里，由本插件编译。）
+
+## 在同一个编译的 layer 里求值 {#layer}
+
+Rspack 给 loader 提供 `this.importModule(request, { layer })`：它在当前编译里构建一个模块及其依赖并执行，
+每次执行都有自己的模块缓存。插件的主 loader 对每个样式文件调用它，入口是插件自己的固定文件
+`<plugin>/runtime/entry.js?ve-entry&file=<样式文件>`，layer 名为 `vanilla-extract`。
+
+入口按顺序导入三样东西，ES 模块的求值顺序保证它们按这个顺序执行：
+
+1. `entry.js?ve-setup`：把 vanilla-extract 的 adapter 设成一个收集器，每次 `style()` 调用都在这里登记 CSS；
+2. 样式文件本身，以及它导入的模块（其他样式文件、tokens、第三方包）；
+3. `entry.js?ve-teardown`：移除 adapter。
+
+因为入口是插件自己的文件，而不是带查询参数的样式文件，编辑样式文件不会让入口被当成“自己变了”；
+经循环引用到达两次的文件也只是一个模块，只求值一次。
+
+layer 里的每个样式文件都会在开头加上 `setFileScope(...)`。file scope 是相对项目根目录的路径加上包名，
+包名取自根目录或其上层目录中最近一个带 `name` 的 `package.json`。官方插件设置的 file scope 相同，
+这就是生产环境类名一致的原因。
+
+### 干净的模块管线 {#fence}
+
+layer 内只有插件自己的规则生效：
+
+- TypeScript 和 JavaScript：用最小配置的 `builtin:swc-loader`；
+- JSON：按 JSON 处理；
+- 其他文件（图片、字体、SVG）：占位字符串，见[资源文件](#assets)。
+
+Rsbuild、其他插件和你自己（`tools.rspack`）的规则，包括插件在 `apply()` 里插入的规则（例如 React Refresh 的），
+都会在编译器创建之后包上一层，不再匹配 layer 里的模块。你的代码在 layer 里不会经过只用于开发环境的转换，
+你的 loader 也不会作用于样式文件导入的模块。`resolve.alias`、tsconfig paths、`source.define` 和文件监听
+仍然生效：它们是编译本身的功能，不是规则。
+
+### Externals {#externals}
+
+layer 把 `@vanilla-extract/css`（及其子路径）和 Node 内置模块作为 external，并从项目根目录解析，
+保证 runtime 设置的 adapter 和 `style()` 用的是同一个实例；[`externals`](/guide/options#externals)
+配置项里的包也是 external。样式文件执行时由 Node 的 `require` 加载它们。样式文件导入的其他一切，包括
+`@vanilla-extract/recipes`、`@vanilla-extract/sprinkles` 和 `node_modules` 里的包，都打包进 layer：
+它们会被监听、alias 生效，它们自己的文件也有各自的 file scope。
+
+你配置的 externals（`output.externals`、`tools.rspack`、Rslib 的 autoExternal、Rstest 对 `node_modules`
+的 externals、plugins 里的 `new rspack.ExternalsPlugin(...)`）只作用于产物，不会进入 layer。例外是插件在自己的
+`apply()` 里（配置确定之后）添加的 externals：本插件看不到它们，它们在 layer 里也会生效。
+
+## 按导出名生成 debug 名 {#debug-names}
+
+开发环境下，vanilla-extract 的标识符形如 `<文件名>_<debug id>__<hash><计数>`。官方插件跑一次 Babel 转换，
+把每个变量名作为 debug id 传给 `style()`。本插件没有 parser，做法是：
+
+1. 在 layer 里，每个样式文件执行完后登记自己的导出（只在开发环境）。
+2. 标识符的 hash 段能说明它由哪个 file scope 创建，所以主 loader 可以把每个标识符对应到定义它的文件的某个导出：
+   字符串导出取导出名（`root`），对象取路径（`tone_info`），recipe 命名基础类和变体（`button`、`button_size_sm`）。
+3. 改名作用于 vanilla-extract 的结构化 CSS（选择器、值、key）和导出值，发生在 `transformCss` 把 CSS
+   转成文本之前。CSS 和 JS 不会对不上。
+
+映射只依赖文件自己的导出，所以同一个文件不论被哪个模块导入、在哪个 environment 里求值，得到的 CSS 都一样。
+没有导出持有的值（局部的 `const internal = style(...)`）只保留文件名（`button__<hash>`）。
+和官方插件的全部差异列在[差异](/guide/differences#debug-names)页。生产环境（`'short'`）完全不改名。
+
+## 虚拟 CSS 模块 {#virtual-css}
+
+主 loader 把样式文件替换成它的导出（类名、recipe 函数、主题合约，序列化成 JavaScript），
+再为每个有 CSS 的 file scope 加一条 import：
+
+```
+<scope file>.vanilla.css!=!<plugin>/css-loader.js?key=<environment>&hash=<CSS hash>!<scope file>
+```
+
+- `!=!` 让模块的名字以 `.vanilla.css` 结尾，于是 Rsbuild 的 CSS 规则匹配它：Lightning CSS、CSS 抽取、
+  压缩和 HMR 把它当作普通 `.css` 文件。
+- 模块的资源路径（resource）是 file scope 的源文件。所有导入 `theme.css.ts` 的样式文件生成同一个请求，
+  所以主题的 CSS 是一个模块，只产出一次；`splitChunks` 的 cacheGroups 和 `url()` 解析看到的是你的文件，
+  不是插件的文件。
+- 请求用 96 位的内容 hash 指代 CSS。CSS 文本本身放在内存中的 CSS 存储里：主 loader 返回之前写入，
+  虚拟模块的 loader 读回。每个编译器有一个 CSS 存储，每次成功编译后只保留这次编译用到的条目，
+  所以长时间的 dev 会话里每个 file scope 只保存一份 CSS 文本。
+
+官方插件则把整段 CSS（base64）放进请求。开发构建用请求给模块命名，这样 CSS 会在每次引用它的地方重复。
+本插件开发过程中，曾在一个 7 个样式文件的设计系统 fixture 上测量过这样做的版本：改用 hash 后开发环境 JS 从
+115.4 kB 降到 79.2 kB。
+
+### 资源文件 {#assets}
+
+在 layer 里，`import logo from './logo.svg'` 得到一个占位字符串。主 loader 把 CSS 里的占位字符串换成指向源码中资源文件的
+相对 `url()`，css-loader 像处理其他 `url()` 一样解析并产出它（小于 `output.dataUriLimit` 时内联，否则产出文件）。
+导出值里的占位字符串变成生成模块里对资源文件的真实 `import`，由 Rsbuild 的资源文件规则处理。所以不需要
+`tools.cssLoader.url: false`（也不能设置：设置了插件会发出警告，见[常见问题](/guide/troubleshooting#css-loader-url)）。
+
+## 缓存 {#caching}
+
+- **内存缓存（dev、watch）。** 样式模块依赖它求值时用到的每个模块，其中任何一个变化时 Rspack 重建它。
+  它的虚拟 CSS 请求只在 CSS 变化时才变。
+- **持久化缓存（`performance.buildCache`）。** 插件把自身版本、`@vanilla-extract/css` 版本、配置项
+  （函数取源码）、environment 的 target、`output.emitCss`、`output.injectStyles` 以及是否为 Rslib bundleless
+  构建写进缓存 digest。如果新进程从缓存恢复了样式模块，而它的虚拟 CSS 模块需要重建，这个模块会重新求值样式文件，
+  而不是读内存中的 CSS 存储（新进程里它是空的）。缓存的虚拟模块只在 hash 对应同一份 CSS 时才被复用。
+
+## HMR {#hmr}
+
+样式文件的 CSS 变化时，虚拟 CSS 请求里的 hash 跟着变，生成的模块也就变了，更新走 JavaScript HMR：
+React Fast Refresh 能处理；纯 DOM 代码需要在导入方模块里写 `import.meta.webpackHot.accept()`，否则页面刷新。
+仓库的浏览器测试覆盖了这两种情况，有和没有 vendors `splitChunks` 分组都测了：Rsbuild 为 webpack 插件写的绕过配置在这里不需要。
+
+由于请求会变，每次编辑样式都会替换虚拟 CSS 模块，而不是原地更新。在 Rspack 2.3.4 上，这会让页面的所有样式表在每次编辑后重新加载一次，
+50 ms 内的两次更新可能退化成整页刷新；见[常见问题](/guide/troubleshooting#hmr-race)。
+
+## Environments 与 SSR {#environments}
+
+每个 Rsbuild environment 有自己的编译器和自己的求值。environment 是否产出 CSS 和 Rsbuild 的 CSS 管线一致：
+看 `output.emitCss`，默认值为 `true`（`target: 'web'`）或 `false`（`node` 和 `web-worker`）。其他 environment
+只得到导出值，没有 CSS import。标识符是确定的，所以 node（SSR）产物和 web 产物导出相同的类名。
+
+## 副作用 {#side-effects}
+
+主编译里的样式文件和它们的虚拟 CSS 模块一样被标记为有副作用。只有 `globalStyle()` 调用的文件，即使在声明了
+`"sideEffects": false` 的包里，也会保留它的 CSS。

@@ -1,6 +1,7 @@
 // Path helpers that behave the same on POSIX and Windows. Each takes the `path`
 // implementation as its last argument (default: the platform's), so tests can run
 // the Windows branches with `path.win32` on any OS.
+import fs from 'node:fs';
 import path from 'node:path';
 
 export type PathApi = Pick<typeof path, 'sep' | 'relative' | 'isAbsolute'>;
@@ -58,4 +59,26 @@ export function pathPattern(
   const start = embedded ? verbatim : `^${verbatim}`;
   const end = prefix ? `(?:${sep}|$)` : embedded ? '' : '$';
   return new RegExp(`${start}${re}${end}`, win ? 'i' : '');
+}
+
+/**
+ * The package name file scopes carry, as @vanilla-extract/integration's `getPackageInfo`
+ * (which the official plugins call with the project root) finds it: the closest
+ * `package.json` at or above `root` that has a `name`. File paths stay relative to the
+ * root, as there. Where upstream throws (no named package.json), this is '' (file scopes
+ * without a package name).
+ */
+export function findPackageName(root: string): string {
+  let dir = root;
+  for (;;) {
+    try {
+      const { name } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')) as { name?: unknown };
+      if (typeof name === 'string' && name) return name;
+    } catch {
+      // no (readable) package.json here: keep looking
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return '';
+    dir = parent;
+  }
 }

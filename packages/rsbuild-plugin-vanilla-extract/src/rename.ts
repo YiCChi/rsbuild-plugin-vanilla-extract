@@ -10,8 +10,16 @@
 import hash from '@emotion/hash';
 import { getFunctionSerializer } from './serialize';
 
-/** What each evaluated scoped module registers: its file path, its exports, and its declared export names. */
-export type RegistryEntry = [filePath: string, ns: Record<string, unknown>, declared: string[]];
+/**
+ * What each evaluated scoped module registers: its file path, its exports, its declared
+ * export names (source order) and the local names behind `export { local as exported }`.
+ */
+export type RegistryEntry = [
+  filePath: string,
+  ns: Record<string, unknown>,
+  declared: string[],
+  locals?: Record<string, string>,
+];
 
 export type RenameMap = Map<string, string>;
 
@@ -40,7 +48,7 @@ interface RecipeConfig {
 
 export function buildRenameMap(registry: Iterable<RegistryEntry>, packageName: string): RenameMap {
   const map: RenameMap = new Map();
-  for (const [filePath, ns, declared] of registry) {
+  for (const [filePath, ns, declared, locals = {}] of registry) {
     const fileHash = hash(packageName ? `${packageName}${filePath}` : filePath);
     const fileDebug = debugFileName(filePath);
     const own = new RegExp(`^(?:(.+)__|_)?(${fileHash}[0-9a-z]+)$`);
@@ -96,11 +104,19 @@ export function buildRenameMap(registry: Iterable<RegistryEntry>, packageName: s
       for (const [k, v] of entries) visit(v, `${name}_${k}`, seen);
     };
 
-    // Declared names first (source order), so `export { root as alias }` names `root`.
-    const keys = Object.keys(ns).filter((k) => k !== 'default' && k !== '__esModule');
-    const rank = (k: string) => (declared.includes(k) ? declared.indexOf(k) : declared.length);
+    // An export of a list (`export { root as alias }`, `export { root as default }`) is
+    // named after its local variable, as Babel's debug ids are. Declared names first
+    // (source order), so that of two exports of one value the declared one names it.
+    const nameOf = (k: string) => (Object.hasOwn(locals, k) ? (locals[k] as string) : k);
+    const keys = Object.keys(ns).filter(
+      (k) => (k !== 'default' || Object.hasOwn(locals, 'default')) && k !== '__esModule',
+    );
+    const rank = (k: string) => {
+      const i = declared.indexOf(nameOf(k));
+      return i === -1 ? declared.length : i;
+    };
     keys.sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0));
-    for (const k of keys) visit(ns[k], k, new Set());
+    for (const k of keys) visit(ns[k], nameOf(k), new Set());
   }
   return map;
 }

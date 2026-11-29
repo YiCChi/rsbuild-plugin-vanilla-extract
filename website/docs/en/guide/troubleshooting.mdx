@@ -1,0 +1,164 @@
+---
+title: Troubleshooting
+description: Known limits of rsbuild-plugin-vanilla-extract, the errors it reports and what to do about them.
+---
+
+# Troubleshooting
+
+## A style edit reloads all stylesheets, or the whole page {#hmr-race}
+
+**Symptoms.** In `rsbuild dev`, the console shows `[HMR] Reload all CSS` after every style edit,
+and every `<link rel="stylesheet">` of the page is fetched again. Sometimes an update ends in a
+full page reload, with
+`TypeError: Cannot set properties of null (setting 'disabled')` in the console.
+
+**Why.** A change to a style file's CSS changes its virtual CSS request (the request names the
+CSS by hash, see [How it works](/guide/how-it-works#hmr)), so each edit removes one CSS module
+and adds another. In Rspack 2.3.4, CssExtractRspackPlugin's hot code for the removed module
+reloads all stylesheets 50 ms later. If the next update arrives within those 50 ms, that reload
+replaces the stylesheet the new update is about to enable, the update fails, and the page
+reloads in full.
+
+**When it happens.** Only when two updates arrive within 50 ms of each other: saving again right
+after the page updated, an editor or formatter that writes the file twice, a branch switch or
+code generator that touches several style files. Edits a person makes one at a time do not hit
+it. `@vanilla-extract/webpack-plugin` on Rsbuild behaves the same way (its request also changes
+with the CSS); plain `.css` files do not.
+
+**What to do.** Nothing breaks: the full reload shows the current styles. If your formatter
+writes twice on save, configure it to write once. The cause is in Rspack's CSS HMR runtime,
+not in the plugin.
+
+## A style file imports a Module Federation shared package {#module-federation}
+
+**Error.** `[vanilla-extract] A style file (or a module it imports) imports "<package>", which Module Federation shares (shareScope "default"). Style files run at build time, where shared modules cannot be loaded. ...`
+
+It appears when a style file imports, directly or through a module it imports, a package listed
+in Module Federation `shared` (or `consumes`).
+
+**Why.** In Rspack 2.3.4, `shared` cannot be limited to the output. Inside the evaluation layer
+a shared package would become a consume-shared module, which has no share scope at build time:
+styles would get `undefined` values and wrong CSS without an error, so the plugin stops the build
+instead.
+
+**What to do.** Keep such packages out of `shared`, or out of style files. Design tokens a style
+file needs can live in a module that is not shared.
+
+## Images in style files are missing {#css-loader-url}
+
+**Symptoms.** The build succeeds, but an image a style file uses does not load: the CSS holds
+the path relative to the style file (`url(./logo.svg)`), which the output does not serve.
+
+**Why.** `tools.cssLoader.url: false` is set, usually left over from the configuration
+Rsbuild's guide gives for `@vanilla-extract/webpack-plugin`. This plugin writes asset URLs in
+CSS as relative paths to the asset's source file and needs css-loader to resolve and emit them.
+
+The plugin warns at build time while it is set:
+`[vanilla-extract] environment "web": css-loader has \`url: false\` (tools.cssLoader.url). ...`
+
+**What to do.** Remove `tools.cssLoader.url: false`. If some other stylesheet needs URLs left
+alone (for example root-relative `/images/...` paths served from `public/`), use a filter:
+
+```ts title="rsbuild.config.ts"
+export default defineConfig({
+  tools: {
+    cssLoader: {
+      url: { filter: (url) => !url.startsWith('/') },
+    },
+  },
+});
+```
+
+## A package fails when a style file imports it {#externals}
+
+**Symptoms.** Evaluating a style file fails inside a package it imports, e.g.
+`ENOENT: no such file or directory, open '/tokens.json'`, or an error loading a native addon.
+
+**Why.** The plugin bundles the modules a style file imports into the evaluation layer. A
+package that reads files next to its own code (`path.join(__dirname, ...)`), loads a native
+addon or computes a path at run time does not work bundled.
+
+**What to do.** List it in the plugin's [`externals`](/guide/options#externals) option: Node's
+`require` then loads it from the project root when the style file runs.
+
+```ts title="rsbuild.config.ts"
+pluginVanillaExtract({ externals: ['tokens-pkg'] });
+```
+
+## Top-level `await` in a style file {#top-level-await}
+
+**Error.** `[vanilla-extract] Top-level await is not supported in .css.ts files (<file>). Move the async work out of the style file.`
+
+**Why.** `importModule` executes a style file and its whole evaluation graph synchronously.
+
+**What to do.** Compute the values before the build (a generated tokens file, a JSON file the
+style file imports) and keep style files synchronous.
+
+## Node cannot load a bundleless library's CSS {#node-consumers}
+
+**Error.** Running a server, a script or tests in plain Node against an Rslib bundleless library
+fails with `ERR_UNKNOWN_FILE_EXTENSION ".css"` (ESM) or a syntax error in a `.css` file
+(CommonJS).
+
+**Why.** Each style module of the library imports its CSS file (`import "./button_css.css"`).
+Bundlers handle that import; Node does not.
+
+**What to do.** Either bundle the library into the server or test build, so that its bundler
+handles the CSS imports as for any CSS dependency (in Rstest, for example, with
+`output.bundleDependencies: ['ui-kit']`; Rstest bundles dependencies in DOM environments by
+default), or stub `.css` imports (a Node module loader hook, Jest's `moduleNameMapper`). Class
+names are the same with or without the CSS.
+
+## "registered more than once" {#duplicate-registration}
+
+**Error.** `[vanilla-extract] pluginVanillaExtract() is registered more than once for environment "<name>".`
+
+**Why.** Two instances of the plugin apply to one environment. Each would evaluate every style
+file, and the last one would win. Common causes:
+
+- the plugin in `plugins` and again in `environments.<name>.plugins`;
+- Storybook: the plugin in `rsbuild.config.ts`, which storybook-rsbuild loads, and again in
+  `rsbuildFinal` of `.storybook/main.ts`;
+- a preset or shared configuration that already adds it, merged with a configuration that adds
+  it too.
+
+**What to do.** Keep one registration per environment: in `plugins` for every environment, or
+in `environments.<name>.plugins` for some.
+
+## `Cannot resolve "@vanilla-extract/css"` {#resolve-vanilla-extract}
+
+The plugin loads `@vanilla-extract/css` from the project root, or, if the project has none,
+from its own location. Install it in the project: `pnpm add @vanilla-extract/css`. In a
+monorepo where a library and the app use two incompatible versions, the library's style files
+use the app root's copy at build time (the official plugins have the same behavior).
+
+## An import in a style file does not behave as in the app {#isolated-pipeline}
+
+Modules imported by style files are compiled by the plugin's own rules, not by your loaders:
+
+- an `.svg` imported as a React component, YAML or another file that needs a custom loader is
+  treated as an asset and gives its URL;
+- `import './reset.css'` inside a style file does not reach the output (as with the official
+  plugins): import plain CSS from your app code.
+
+Aliases, tsconfig paths and `source.define` do apply.
+
+## The Rspack persistent cache panics {#cache-panic}
+
+Rspack 2.3.4 panics with `index out of bounds` when it restores a persistent cache written with
+more module rules than the current configuration has. The plugin's rules differ per target and
+per Rslib mode, so it adds what they depend on to the cache digest. If you still see the panic
+(for example after another plugin changed its rules without changing the digest), delete the
+cache directory (`node_modules/.cache` by default) and build again.
+
+## Windows {#windows}
+
+- File scopes, and with them the class name hashes, are posix paths relative to the project
+  root with symlinks resolved. A project with the same layout and package name gets the same
+  class names on Windows and on Linux or macOS.
+- Paths are compared the way Windows does: either separator, any case of the drive letter or
+  of directory names.
+- A style file on another drive than the project root gets a hash of its absolute path, so its
+  class names depend on where the checkout is.
+- The repository's CI has a `windows-latest` job for the unit, end-to-end, integration and
+  conformance tests.

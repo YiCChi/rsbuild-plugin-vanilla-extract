@@ -64,3 +64,33 @@ export function guardCssModules(rules: Rspack.RuleSetRules | undefined): number 
   visit(rules);
   return changed;
 }
+
+/**
+ * Whether a css-loader in `rules` has `url: false` (`tools.cssLoader.url`). The plugin
+ * writes the URLs of assets that style files use as paths relative to the source file,
+ * for css-loader to resolve and emit; with URL handling off they stay unresolved.
+ * Rsbuild's guide sets it for @vanilla-extract/webpack-plugin.
+ */
+export function hasCssLoaderUrlFalse(rules: Rspack.RuleSetRules | undefined): boolean {
+  const visitUse = (use: unknown): boolean => {
+    if (Array.isArray(use)) return use.some(visitUse);
+    if (!use || typeof use !== 'object') return false;
+    const u = use as { loader?: unknown; options?: unknown };
+    if (typeof u.loader !== 'string' || !CSS_LOADER_PATH.test(u.loader)) return false;
+    return (u.options as { url?: unknown } | undefined)?.url === false;
+  };
+  const visit = (list: unknown): boolean => {
+    if (!Array.isArray(list)) return false;
+    return list.some((rule) => {
+      if (!rule || typeof rule !== 'object') return false;
+      const r = rule as { use?: unknown; loader?: unknown; options?: unknown; oneOf?: unknown; rules?: unknown };
+      return (
+        visitUse(r.use) ||
+        (!!r.loader && visitUse({ loader: r.loader, options: r.options })) ||
+        visit(r.oneOf) ||
+        visit(r.rules)
+      );
+    });
+  };
+  return visit(rules);
+}

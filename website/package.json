@@ -1,0 +1,24 @@
+{
+  "name": "@rsbuild-plugin-vanilla-extract/website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "rspress dev",
+    "build": "rspress build",
+    "preview": "rspress preview",
+    "sync": "node scripts/sync-conformance.mjs",
+    "test": "node ../scripts/ensure-plugin-dist.mjs && rstest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@rspress/core": "2.1.5",
+    "@rstest/core": "^0.12.6",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@vanilla-extract/css": "1.21.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "rsbuild-plugin-vanilla-extract": "workspace:*",
+    "typescript": "^6.0.3"
+  }
+}

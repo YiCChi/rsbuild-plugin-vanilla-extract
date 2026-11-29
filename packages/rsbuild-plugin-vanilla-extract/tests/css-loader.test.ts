@@ -112,6 +112,7 @@ describe('virtual CSS loader', () => {
     root,
     packageName: 'app',
     require: createRequire(path.join(process.cwd(), 'package.json')),
+    requireExternal: createRequire(path.join(root, 'package.json')),
   };
   const file = path.join(root, 'src/x.css.ts');
   const evalResult = (css: EvalResult['collector']['css']): EvalResult => ({

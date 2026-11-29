@@ -120,6 +120,31 @@ export function declaredExportNames(source: string): string[] {
   return names;
 }
 
+const IDENT = /^[A-Za-z_$][\w$]*$/;
+
+/**
+ * Local names behind the exported names of `export { local as exported }` lists
+ * (re-exports `export { x } from '...'` are not local), for the debug rename: Babel's
+ * debug ids name a value after its variable, so `const root = style(); export { root
+ * as alias }` is `root`, and so is `export { root as default }`. Exported names that are
+ * their own local name are left out. A tokenizer and a RegExp, not a parser.
+ */
+export function exportLocalNames(source: string): Record<string, string> {
+  const locals: Record<string, string> = {};
+  const code = stripCommentsAndStrings(source);
+  for (const m of code.matchAll(/\bexport\s*\{([^}]*)\}(?!\s*from\b)/g)) {
+    for (const part of (m[1] as string).split(',')) {
+      const [local, exported] = part
+        .trim()
+        .split(/\s+as\s+/)
+        .map((x) => x.trim());
+      if (!local || !exported || local === exported) continue;
+      if (IDENT.test(local) && IDENT.test(exported)) locals[exported] = local;
+    }
+  }
+  return locals;
+}
+
 export interface AddFileScopeOptions {
   source: string;
   /** Posix path relative to the project root. */
