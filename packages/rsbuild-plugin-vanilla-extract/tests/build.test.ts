@@ -913,6 +913,30 @@ describe('include / exclude', () => {
     expect(out.css()).toMatch(/\.kit_button__abc0\s*\{\s*color: #090807/);
     expect(out.js()).toContain('kit_button__abc0');
   });
+
+  // Fix review 3: the app's JS imports only its own style file, which composes a class of
+  // the compiled library; the library's CSS comes with it, before the app's own.
+  test.each(['production', 'development'] as const)(
+    '%s: a style file composing a class of compiled output brings that CSS along',
+    async (mode) => {
+      const dir = makeFixture(
+        `compiled-compose-${mode}`,
+        {
+          'node_modules/kit/package.json': JSON.stringify({ name: 'kit', type: 'module', sideEffects: ['*.css'] }),
+          'node_modules/kit/assets/button.css.js.vanilla-Ab12.css': '.kit_button__abc0 { color: rgb(9, 8, 7); }\n',
+          'node_modules/kit/button.css.js': `import './assets/button.css.js.vanilla-Ab12.css';\nvar button = 'kit_button__abc0';\nexport { button };\n`,
+          'src/app.css.ts': `import { style } from '@vanilla-extract/css';\nimport { button } from 'kit/button.css.js';\nexport const app = style([button, { padding: 3 }]);\n`,
+          'src/index.ts': `import { app } from './app.css';\nconsole.log(app);\n`,
+        },
+        veLinks(),
+      );
+      const out = await build(dir, { mode });
+      const css = out.css();
+      expect(css).toMatch(/\.kit_button__abc0\s*\{\s*color: (?:#090807|rgb\(9, 8, 7\))/);
+      expect(css.indexOf('kit_button__abc0')).toBeLessThan(css.indexOf('padding: 3px'));
+      expect(out.js()).toMatch(/kit_button__abc0/);
+    },
+  );
 });
 
 describe('options of the official plugins', () => {
@@ -930,10 +954,11 @@ describe('options of the official plugins', () => {
     return seen.filter((w) => w.includes('[vanilla-extract]'));
   };
 
+  // Fix review 6: an error only for a value that asks for another build than this one.
   test.each([
-    ['outputCss', { outputCss: false }, /`outputCss`.*`output\.emitCss`/],
-    ['test', { test: /\.css\.ts$/ }, /`test`.*`include` \/ `exclude`/],
-    ['emitCssInSsr', { emitCssInSsr: true }, /`emitCssInSsr`.*`output\.emitCss`/],
+    ['outputCss: false', { outputCss: false }, /`outputCss`.*`output\.emitCss`/],
+    ['test', { test: /\.css\.ts$/ }, /`test`.*`include` \/ `exclude`.*narrow that set.*cannot add/],
+    ['emitCssInSsr: true', { emitCssInSsr: true }, /`emitCssInSsr`.*`output\.emitCss`/],
   ])('%s: an error with the Rsbuild equivalent', async (_, options, message) => {
     const pluginVanillaExtract = await loadPlugin();
     expect(() => pluginVanillaExtract(options as never)).toThrow(message);
@@ -942,6 +967,9 @@ describe('options of the official plugins', () => {
   test.each([
     ['esbuildOptions', { esbuildOptions: { define: {} } }, /`esbuildOptions`.*`source\.define`/],
     ['allowRuntime', { allowRuntime: true }, /`allowRuntime`.*no equivalent/],
+    ['outputCss: true (what this plugin does for web)', { outputCss: true }, /`outputCss`.*ignored/],
+    ['emitCssInSsr: false (what this plugin does)', { emitCssInSsr: false }, /`emitCssInSsr`.*ignored/],
+    ['test: the official plugins’ default filter', { test: /\.css\.(js|cjs|mjs|jsx|ts|tsx)$/ }, /`test`.*ignored/],
     [
       'an unknown key',
       { identifier: 'short' },
@@ -955,6 +983,12 @@ describe('options of the official plugins', () => {
 
   test('known options: no warning', async () => {
     expect(await warningsOf({ identifiers: 'short', externals: [], include: /x/, exclude: /y/ })).toEqual([]);
+  });
+
+  test('options set to undefined: nothing (fix review 6)', async () => {
+    expect(
+      await warningsOf({ outputCss: undefined, test: undefined, esbuildOptions: undefined, foo: undefined }),
+    ).toEqual([]);
   });
 });
 

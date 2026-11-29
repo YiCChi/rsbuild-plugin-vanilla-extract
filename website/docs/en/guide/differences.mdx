@@ -142,8 +142,8 @@ the suite asserts that (footnote ² below).
 - The `outputCss` option of `@vanilla-extract/webpack-plugin` has no counterpart (CSS follows
   `output.emitCss`), its `test` is replaced by [`include`](/guide/options#include) /
   [`exclude`](/guide/options#exclude), and its `externals` takes strings and RegExps only here:
-  see the [option mapping](/guide/migration#option-mapping). Passing `outputCss` or `test` is
-  an error.
+  see the [option mapping](/guide/migration#option-mapping). Passing `outputCss: false` or a
+  `test` other than the default is an error.
 
 ## Conformance results {#conformance}
 

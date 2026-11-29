@@ -58,19 +58,27 @@ jobs:
           node-version: lts/*
 
       # Overrides apply everywhere in the dependency graph, e.g. to the @rsbuild/core
-      # that @rslib/core depends on, and to the @rspack/core of @rsbuild/core.
+      # that @rslib/core depends on, and to the @rspack/core of @rsbuild/core. A second
+      # `overrides:` key would make the file invalid YAML: when the workspace already has
+      # one, the entries go under it (and an upstream it already overrides is an error).
       - name: Override the upstreams with their latest releases
         run: |
-          {
-            echo
-            echo "# Added by the canary workflow."
-            echo "overrides:"
-            for name in $UPSTREAMS; do
-              version=$(pnpm view "$name" version)
-              echo "  \"$name\": \"$version\""
-            done
-          } >> pnpm-workspace.yaml
-          sed -n '/^# Added by the canary workflow/,$p' pnpm-workspace.yaml
+          entries=$(mktemp)
+          existing=$(awk '/^overrides:/ { f = 1; next } /^[^[:space:]#]/ { f = 0 } f' pnpm-workspace.yaml)
+          for name in $UPSTREAMS; do
+            if grep -qE "^[[:space:]]+[\"']?$name[\"']?:" <<< "$existing"; then
+              echo "::error::pnpm-workspace.yaml already overrides $name: resolve it by hand"
+              exit 1
+            fi
+            version=$(pnpm view "$name" version)
+            echo "  \"$name\": \"$version\"  # Added by the canary workflow." >> "$entries"
+          done
+          if grep -q '^overrides:' pnpm-workspace.yaml; then
+            sed -i "/^overrides:/r $entries" pnpm-workspace.yaml
+          else
+            { echo; echo "overrides:"; cat "$entries"; } >> pnpm-workspace.yaml
+          fi
+          grep -n 'Added by the canary workflow' pnpm-workspace.yaml
 
       - run: pnpm install --no-frozen-lockfile
 

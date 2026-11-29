@@ -22,6 +22,20 @@ describe('declaration shims of bundleless output with a default export (PR revie
 
   test('builds', () => {
     expect(built.ok, built.log).toBe(true);
+    expect(built.log).not.toMatch(/autoExtension/);
+  });
+
+  // Fix review 8: without `dts.autoExtension`, Rslib writes `button.css.d.ts` for the
+  // CommonJS output, and `button_css.d.cts` (for `button_css.cjs`) re-exports
+  // `./button.css.cjs`, whose declarations TypeScript looks for in `button.css.d.cts`.
+  test('CommonJS declarations without dts.autoExtension: a warning naming the option', async () => {
+    const copy = makeFixture('rslib-bundleless-dts', {
+      packages: ['@rslib/core', 'rsbuild-plugin-vanilla-extract', '@vanilla-extract/css', 'typescript'],
+    });
+    const r = await run(BIN.rslib(), ['build'], copy, { DTS_NO_AUTO_EXTENSION: '1' });
+    expect(r.ok, r.log).toBe(true);
+    expect(r.log).toMatch(/environment "cjs".*_css\.d\.cts.*`dts: \{ autoExtension: true \}`/);
+    expect(r.log.match(/autoExtension: true/g)).toHaveLength(1);
   });
 
   test.each([

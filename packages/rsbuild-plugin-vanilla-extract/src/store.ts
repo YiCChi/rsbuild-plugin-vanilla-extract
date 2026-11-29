@@ -9,7 +9,7 @@ export type VeRequire = (id: string) => unknown;
 
 /**
  * One entry per environment, keyed by a hash of the package name, the environment name and
- * what changes evaluation (index.ts `storeKey`); removed when the compiler closes.
+ * what changes evaluation (index.ts `storeKey`); removed when the last compiler using it closes.
  */
 export interface EnvironmentStore {
   identifiers: IdentifierOption;
@@ -32,6 +32,8 @@ export interface EnvironmentStore {
    * style file threw in between: `evaluateStyleFile` pops those.
    */
   pushedAdapters?: number;
+  /** The same for file scopes the plugin set around style files (file-scope.ts `counter`). */
+  pushedFileScopes?: number;
 }
 
 type GlobalWithStore = typeof globalThis & { [STORE_NAME]?: Record<string, EnvironmentStore> };
@@ -40,6 +42,50 @@ export function environmentStores(): Record<string, EnvironmentStore> {
   const g = globalThis as GlobalWithStore;
   g[STORE_NAME] ??= {};
   return g[STORE_NAME];
+}
+
+// Compilers using each key, across every instance of the plugin in this process: several
+// Rsbuild instances of one project (two dev servers, builds run side by side) share an
+// entry, which goes when the last of their compilers closes.
+const REFS = Symbol.for('rsbuild-plugin-vanilla-extract.store-refs');
+type GlobalWithRefs = typeof globalThis & { [REFS]?: Map<string, number> };
+function refs(): Map<string, number> {
+  const g = globalThis as GlobalWithRefs;
+  g[REFS] ??= new Map();
+  return g[REFS];
+}
+
+/**
+ * The entry of `key` as configured: the one in the store when another instance's compiler
+ * holds it (same key, same contents), else `entry`, which goes into the store.
+ */
+export function registerEnvironmentStore(key: string, entry: EnvironmentStore): EnvironmentStore {
+  const stores = environmentStores();
+  stores[key] ??= entry;
+  return stores[key];
+}
+
+/**
+ * A compiler starts using `key`: the entry is put back if the last holder released it in
+ * between (the same instance building again). Returns the release, which runs once.
+ */
+export function acquireEnvironmentStore(key: string, entry: EnvironmentStore): () => void {
+  const stores = environmentStores();
+  stores[key] ??= entry;
+  const counts = refs();
+  counts.set(key, (counts.get(key) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const left = (counts.get(key) ?? 1) - 1;
+    if (left > 0) {
+      counts.set(key, left);
+      return;
+    }
+    counts.delete(key);
+    delete stores[key];
+  };
 }
 
 export function getEnvironmentStore(key: string): EnvironmentStore {

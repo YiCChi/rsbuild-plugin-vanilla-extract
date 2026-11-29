@@ -87,3 +87,34 @@ describe('a library built by @vanilla-extract/rollup-plugin (preserveModules)', 
     expect(builds.webpack.log).toMatch(/No template for dependency: CssDependency/);
   });
 });
+
+// Rollup's default `assetFileNames` (`assets/[name]-[hash][extname]`): the imports name
+// `./assets/button.css.js.vanilla-<hash>.css` (fix review 2).
+describe('the same library with Rollup’s default asset names', () => {
+  test('Rsbuild + this plugin: every library rule reaches the CSS', async () => {
+    const lib = makeFixture('rollup-lib', {
+      packages: ['@vanilla-extract/css', '@vanilla-extract/recipes', '@vanilla-extract/rollup-plugin', 'rollup'],
+    });
+    const libBuild = await run(path.join(installed('rollup'), 'dist/bin/rollup'), ['-c'], lib, {
+      ROLLUP_DEFAULT_ASSETS: '1',
+    });
+    expect(libBuild.ok, libBuild.log).toBe(true);
+    const assets = list(path.join(lib, 'dist/assets'), '.css');
+    expect(assets).toEqual([
+      expect.stringMatching(/^button\.css\.js\.vanilla-[\w-]+\.css$/),
+      expect.stringMatching(/^plain\.css\.js\.vanilla-[\w-]+\.css$/),
+      expect.stringMatching(/^theme\.css\.js\.vanilla-[\w-]+\.css$/),
+    ]);
+    const consumer = makeFixture('rslib-bundleless-ve-consumer', {
+      packages: ['@rsbuild/core', 'rsbuild-plugin-vanilla-extract', '@vanilla-extract/css'],
+      links: { 'node_modules/ui-kit': lib },
+      parent: path.dirname(lib),
+    });
+    const b = await run(BIN.rsbuild(), ['build'], consumer);
+    expect(b.ok, b.log).toBe(true);
+    const wanted = [...new Set(selectors(readAll(path.join(lib, 'dist'), '.css')))];
+    expect(wanted.length).toBe(5);
+    const got = new Set(selectors(readAll(path.join(consumer, 'dist-rsbuild'), '.css')));
+    expect(wanted.filter((s) => !got.has(s))).toEqual([]);
+  });
+});

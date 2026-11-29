@@ -53,12 +53,17 @@ function loadVanillaCss(store: EnvironmentStore): VanillaCssApi {
 }
 
 /**
- * Pops the collectors a failed evaluation left on the adapter stack: the style file (or a
- * module it imports, or the layer guard) threw between `?ve-setup` and `?ve-teardown`.
- * Nothing when the setup never ran (a module failed to build). importModule runs the
- * modules synchronously, so no other evaluation is between its setup and teardown here.
+ * Ends the file scopes and pops the collectors a failed evaluation left on
+ * @vanilla-extract/css's stacks: the style file (or a module it imports, or the layer
+ * guard) threw between `setFileScope` and `endFileScope`, `?ve-setup` and `?ve-teardown`.
+ * Nothing when they never ran (a module failed to build). importModule runs the modules
+ * synchronously, so no other evaluation is in between here.
  */
 function releaseAdapters(store: EnvironmentStore): void {
+  if (store.pushedFileScopes) {
+    const { endFileScope } = store.require('@vanilla-extract/css/fileScope') as { endFileScope: () => void };
+    for (; store.pushedFileScopes > 0; store.pushedFileScopes--) endFileScope();
+  }
   if (!store.pushedAdapters) return;
   const { removeAdapter } = loadVanillaCss(store);
   for (; store.pushedAdapters > 0; store.pushedAdapters--) removeAdapter();

@@ -144,20 +144,26 @@ use the app root's copy at build time (the official plugins have the same behavi
 `dist/button.css.js`. Their names match the style file pattern of every vanilla-extract
 integration.
 
-**What the plugin does.** A style file that imports a `.vanilla.css` file or a runtime of
-compiled output (`@vanilla-extract/recipes/createRuntimeFn`,
-`@vanilla-extract/sprinkles/createRuntimeSprinkles`), and neither `@vanilla-extract/css` nor
-`@vanilla-extract/css/fileScope`, is taken for compiled output and left to the normal JS
-pipeline; the CSS file it imports goes through Rsbuild's CSS pipeline like any CSS. The
-repository's tests build such a library with Rollup and find each of its rules in the app's CSS.
-The official Vite and webpack plugins compile the same modules again and fail. Libraries that
-publish style files as source (`.css.ts`, or JavaScript that calls `setFileScope`) are still
-compiled by the plugin.
+**What the plugin does.** A style file that imports the CSS file of its scope as the official
+plugins name it (`button.css.js.vanilla.css`, or `assets/button.css.js.vanilla-<hash>.css` with
+Rollup's default asset names) or a runtime of compiled output
+(`@vanilla-extract/recipes/createRuntimeFn`, `@vanilla-extract/sprinkles/createRuntimeSprinkles`,
+`@vanilla-extract/sprinkles/createUtils`), and nothing that source files use (no
+`@vanilla-extract/css`, no style API of `@vanilla-extract/recipes` or
+`@vanilla-extract/sprinkles`, no call such as `style()` or `recipe()`), is taken for compiled
+output and left to the normal JS pipeline; the CSS file it imports goes through Rsbuild's CSS
+pipeline like any CSS. A style file of the app that composes a class of such a module
+(`style([button, { padding: 4 }])`) imports that CSS file too, before its own CSS (not in an
+Rslib bundleless build, whose output would import a file of another package). The repository's
+tests build such a library with Rollup and find each of its rules in the app's CSS. The official
+Vite and webpack plugins compile the same modules again and fail. Libraries that publish style
+files as source (`.css.ts`, or JavaScript that calls `setFileScope`) are still compiled by the
+plugin.
 
 **What to do.** Nothing, when the build passes and the styles are there. If a library's compiled
-output is not recognized (for example, its modules import their CSS under a name that does not
-end in `.vanilla.css`), its CSS is missing from the output: leave it out with
-[`exclude`](/guide/options#exclude).
+output is not recognized (for example, built with `assetFileNames: '[hash][extname]'`, its
+modules import their CSS under a name without `.vanilla`), its CSS is missing from the output:
+leave it out with [`exclude`](/guide/options#exclude).
 
 ```ts title="rsbuild.config.ts"
 pluginVanillaExtract({ exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/ });
@@ -165,22 +171,24 @@ pluginVanillaExtract({ exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/ });
 
 ## "pluginVanillaExtract() has no ... option" {#unknown-option}
 
-**Error or warning.** ``[vanilla-extract] pluginVanillaExtract() has no `test` option (an option of the official vanilla-extract plugins): use the `include` / `exclude` options (Rspack rule conditions).``
+**Error or warning.** ``[vanilla-extract] pluginVanillaExtract() has no `test` option (an option of the official vanilla-extract plugins): the plugin compiles the files matching /\.css\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/; the `include` / `exclude` options (Rspack rule conditions) narrow that set, they cannot add other file names.``
 
 **Why.** The options hold a key the plugin does not take, often one carried over from
 `@vanilla-extract/webpack-plugin` or `@vanilla-extract/vite-plugin` (a JavaScript configuration
-file is not type-checked). Keys that would change what is built throw when the configuration
-loads: `outputCss`, `test` and `emitCssInSsr`. Other options of the official plugins
-(`esbuildOptions`, `processCss`, `allowRuntime`, `runtime`, `unstable_mode`) and unknown keys
-print a warning and are ignored; for an unknown key the warning lists the options the plugin
-takes.
+file is not type-checked). Values that would change what is built throw when the configuration
+loads: `outputCss: false`, `emitCssInSsr: true`, and a `test` other than the official plugins'
+default. The same keys with what the plugin does anyway (`outputCss: true`, `emitCssInSsr: false`,
+the default `test`), the other options of the official plugins (`esbuildOptions`, `processCss`,
+`allowRuntime`, `runtime`, `unstable_mode`) and unknown keys print a warning and are ignored; for
+an unknown key the warning lists the options the plugin takes. A key set to `undefined` counts as
+not set.
 
 **What to do.** Remove the key, and use what the message names:
 
 | Option | Instead |
 | --- | --- |
 | `outputCss`, `emitCssInSsr` | `output.emitCss` of each environment |
-| `test` | [`include`](/guide/options#include) / [`exclude`](/guide/options#exclude) |
+| `test` | [`include`](/guide/options#include) / [`exclude`](/guide/options#exclude), which narrow the style files; other file names cannot be added |
 | `esbuildOptions` | the Rsbuild configuration: `source.define`, `resolve.alias`, tsconfig paths |
 | `processCss` | Rsbuild's CSS pipeline: `tools.postcss`, `tools.lightningcssLoader` |
 | `allowRuntime`, `runtime`, `unstable_mode` | none |

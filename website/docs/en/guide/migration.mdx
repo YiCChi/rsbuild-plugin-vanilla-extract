@@ -94,7 +94,8 @@ Keep `@rsbuild/plugin-babel` if other Babel plugins need it.
   option.
 - Drop the webpack plugin's other options: `outputCss` becomes `output.emitCss` where an
   environment needs it, and `test` becomes [`include`](/guide/options#include) /
-  [`exclude`](/guide/options#exclude). Passing either to `pluginVanillaExtract()` is an error.
+  [`exclude`](/guide/options#exclude). Passing `outputCss: false` or a `test` other than the default
+  to `pluginVanillaExtract()` is an error.
 
 ### 4. Check development class names {#dev-names}
 
@@ -119,15 +120,16 @@ HMR.
 | Webpack plugin | This plugin | Why |
 | --- | --- | --- |
 | `identifiers` | [`identifiers`](/guide/options#identifiers) | Same values and defaults (`'debug'` in development, `'short'` in production). |
-| `outputCss` | `output.emitCss` (passing `outputCss` is an error) | CSS follows Rsbuild's `output.emitCss` per environment (`true` for web, `false` for node and web-worker). |
+| `outputCss` | `output.emitCss` (`outputCss: false` is an error) | CSS follows Rsbuild's `output.emitCss` per environment (`true` for web, `false` for node and web-worker). |
 | `externals` | [`externals`](/guide/options#externals) | Same purpose: packages loaded with Node's `require` when style files run, instead of bundled. Strings and RegExps; resolved from the project root. |
-| `test` | [`include`](/guide/options#include) / [`exclude`](/guide/options#exclude) (passing `test` is an error) | Style files are the files matching `/\.css\.(ts\|tsx\|js\|jsx\|mjs\|cjs\|mts\|cts)$/` (the webpack plugin's default, plus `.mts` and `.cts`); `include` and `exclude` narrow them down, as Rspack rule conditions on the path. |
+| `test` | [`include`](/guide/options#include) / [`exclude`](/guide/options#exclude) (a `test` other than the default is an error) | Style files are the files matching `/\.css\.(ts\|tsx\|js\|jsx\|mjs\|cjs\|mts\|cts)$/` (the webpack plugin's default, plus `.mts` and `.cts`); `include` and `exclude` narrow them down, as Rspack rule conditions on the path, and cannot add other file names. |
 | `allowRuntime` (deprecated) | not supported (a warning) | Deprecated upstream. |
 
 The plugin checks the keys of its options, which matters in a JavaScript configuration file
-that nothing type-checks: `outputCss`, `test` and `emitCssInSsr` throw, since the build would not
-do what they ask; `esbuildOptions`, `processCss`, `allowRuntime`, `runtime`, `unstable_mode` and
-unknown keys print a warning and are ignored. Each message names the setting to use instead (see
+that nothing type-checks: `outputCss: false`, `emitCssInSsr: true` and a `test` other than the
+default throw, since the build would not do what they ask; the same keys with what the plugin does
+anyway, `esbuildOptions`, `processCss`, `allowRuntime`, `runtime`, `unstable_mode` and unknown keys
+print a warning and are ignored. Each message names the setting to use instead (see
 [Troubleshooting](/guide/troubleshooting#unknown-option)).
 
 `@vanilla-extract/vite-plugin` options (for projects moving from Vite):
@@ -213,7 +215,7 @@ does.
 | `vanillaExtractPlugin()` in `plugins` | `pluginVanillaExtract()` in `plugins`, with `output.target: 'web'` (Rslib's default `'node'` emits no CSS) |
 | `output.preserveModules: true` | `bundle: false`: `button.css.ts` gives `button_css.js` and `button_css.css` (Rollup: `button.css.js` and a `.vanilla.css` file next to it) |
 | `extract: { name }`, one CSS file | `bundle: true`: the CSS of every style file goes to `dist/index.css` |
-| `identifiers` | [`identifiers`](/guide/options#identifiers); both default to `'short'` here (Rslib builds in production mode) |
+| `identifiers` | [`identifiers`](/guide/options#identifiers): `'short'` by default here (Rslib builds in production mode); the Rollup plugin gives debug names unless `NODE_ENV` is `production` |
 | `esbuildOptions` | not needed: style files compile with the Rslib configuration (`source.define`, `resolve.alias`) |
 | `cwd` | the Rslib project root |
 | `unstable_injectFilescopes` | no counterpart: style files are evaluated at build time |

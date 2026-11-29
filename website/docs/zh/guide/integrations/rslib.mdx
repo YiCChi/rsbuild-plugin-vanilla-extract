@@ -90,7 +90,7 @@ src/button/button.css.ts  ->  dist/esm/button/button_css.js   import "../theme/t
 
 样式文件的产物叫 `<名字>_css.js`，不叫 `<名字>.css.js`。所有 vanilla-extract 集成（本插件、
 `@vanilla-extract/vite-plugin`、`@vanilla-extract/webpack-plugin` 等）都会编译匹配 `.css.(js|ts|…)`
-的文件，`node_modules` 里的也不例外。使用方跑着其中一个时，会把 `.css.js` 产物再编译一遍：recipe 报
+的文件，`node_modules` 里的也不例外。使用其中一个集成的使用方，会把 `.css.js` 产物再编译一遍：recipe 报
 "Invalid export"，普通样式的 CSS 全部丢失且不报错。组件库内部对样式文件的 import 会改写成新名字
 （开不开 `redirect.js.extension` 都一样）。
 
@@ -106,7 +106,7 @@ CSS 文件叫 `<名字>_css.css`，沿用 Rslib 对 CSS Modules 的命名（`but
 对 `.cjs` 产物（或者 `"type": "commonjs"` 包里的 `.mjs` 产物），shim 是 `<名字>_css.d.cts`（`.d.mts`），
 重新导出 `./<名字>.css.cjs`，而 TypeScript 只会把它解析到 `<名字>.css.d.cts`。Rslib 默认对所有格式都写
 `.d.ts` 声明文件，这时 shim 指向的文件不存在；Rslib 自己的文件也有同样的不匹配（`index.cjs` 旁边是
-`index.d.ts`）。请为这个产物开启 `dts.autoExtension`：
+`index.d.ts`），构建会输出一条点名 `dts.autoExtension` 的警告。请为这个产物开启 `dts.autoExtension`：
 
 ```ts title="rslib.config.ts" fixture="rslib-bundleless-dts/rslib.config.ts"
 import { defineConfig } from '@rslib/core';
@@ -129,7 +129,7 @@ export default defineConfig({
 });
 ```
 
-跑着这些集成的使用方不需要任何设置；测试分别用本插件、Vite 8 + `@vanilla-extract/vite-plugin` 5.2、
+使用这些集成的使用方不需要任何设置；测试分别用本插件、Vite 8 + `@vanilla-extract/vite-plugin` 5.2、
 webpack 5 + `@vanilla-extract/webpack-plugin` 2.3 构建了使用方。
 
 ### `package.json` {#package-json}

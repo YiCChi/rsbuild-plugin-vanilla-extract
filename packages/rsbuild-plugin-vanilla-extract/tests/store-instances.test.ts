@@ -1,0 +1,162 @@
+// Several Rsbuild instances of one project in one process share an environment store
+// entry (same package, environment and options: same key). It lives while any of their
+// compilers does: closing one must not take it from another that is still building or
+// watching (review of the fix branch, item 1). A single instance that builds again
+// registers it again.
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRsbuild, type RsbuildPlugin, type Rspack } from '@rsbuild/core';
+import { afterAll, describe, expect, test } from '@rstest/core';
+import { loadPlugin, makeFixture, readAll, removeFixtures, veLinks } from './helpers/build';
+
+afterAll(removeFixtures);
+
+const STORE = '__RSBUILD_VANILLA_EXTRACT__';
+const storeKeys = () => Object.keys((globalThis as unknown as Record<string, object | undefined>)[STORE] ?? {});
+
+const STYLE_COUNT = 300;
+function files(): Record<string, string> {
+  const out: Record<string, string> = { 'src/plain.ts': 'console.log(1);\n' };
+  const imports: string[] = [];
+  for (let i = 0; i < STYLE_COUNT; i++) {
+    out[`src/s${i}.css.ts`] =
+      `import { style } from '@vanilla-extract/css';\nexport const s${i} = style({ zIndex: ${i} });\n`;
+    imports.push(`export { s${i} } from './s${i}.css';`);
+  }
+  out['src/index.ts'] = `${imports.join('\n')}\n`;
+  return out;
+}
+
+/** A plugin that calls `fn` with each compilation's error state. */
+const onDone = (fn: (hasErrors: boolean) => void): RsbuildPlugin => ({
+  name: 'done',
+  setup(api) {
+    api.onAfterCreateCompiler(({ compiler }) => {
+      (compiler as Rspack.Compiler).hooks.done.tap('done', (stats) => fn(stats.hasErrors()));
+    });
+  },
+});
+
+describe('one store entry, several instances (fix review 1)', () => {
+  test('two builds of one root at once: the small one finishing does not break the big one', async () => {
+    const pluginVanillaExtract = await loadPlugin();
+    const dir = makeFixture('store-concurrent', files(), veLinks());
+    const before = storeKeys();
+    const instance = (entry: string, out: string) =>
+      createRsbuild({
+        cwd: dir,
+        config: {
+          mode: 'production',
+          logLevel: 'silent',
+          source: { entry: { index: entry } },
+          output: { minify: false, distPath: { root: out } },
+          plugins: [pluginVanillaExtract()],
+        },
+      });
+    const [big, small] = await Promise.all([
+      instance('./src/index.ts', 'dist-big'),
+      instance('./src/plain.ts', 'dist-small'),
+    ]);
+    await Promise.all([big.build().then((r) => r.close()), small.build().then((r) => r.close())]);
+    expect(readAll(path.join(dir, 'dist-big'), '.css')).toContain(`z-index: ${STYLE_COUNT - 1}`);
+    // Released once both are closed.
+    expect(storeKeys().filter((k) => !before.includes(k))).toEqual([]);
+  });
+
+  test('two dev servers on one root: closing one, the other still rebuilds after an edit', async () => {
+    const pluginVanillaExtract = await loadPlugin();
+    const dir = makeFixture(
+      'store-dev',
+      {
+        'src/a.css.ts': `import { style } from '@vanilla-extract/css';\nexport const a = style({ color: 'plum' });\n`,
+        'src/index.ts': `import { a } from './a.css';\ndocument.body.className = a;\n`,
+      },
+      veLinks(),
+    );
+    const results: Array<boolean[]> = [[], []];
+    let wake = () => {};
+    const servers = [];
+    for (const i of [0, 1]) {
+      const rsbuild = await createRsbuild({
+        cwd: dir,
+        config: {
+          mode: 'development',
+          logLevel: 'silent',
+          server: { port: 41_000 + Math.floor(Math.random() * 2000), printUrls: false },
+          dev: { writeToDisk: true },
+          output: { distPath: { root: `dist-${i}` } },
+          plugins: [
+            pluginVanillaExtract(),
+            onDone((errors) => {
+              results[i]?.push(errors);
+              wake();
+            }),
+          ],
+        },
+      });
+      servers.push(await rsbuild.startDevServer());
+    }
+    const until = (check: () => boolean) =>
+      new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`timeout ${JSON.stringify(results)}`)), 30_000);
+        wake = () => {
+          if (check()) {
+            clearTimeout(timer);
+            resolve();
+          }
+        };
+        wake();
+      });
+    try {
+      await until(() => results[0]?.length === 1 && results[1]?.length === 1);
+      // The one that registered last.
+      await servers[1]?.server.close();
+      fs.writeFileSync(
+        path.join(dir, 'src/a.css.ts'),
+        `import { style } from '@vanilla-extract/css';\nexport const a = style({ color: 'teal' });\n`,
+      );
+      await until(() => (results[0]?.length ?? 0) >= 2);
+      expect(results[0]).toEqual([false, false]);
+      expect(readAll(path.join(dir, 'dist-0'), '.css')).toContain('teal');
+    } finally {
+      for (const s of servers) await s.server.close();
+    }
+  });
+
+  test('one instance: inspectConfig, then build twice, then a dev server twice', async () => {
+    const pluginVanillaExtract = await loadPlugin();
+    const dir = makeFixture(
+      'store-reuse',
+      {
+        'src/a.css.ts': `import { style } from '@vanilla-extract/css';\nexport const a = style({ color: 'plum' });\n`,
+        'src/index.ts': `import { a } from './a.css';\nconsole.log(a);\n`,
+      },
+      veLinks(),
+    );
+    const before = storeKeys();
+    const results: boolean[] = [];
+    const rsbuild = await createRsbuild({
+      cwd: dir,
+      config: {
+        mode: 'production',
+        logLevel: 'silent',
+        output: { minify: false },
+        server: { port: 43_000 + Math.floor(Math.random() * 2000), printUrls: false },
+        plugins: [pluginVanillaExtract(), onDone((errors) => results.push(errors))],
+      },
+    });
+    await rsbuild.inspectConfig();
+    for (let i = 0; i < 2; i++) {
+      await (await rsbuild.build()).close();
+      expect(readAll(path.join(dir, 'dist'), '.css')).toContain('color: plum');
+    }
+    for (let i = 0; i < 2; i++) {
+      const { server } = await rsbuild.startDevServer();
+      const t = Date.now();
+      while (results.length < 3 + i && Date.now() - t < 30_000) await new Promise((r) => setTimeout(r, 50));
+      await server.close();
+    }
+    expect(results).toEqual([false, false, false, false]);
+    expect(storeKeys().filter((k) => !before.includes(k))).toEqual([]);
+  });
+});

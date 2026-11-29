@@ -116,7 +116,7 @@ webpack 插件导出的是子编译产生的字符串。URL 相同，生产环�
 - webpack 4/5 和 Next.js：这是一个 Rsbuild 插件。
 - `@vanilla-extract/webpack-plugin` 的 `outputCss` 配置项没有对应项（CSS 跟随 `output.emitCss`），`test` 由
   [`include`](/guide/options#include) / [`exclude`](/guide/options#exclude) 代替，它的 `externals` 在这里只接受字符串和
-  RegExp：见[配置项对照](/guide/migration#option-mapping)。传入 `outputCss` 或 `test` 会报错。
+  RegExp：见[配置项对照](/guide/migration#option-mapping)。传入 `outputCss: false` 或不是默认值的 `test` 会报错。
 
 ## 一致性测试结果 {#conformance}
 

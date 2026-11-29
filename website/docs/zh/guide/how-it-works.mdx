@@ -41,7 +41,7 @@ layer 里的每个样式文件都会在开头加上 `setFileScope(...)`。file s
 
 layer 内只有插件自己的规则生效：
 
-- TypeScript 和 JavaScript：用 `builtin:swc-loader` 编译到 Node 运行，沿用 environment 的 SWC 配置中
+- TypeScript 和 JavaScript：用 `builtin:swc-loader` 编译为在 Node 中运行的代码，沿用 environment 的 SWC 配置中
   parser、装饰器、class field 和 JSX 运行时的设置（`source.decorators`、`tools.swc`），但不用 SWC 插件、
   不用浏览器 target，也没有 React Refresh。`node_modules` 里的 JavaScript 不做转换；
 - JSON：按 JSON 处理；

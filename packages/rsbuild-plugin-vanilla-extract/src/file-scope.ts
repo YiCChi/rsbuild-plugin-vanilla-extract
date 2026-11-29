@@ -1,11 +1,12 @@
 // Replaces @vanilla-extract/integration's addFileScope (no mlly / dedent).
 
 // Same patterns as mlly's detectSyntax (used by @vanilla-extract/integration),
-// applied to the source with comments and string contents blanked out.
+// applied to the source with comments and string contents blanked out, also after `}`
+// and `)` (minified code: `function f(){}export const a=1`).
 const ESM_RE =
-  /(?:^|[\s;])(?:import[\s\w*,{}]*from|import\s*["'`*{]|export\b\s*(?:[*{]|default\b|class\b|type\b|interface\b|enum\b|function\b|const\b|var\b|let\b|async\s+function\b|declare\b|abstract\b))/m;
+  /(?:^|[\s;})])(?:import[\s\w*,{}]*from|import\s*["'`*{]|export\b\s*(?:[*{]|default\b|class\b|type\b|interface\b|enum\b|function\b|const\b|var\b|let\b|async\s+function\b|declare\b|abstract\b))/m;
 const IMPORT_META_RE = /(?<![\w$.])import\.meta\b/;
-const CJS_RE = /(?:^|[\s;=(,!])(?:module\.exports\b|exports\s*[.[]|require\s*\()/m;
+const CJS_RE = /(?:^|[\s;=(,!})])(?:module\.exports\b|exports\s*[.[]|require\s*\()/m;
 
 export interface SyntaxInfo {
   hasESM: boolean;
@@ -33,9 +34,18 @@ const REGEX_KEYWORDS = new Set([
 // Keywords whose `(...)` is followed by a statement, where a `/` starts a regex:
 // `if (ok) /x/.test(s)`. After any other `)` it is a division: `f(x) / 2`.
 const PAREN_KEYWORDS = new Set(['if', 'while', 'for', 'with']);
-const WORD_START = /[A-Za-z_$\u0080-￿]/;
-const WORD = /[\w$\u0080-￿]/;
-const SPACE = /\s/;
+// Character classes by char code: the lexer looks at every character.
+const isWordCode = (k: number): boolean =>
+  (k >= 97 && k <= 122) || (k >= 65 && k <= 90) || (k >= 48 && k <= 57) || k === 95 || k === 36 || k >= 128;
+const isWordStart = (c: string): boolean => {
+  const k = c.charCodeAt(0);
+  return isWordCode(k) && !(k >= 48 && k <= 57);
+};
+const isSpace = (c: string): boolean => {
+  const k = c.charCodeAt(0);
+  return k === 32 || (k >= 9 && k <= 13) || (k >= 128 && /\s/.test(c));
+};
+const SPACE = { test: isSpace };
 
 /** Length of the escape sequence at `i` (a backslash): a line continuation `\` CR LF is three. */
 const escapeLength = (s: string, i: number): number => (s[i + 1] === '\r' && s[i + 2] === '\n' ? 3 : 2);
@@ -59,8 +69,11 @@ export function stripCommentsAndStrings(source: string): string {
   const parens: boolean[] = [];
   // Whether a `/` here starts a regex, i.e. no operand comes right before it.
   let regex = true;
-  // The word token right before the current one ('' after any other token).
+  // The word token right before the current one ('' after any other token), the one before
+  // it, and the last character of the token before the current one.
   let word = '';
+  let wordBefore = '';
+  let last = '';
 
   // Reads template text from `i` up to its end (`` ` ``) or its next expression (`${`).
   const templateText = (): void => {
@@ -109,7 +122,11 @@ export function stripCommentsAndStrings(source: string): string {
       continue;
     }
     const tokenWord = word;
+    const lastWord = wordBefore;
+    const before = last;
+    wordBefore = word;
     word = '';
+    last = c;
     if (c === '"' || c === "'") {
       let j = i + 1;
       while (j < n) {
@@ -161,18 +178,20 @@ export function stripCommentsAndStrings(source: string): string {
       regex = true;
       continue;
     }
-    if (WORD_START.test(c)) {
+    if (isWordStart(c)) {
       let j = i + 1;
-      while (j < n && WORD.test(source[j] as string)) j++;
+      while (j < n && isWordCode(source.charCodeAt(j))) j++;
       word = source.slice(i, j);
       out += word;
       i = j;
-      regex = REGEX_KEYWORDS.has(word);
+      last = source[j - 1] as string;
+      // A property (`a.of`) is an operand, whatever its name.
+      regex = REGEX_KEYWORDS.has(word) && before !== '.';
       continue;
     }
     if (c >= '0' && c <= '9') {
       let j = i + 1;
-      while (j < n && /[\w.]/.test(source[j] as string)) j++;
+      while (j < n && (isWordCode(source.charCodeAt(j)) || source[j] === '.')) j++;
       out += source.slice(i, j);
       i = j;
       regex = false;
@@ -185,6 +204,12 @@ export function stripCommentsAndStrings(source: string): string {
       templateText();
       continue;
     }
+    if (c === '!' && !regex && next !== '=') {
+      // TypeScript's non-null assertion after an operand (`a[0]! / 2`): still an operand.
+      out += c;
+      i++;
+      continue;
+    }
     if ((c === '+' || c === '-') && next === c) {
       // Postfix after an operand (`x++ / 2`: a division follows), prefix otherwise.
       out += `${c}${c}`;
@@ -195,7 +220,7 @@ export function stripCommentsAndStrings(source: string): string {
     i++;
     if (c === '{') depth++;
     else if (c === '}') depth--;
-    if (c === '(') parens.push(PAREN_KEYWORDS.has(tokenWord));
+    if (c === '(') parens.push(PAREN_KEYWORDS.has(tokenWord) || (tokenWord === 'await' && lastWord === 'for'));
     // `}` may end a block (a statement follows) or an object literal: the former, as before.
     regex = c === ')' ? (parens.pop() ?? false) : c !== ']';
   }
@@ -213,10 +238,12 @@ const OPEN: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
 const CLOSE = new Set([')', ']', '}']);
 // Words that start a statement: a line break before one ends the declaration before it.
 const STATEMENT_START =
-  /^(?:export|import|const|let|var|function|class|if|for|while|do|return|throw|try|switch|async|type|interface|enum|declare)\b/;
+  /(?:export|import|const|let|var|function|class|if|for|while|do|return|throw|try|switch|async|type|interface|enum|declare)\b/y;
 // Last characters of a line that continue the expression on the next line, and first ones.
 const CONTINUES_AFTER = new Set([...'=+-*/%&|^!<>?:,.([{~']);
-const CONTINUES_BEFORE = /^(?:[.?([+\-*/%=&|^<>,:`]|(?:as|satisfies|instanceof|in)\b)/;
+const CONTINUES_BEFORE = /(?:[.?([+\-*/%=&|^<>,:`]|(?:as|satisfies|instanceof|in)\b)/y;
+// What type arguments may contain (and a comparison usually does not fit in a short run).
+const TYPE_ARGUMENT = /[\w$\s,.|&[\]{}:;?'"`()=>-]/;
 
 /** Index of the bracket that closes the one at `start` in `code` (stripped), or the end of `code`. */
 function closing(code: string, start: number): number {
@@ -227,6 +254,26 @@ function closing(code: string, start: number): number {
     else if (CLOSE.has(c) && --depth === 0) return i;
   }
   return code.length;
+}
+
+/**
+ * From the `<` at `start`, the index of the `>` that closes type arguments followed by `(`,
+ * or -1 (a comparison). Looks at most 256 characters ahead, so scanning stays linear.
+ */
+function typeArgumentsEnd(code: string, start: number): number {
+  let depth = 0;
+  const stop = Math.min(code.length, start + 256);
+  for (let i = start; i < stop; i++) {
+    const c = code[i] as string;
+    if (c === '<') depth++;
+    else if (c === '>' && code[i - 1] !== '=') {
+      if (--depth > 0) continue;
+      let j = i + 1;
+      while (j < code.length && SPACE.test(code[j] as string)) j++;
+      return code[j] === '(' ? i : -1;
+    } else if (!TYPE_ARGUMENT.test(c)) return -1;
+  }
+  return -1;
 }
 
 /** Splits `s` at the commas outside brackets. */
@@ -280,18 +327,27 @@ function nextDeclarator(code: string, i: number): number {
     else if (angle > 0) continue;
     else if (c === ',') return i + 1;
     else if (c === ';') return -1;
-    else if (c === '\n') {
-      const before = code.slice(0, i).trimEnd();
-      const after = code.slice(i + 1).trimStart();
-      if (!after || STATEMENT_START.test(after)) return -1;
-      if (CONTINUES_AFTER.has(before.at(-1) ?? '') || CONTINUES_BEFORE.test(after)) continue;
+    else if (c === '<' && !inType && /[\w$]/.test(code[i - 1] ?? '')) {
+      // Type arguments of a call (`forwardRef<A, B>(`): skipped, their commas are not declarators.
+      const end = typeArgumentsEnd(code, i);
+      if (end !== -1) i = end;
+    } else if (c === '\n') {
+      let b = i - 1;
+      while (b >= 0 && SPACE.test(code[b] as string)) b--;
+      let a = i + 1;
+      while (a < code.length && SPACE.test(code[a] as string)) a++;
+      if (a >= code.length) return -1;
+      STATEMENT_START.lastIndex = a;
+      if (STATEMENT_START.test(code)) return -1;
+      CONTINUES_BEFORE.lastIndex = a;
+      if (CONTINUES_AFTER.has(code[b] ?? '') || CONTINUES_BEFORE.test(code)) continue;
       return -1;
     }
   }
   return -1;
 }
 
-const BINDING = /^[A-Za-z_$][\w$]*/;
+const BINDING = /[A-Za-z_$][\w$]*/y;
 
 /** Names a binding pattern's content (`[a, b]` / `{ a, b: c, d = 1 }`) declares; nested patterns are skipped. */
 function patternNames(content: string, names: string[]): void {
@@ -328,7 +384,8 @@ export function declaredExportNames(source: string): string[] {
         patternNames(code.slice(i + 1, end), names);
         i = end + 1;
       } else {
-        const id = BINDING.exec(code.slice(i))?.[0];
+        BINDING.lastIndex = i;
+        const id = BINDING.exec(code)?.[0];
         if (!id) break;
         names.push(id);
         i += id.length;
@@ -393,21 +450,40 @@ const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(["'])([^"'\
 // Runtimes that compiled vanilla-extract output imports, and source files do not.
 const COMPILED_RUNTIME =
   /^@vanilla-extract\/(?:recipes\/createRuntimeFn|sprinkles\/createRuntimeSprinkles|sprinkles\/createUtils)$/;
+// The CSS file of a scope, as the official plugins emit it: `x.css.ts.vanilla.css`, or
+// with a hash from Rollup's `assetFileNames` (`[name]-[hash][extname]`, the default, or
+// `[name].[hash][extname]`).
+const COMPILED_CSS = /\.vanilla(?:[-.][\w-]+)?\.css$/;
+// What only source files import: the style APIs of vanilla-extract's packages.
+const SOURCE_PACKAGE = /^@vanilla-extract\/(?:css|recipes|sprinkles|dynamic)(?:\/|$)/;
+// Calls of vanilla-extract style APIs (also through a module of the project).
+const STYLE_CALL =
+  /(?<![\w$.])(?:style|styleVariants|globalStyle|recipe|createTheme|createGlobalTheme|createThemeContract|createGlobalThemeContract|createVar|fallbackVar|assignVars|keyframes|globalKeyframes|fontFace|globalFontFace|layer|globalLayer|createContainer|createViewTransition|defineProperties|createSprinkles)\s*\(/;
 
 /**
  * Whether a style file is the output of another vanilla-extract integration, already
  * compiled: e.g. `dist/button.css.js` of a library built by @vanilla-extract/rollup-plugin
- * (`preserveModules`), which imports `./button.css.js.vanilla.css`, a CSS file next to it.
- * It imports no `@vanilla-extract/css` and sets no file scope, but imports a `.vanilla.css`
- * file or a runtime of compiled output. Such a module goes through the normal JS and CSS
+ * (`preserveModules`), which imports `./button.css.js.vanilla.css` (or, with Rollup's
+ * default asset names, `./assets/button.css.js.vanilla-<hash>.css`), a CSS file. It imports
+ * such a CSS file or a runtime of compiled output, and nothing of what source files use:
+ * no file scope, no style API of `@vanilla-extract/css`, recipes or sprinkles (runtime
+ * entry points aside), no style API call. Such a module goes through the normal JS and CSS
  * pipeline: evaluated again, its CSS would be lost (and its recipes are no longer
  * serializable).
  */
 export function isCompiledStyleModule(source: string): boolean {
   if (source.includes('@vanilla-extract/css/fileScope')) return false;
   const specifiers = [...source.matchAll(SPECIFIER)].map((m) => m[2] as string);
-  if (specifiers.some((s) => s === '@vanilla-extract/css' || s.startsWith('@vanilla-extract/css/'))) return false;
-  return specifiers.some((s) => s.endsWith('.vanilla.css') || COMPILED_RUNTIME.test(s));
+  if (specifiers.some((s) => SOURCE_PACKAGE.test(s) && !COMPILED_RUNTIME.test(s))) return false;
+  if (!specifiers.some((s) => COMPILED_CSS.test(s) || COMPILED_RUNTIME.test(s))) return false;
+  return !STYLE_CALL.test(stripCommentsAndStrings(source));
+}
+
+/** The CSS files a compiled style module imports (`isCompiledStyleModule`), as written: relative specifiers. */
+export function compiledCssImports(source: string): string[] {
+  return [...source.matchAll(SPECIFIER)]
+    .map((m) => m[2] as string)
+    .filter((s) => /^\.\.?\//.test(s) && COMPILED_CSS.test(s));
 }
 
 export interface AddFileScopeOptions {
@@ -419,6 +495,12 @@ export interface AddFileScopeOptions {
   footer?: string;
   /** CJS code appended after `endFileScope()`. */
   cjsFooter?: string;
+  /**
+   * An expression for an object whose `pushedFileScopes` counts the file scopes set and not
+   * ended yet: when the source throws, `endFileScope()` never runs, and whoever runs it
+   * ends what is left (evaluate.ts).
+   */
+  counter?: string;
 }
 
 export function addFileScope({
@@ -427,6 +509,7 @@ export function addFileScope({
   packageName,
   footer = '',
   cjsFooter = '',
+  counter,
 }: AddFileScopeOptions): string {
   const scopeArgs = `${JSON.stringify(filePath)}, ${JSON.stringify(packageName ?? '')}`;
   // Any ESM syntax makes it an ES module for Rspack, so the footer must be ESM too.
@@ -438,20 +521,26 @@ export function addFileScope({
     return `${rescoped}\n${esm ? footer : cjsFooter}`;
   }
 
+  const pushed = counter ? [`${counter}.pushedFileScopes = (${counter}.pushedFileScopes || 0) + 1;`] : [];
+  const popped = counter ? [`${counter}.pushedFileScopes -= 1;`] : [];
   if (esm) {
     return [
       `import { setFileScope as __ve_setFileScope, endFileScope as __ve_endFileScope } from "@vanilla-extract/css/fileScope";`,
       `__ve_setFileScope(${scopeArgs});`,
+      ...pushed,
       source,
       `__ve_endFileScope();`,
+      ...popped,
       footer,
     ].join('\n');
   }
   return [
     `const __ve_fileScope = require("@vanilla-extract/css/fileScope");`,
     `__ve_fileScope.setFileScope(${scopeArgs});`,
+    ...pushed,
     source,
     `__ve_fileScope.endFileScope();`,
+    ...popped,
     cjsFooter,
   ].join('\n');
 }
