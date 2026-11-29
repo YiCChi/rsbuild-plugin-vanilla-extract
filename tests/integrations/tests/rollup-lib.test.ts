@@ -2,7 +2,7 @@
 // (fixtures/rollup-lib), consumed by apps that run a vanilla-extract integration. Its
 // `dist/button.css.js` is compiled output: plain exports, an import of
 // `./button.css.js.vanilla.css` (a real CSS file next to it), no file scope. Its name
-// matches every integration's style-file filter (PR review 6.2.1).
+// matches every integration's style-file filter.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -92,7 +92,7 @@ describe('a library built by @vanilla-extract/rollup-plugin (preserveModules)', 
 });
 
 // Rollup's default `assetFileNames` (`assets/[name]-[hash][extname]`): the imports name
-// `./assets/button.css.js.vanilla-<hash>.css` (fix review 2).
+// `./assets/button.css.js.vanilla-<hash>.css`.
 describe('the same library with Rollup’s default asset names', () => {
   test('Rsbuild + this plugin: every library rule reaches the CSS', async () => {
     const lib = makeFixture('rollup-lib', {
@@ -122,8 +122,8 @@ describe('the same library with Rollup’s default asset names', () => {
   });
 });
 
-// `assetFileNames: '[hash][extname]'`: the imports name `./<hash>.css`, without `.vanilla`
-// (review of PR #2, 2.1). The app's JS imports only its own style file, which composes a
+// `assetFileNames: '[hash][extname]'`: the imports name `./<hash>.css`, without `.vanilla`.
+// The app's JS imports only its own style file, which composes a
 // class of the library: the library's CSS must come with that style file.
 describe('the same library with hash-only asset names, composed by a style file', () => {
   let lib: string;

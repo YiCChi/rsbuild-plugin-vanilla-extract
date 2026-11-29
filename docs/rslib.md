@@ -1,7 +1,7 @@
 # Component libraries with Rslib
 
-The plugin works in Rslib 1.1 in bundle and bundleless mode. Consumers get JavaScript and CSS
-and need no vanilla-extract tooling.
+The plugin works in Rslib in bundle and bundleless mode. Consumers get JavaScript and CSS and
+need no vanilla-extract tooling. The examples below call the library `ui-kit`.
 
 Rslib's default `output.target` is `'node'`, which emits no CSS. Set `target: 'web'`, or
 `output.emitCss: true`. Packages in `dependencies` stay external in the output (Rslib's
@@ -22,7 +22,7 @@ export default defineConfig({
 ```
 
 The CSS of every style file goes to `dist/index.css`, which the JavaScript does not import.
-Expose it, and have consumers import `ui-kit/index.css` once:
+Expose it in the library's `package.json`, and have consumers import `ui-kit/index.css` once:
 
 ```json fixture="rslib-lib/package.json"
 {
@@ -115,11 +115,11 @@ imports a file with only `globalStyle()` calls); otherwise a consumer drops it w
 ### Consumers
 
 - Bundlers need nothing beyond CSS imports from JavaScript, also with this plugin,
-  `@vanilla-extract/vite-plugin` (Vite 8) or `@vanilla-extract/webpack-plugin` (webpack 5).
+  `@vanilla-extract/vite-plugin` or `@vanilla-extract/webpack-plugin` in the consumer.
 - Node cannot load the `.css` imports. Bundle the library in server and test builds (in
   Rstest: `output.bundleDependencies: ['ui-kit']`), or stub `.css` with a loader hook or
   Jest's `moduleNameMapper`.
 
 Not supported in bundleless mode: `output.injectStyles` (it builds, but the CSS of shared
-style files is injected from generated chunks). `rslib build --watch` leaves the files of a
-deleted or renamed style file in `dist/`, as Rslib does for other files.
+style files is injected from generated chunks). Not tested: `rslib build --watch`; clean
+`dist/` before publishing.

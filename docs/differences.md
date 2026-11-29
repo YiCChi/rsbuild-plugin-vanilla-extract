@@ -1,8 +1,8 @@
 # Differences from @vanilla-extract/webpack-plugin
 
-Compared with `@vanilla-extract/webpack-plugin` 2.3.27 registered on Rsbuild 2.3.5 as
+Compared with `@vanilla-extract/webpack-plugin` registered on Rsbuild as
 Rsbuild's guide describes. The conformance suite builds vanilla-extract's own test fixtures
-(upstream commit `995d1e8`) and five of its own with both plugins, and compares exports,
+(upstream commit `995d1e8`) and four of its own with both plugins, and compares exports,
 DOM, CSS, production JavaScript and screenshots; the compiled-library row comes from
 `tests/integrations`. The generated results and the full list of development-name
 deviations are in [tests/conformance/README.md](../tests/conformance/README.md).
@@ -20,7 +20,7 @@ Production output is the same except for the side-effects and exported-asset row
 | webpack 5, Next.js                                                         | supported                                        | not supported                                      |
 
 The `[id]` failure comes from the child compiler's output name: `[id]` is escaped as `[\id\]`
-and Rspack 2.3.4 keeps the backslashes, so the asset the plugin looks up does not exist.
+and Rspack 2.3 keeps the backslashes, so the asset the plugin looks up does not exist.
 
 ## Debug class names
 
@@ -64,10 +64,10 @@ The webpack plugin starts a child compiler per style file and runs the result wi
 This plugin runs `importModule` in a layer of the main compilation, which sets these rules
 for the modules a style file imports:
 
-- Your loaders and other plugins' rules do not apply. TypeScript and JavaScript go through
-  SWC with the parser, decorator, class field and JSX settings of your config (no SWC
-  plugins, browser targets or React Refresh); JSON is JSON; anything else is an asset
-  placeholder.
+- Your loaders and other plugins' rules do not apply. TypeScript, and JavaScript outside
+  `node_modules`, go through SWC with the parser, decorator, class field and JSX settings of
+  your config (no SWC plugins, browser targets or React Refresh); JavaScript in
+  `node_modules` runs as it is; JSON is JSON; anything else is an asset placeholder.
 - `resolve.alias`, tsconfig paths, `source.define` and file watching apply.
 - Your externals apply to the output only. Inside the layer, only `@vanilla-extract/css`,
   Node built-ins and the plugin's `externals` option are external.

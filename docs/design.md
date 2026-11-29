@@ -111,9 +111,8 @@ and an `import` in the exports.
   and the CI compat job (lowest and latest Rsbuild and vanilla-extract) catch breaks.
 - Bundleless mode depends on Rslib internals (plugin names, `libCssExtractLoader` and its
   `rootDir`, the `!=!` request shape, the externals result); the bundleless tests catch it.
-- Rspack 2.3.4: CSS HMR reloads every stylesheet per edit and can race into a full reload;
+- Rspack 2.3: CSS HMR reloads every stylesheet per edit and can race into a full reload;
   `shared` cannot be limited by layer; restoring a cache with more rules panics.
-- Not tested: `rslib build --watch`, `output.injectStyles` in bundleless mode, UMD and
-  Module Federation formats.
+- Not tested: UMD and Module Federation output formats. Rslib limits are in `docs/rslib.md`.
 - Windows: paths compare without regard to case and with either separator (`paths.ts`). A
   style file on another drive than the root gets a hash of its absolute path.

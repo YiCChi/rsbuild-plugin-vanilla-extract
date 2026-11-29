@@ -46,7 +46,7 @@ export const button = style({
 Import `button` from `./button.css` in the app. The class name is `button_button__<hash>` in
 development and the hash alone in production.
 
-Style files are the files matching `/\.css\.(ts|tsx|js|jsx|mjs|cjs|mts|cts)$/`. Register the
+Style files are the files matching `/\.css\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/`. Register the
 plugin once per environment, in `plugins` or in `environments.<name>.plugins`; a second
 registration for the same environment is an error. Environments with `target: 'node'` or
 `'web-worker'` get class names without CSS unless `output.emitCss` is `true`, so server and
@@ -81,13 +81,15 @@ source text, so it must not read outside state when `performance.buildCache` is 
 `externals` lists packages that style files load with Node's `require` while they run,
 instead of having them bundled for evaluation. Use it for packages that read files next to
 their own code or load native addons. A string must equal the request; a RegExp is tested
-against it. They resolve from the project root. The output does not change (that is
-Rsbuild's `output.externals`).
+against it. They resolve from the project root. This option affects evaluation only; to keep
+a package out of the build output, use Rsbuild's `output.externals`.
 
 `include` and `exclude` are Rspack rule conditions on the path of the style files the plugin
 compiles where the app imports them; the others go through the normal JS pipeline.
 
 ```ts
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
 pluginVanillaExtract({
   include: /[\\/]src[\\/]/,
   exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/,
@@ -95,10 +97,11 @@ pluginVanillaExtract({
 ```
 
 A style file outside `include` still runs with its own file scope when an evaluated style
-file imports it. A file matching `exclude` is taken for compiled output, also during an
-evaluation: it runs without a file scope, and the relative `.css` files it imports join the
-CSS of the style file that imports it (except in Rslib bundleless builds). Output of
-`@vanilla-extract/rollup-plugin` is recognized as compiled without `exclude`.
+file imports it. The plugin treats a file matching `exclude` as output that another tool has
+already compiled. When a style file imports it, it runs without a file scope, and the
+relative `.css` files it imports are added to the CSS of that style file (except in Rslib
+bundleless builds). Output of `@vanilla-extract/rollup-plugin` is detected without
+`exclude`.
 
 Options of the official plugins are checked. `outputCss: false`, `emitCssInSsr: true` and a
 `test` other than the default throw: use `output.emitCss` and `include` / `exclude`. Other
@@ -114,8 +117,8 @@ and the types `PluginVanillaExtractOptions`, `IdentifierOption`, `IdentifierFunc
 | Tool              | Where to register the plugin                                                           |
 | ----------------- | -------------------------------------------------------------------------------------- |
 | Rslib             | `plugins` in `rslib.config.ts`, with `output.target: 'web'`                            |
-| Rspress 2         | `builderConfig.plugins` in `rspress.config.ts`                                         |
-| Modern.js 3       | `builderPlugins` in `modern.config.ts`                                                 |
+| Rspress           | `builderConfig.plugins` in `rspress.config.ts`                                         |
+| Modern.js         | `builderPlugins` in `modern.config.ts`                                                 |
 | storybook-rsbuild | the project's `rsbuild.config.ts`, or `rsbuildFinal` in `.storybook/main.ts`, not both |
 | Rstest            | `plugins` in `rstest.config.ts`                                                        |
 
@@ -131,14 +134,15 @@ Component libraries with Rslib, bundleless output included:
   not affected. All differences from the official plugin:
   [differences](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/blob/main/docs/differences.md).
 - Modules that style files import are compiled by the plugin's own rules, not by your
-  loaders. TypeScript and JavaScript go through SWC with the parser, decorator, class field
-  and JSX settings of your config, without SWC plugins or browser targets. JSON is JSON.
+  loaders. TypeScript, and JavaScript outside `node_modules`, go through SWC with the parser,
+  decorator, class field and JSX settings of your config, without SWC plugins or browser
+  targets. JavaScript in `node_modules` runs as it is. JSON is JSON.
   Anything else is an asset: while the style file runs, its default export is a placeholder
   string (the query, such as `?react`, is dropped) and its named exports are `undefined`.
 - `import './reset.css'` inside a style file does not reach the output: import plain CSS
   from the app. Top-level `await` in style files is not supported.
 - Style files cannot import Module Federation `shared` packages.
-- With Rspack 2.3.4, each style edit reloads every stylesheet of the page, and two updates
+- With Rspack 2.3, each style edit reloads every stylesheet of the page, and two updates
   within 50 ms can end in a full reload. The webpack plugin does the same.
 
 Moving from the webpack, Vite or Rollup plugin:

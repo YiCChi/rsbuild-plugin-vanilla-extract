@@ -20,8 +20,8 @@ export const fromHex = (h: string): string => Buffer.from(h, 'hex').toString();
 /**
  * The resource of a scope's virtual CSS module: the scope's own source file when the
  * scope is one of the project's style files, so that every importer produces the same
- * request (dedupe), and chunking / cacheGroups / url() see that file, not a plugin file
- * (review M5, M6). A scope set by hand (a library calling setFileScope) is evaluated
+ * request (dedupe), and chunking / cacheGroups / url() see that file, not a plugin file.
+ * A scope set by hand (a library calling setFileScope) is evaluated
  * through the file that reached it.
  */
 export function cssResource(fileScope: FileScope, file: string, root: string, packageName: string): string {

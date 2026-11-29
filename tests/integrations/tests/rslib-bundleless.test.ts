@@ -1,4 +1,4 @@
-// Rslib bundleless output (milestone M3, design §5): a component library whose style
+// Rslib bundleless output (design §5): a component library whose style
 // files become `<name>_css.js` + `<name>_css.css`, consumed by a plain Rsbuild app (ESM)
 // and a bare Rspack build (CommonJS), neither with a vanilla-extract plugin, and by
 // consumers that do run a vanilla-extract integration (this plugin, the official Vite and
@@ -642,7 +642,7 @@ export const base = style({ padding: 1, color: 'rgb(1, 2, 3)', backgroundImage: 
     }
   });
 
-  // PR review 2.7.3: the map of a `_vanilla-extract/` CSS file names its source relative to
+  // The map of a `_vanilla-extract/` CSS file names its source relative to
   // where the map is written (here `dist/esm/`, deeper than `src/`).
   test('the source map of a _vanilla-extract/ CSS file: sources relative to the output', async () => {
     const dir = makeFixture('rslib-bundleless', { packages: LIB_PACKAGES });
@@ -800,7 +800,7 @@ export const uses = style([ext, { margin: 5 }]);
   // Module ids are hashes of module identifiers, which name the plugin's virtual CSS
   // modules; maps carry sources. Six checkouts of different names and lengths, same depth,
   // two with spaces, and a style file in a directory with a space: CommonJS comments name
-  // the virtual CSS modules by their request, relative to the root (PR review 2.6).
+  // the virtual CSS modules by their request, relative to the root.
   test('the output does not depend on the checkout path: six sibling checkouts, maps included', async () => {
     const base = path.dirname(makeFixture('rslib-bundleless', { packages: [] }));
     const dirs: string[] = [];

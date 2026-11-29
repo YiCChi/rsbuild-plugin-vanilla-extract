@@ -104,7 +104,7 @@ removeAdapter();
 store.pushedAdapters -= 1;`;
   }
   if (q.has('ve-entry')) {
-    // A stable plugin-owned entry: editing the user's file must not rebuild the entry itself (review B2).
+    // A stable plugin-owned entry: editing the user's file must not rebuild the entry itself.
     return `
 export { collector } from ${JSON.stringify(`${ENTRY}?ve-setup`)};
 export { registry } from ${JSON.stringify(REGISTRY)};

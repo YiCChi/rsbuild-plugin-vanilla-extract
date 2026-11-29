@@ -71,7 +71,7 @@ async function withSentinel(dir: string, fn: () => Promise<void>): Promise<strin
 const STYLE = `import { style } from '@vanilla-extract/css';\n`;
 const INDEX = { 'src/index.ts': `import { a } from './a.css';\nconsole.log(a);\n` };
 
-describe('adapter stack after a failed evaluation (PR review 2.1)', () => {
+describe('adapter stack after a failed evaluation', () => {
   test.each([
     [
       'the style file throws',
@@ -97,11 +97,11 @@ describe('adapter stack after a failed evaluation (PR review 2.1)', () => {
       await expect(build(dir, { mode: 'production' })).rejects.toThrow();
     });
     expect(seen).toEqual(['probe']);
-    // Fix review 5: the file scope set for the style file is ended too.
+    // The file scope set for the style file is ended too.
     expect(fileScopeOf(dir).hasFileScope()).toBe(false);
   });
 
-  // Fix review 5. A plain module calling style() at its top level runs before the style file
+  // A plain module calling style() at its top level runs before the style file
   // that imports it sets its file scope: vanilla-extract rejects it. A file scope left over
   // from a failed evaluation would accept it, with its CSS under that scope.
   test('watch: after a style file threw, style() outside a file scope is still rejected', async () => {

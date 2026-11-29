@@ -25,7 +25,7 @@ function findPath(base: string, pred: (h: string) => boolean): string {
   throw new Error('no path found');
 }
 
-// Same shape as the `names-dev` case of the M0 spike (`git show f718207:docs/spike/verify.mjs`).
+// Same shape as the `names-dev` case of the first prototype (`git show f718207:docs/spike/verify.mjs`).
 const CARD_SOURCE = `
 import { vars } from './theme.css';
 const internal = style({ outline: 'none' });
@@ -281,7 +281,7 @@ describe('dotted file names', () => {
   });
 });
 
-describe('export lists name values after their local variable, as Babel does (M3b review)', () => {
+describe('export lists name values after their local variable, as Babel does', () => {
   const source = [
     'const root = style({ color: "red" });',
     'export { root as alias };',

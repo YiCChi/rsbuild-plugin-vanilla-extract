@@ -5,11 +5,15 @@
 // - a code block marked `file="<fixture>/<file>"` is that fixture file, verbatim (after
 //   an optional first `// <name>` comment line); the fixtures it names are built here
 //   (getting-started) and in migration.test.ts;
+// - every `ts` / `tsx` block type-checks against the built plugin and the tools' types;
 // - the README's options table lists every option of PluginVanillaExtractOptions with
-//   its type, and the README names every export;
+//   its type and default, and the README names every export;
+// - facts that drift are derived from the code: peer and Node ranges, the style file
+//   pattern, which official options throw or warn;
 // - relative links, links to files of this repository on GitHub, and their anchors
 //   resolve, and no page links one destination twice.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -19,6 +23,8 @@ import {
   BIN,
   cleanup,
   freePort,
+  installed,
+  link,
   list,
   makeFixture,
   type RunResult,
@@ -395,6 +401,126 @@ describe('the README documents the API', () => {
     for (const name of names) expect(readme, name).toContain(`\`${name}`);
     const value = /PLUGIN_NAME = '([^']+)'/.exec(src('constants.ts'))?.[1];
     expect(readme).toContain(`\`PLUGIN_NAME\` (\`'${value}'\`)`);
+  });
+});
+
+describe('code blocks type-check', () => {
+  const blocks = codeBlocks().filter((b) => b.lang === 'ts' || b.lang === 'tsx');
+  let dir: string;
+  let result: RunResult;
+  beforeAll(async () => {
+    dir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 've-int-docs-tsc-'));
+    const packages = new Set(['typescript', '@types/node', 'rsbuild-plugin-vanilla-extract']);
+    for (const b of blocks)
+      for (const [, spec] of b.code.matchAll(/from '([^'.][^']*)'/g))
+        packages.add(
+          (spec as string)
+            .split('/')
+            .slice(0, (spec as string).startsWith('@') ? 2 : 1)
+            .join('/'),
+        );
+    for (const pkg of packages) link(path.join(dir, 'node_modules', pkg), installed(pkg));
+    blocks.forEach((b, i) => fs.writeFileSync(path.join(dir, `block${i}.${b.lang}`), b.code));
+    fs.writeFileSync(
+      path.join(dir, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          noEmit: true,
+          target: 'ES2022',
+          module: 'ESNext',
+          moduleResolution: 'bundler',
+          moduleDetection: 'force',
+          jsx: 'react-jsx',
+          lib: ['ES2023', 'DOM'],
+          types: ['node'],
+          skipLibCheck: true,
+        },
+        include: ['*.ts', '*.tsx'],
+      }),
+    );
+    result = await run(path.join(installed('typescript'), 'bin/tsc'), ['-p', dir], dir);
+  });
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  test('every block of the README and docs/ compiles', () => {
+    expect(blocks.length).toBeGreaterThan(15);
+    // tsc names the file of each error: map it back to the page.
+    const log = result.log.replace(/block(\d+)\.tsx?/g, (_, i) => {
+      const b = blocks[Number(i)] as Block;
+      return `${b.page} (block ${b.meta.trim() || b.code.split('\n')[0]})`;
+    });
+    expect(log).toBe('');
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe('facts in the prose are those of the code', () => {
+  const src = (file: string) => read(REPO, PLUGIN, 'src', file);
+  const readme = read(REPO, README);
+  const manifest = JSON.parse(read(REPO, PLUGIN, 'package.json')) as {
+    peerDependencies: Record<string, string>;
+    engines: { node: string };
+  };
+
+  test('peer dependency and Node.js ranges', () => {
+    const peers = Object.entries(manifest.peerDependencies);
+    expect(peers.length).toBe(2);
+    const [[a, ra], [b, rb]] = peers as [[string, string], [string, string]];
+    expect(readme).toContain(
+      `Requires \`${a}\` \`${ra}\`, \`${b}\` \`${rb}\` and Node.js \`${manifest.engines.node}\`.`,
+    );
+  });
+
+  test('the style file pattern', () => {
+    const pattern = /export const CSS_TS: RegExp = (\/.*\/);/.exec(src('constants.ts'))?.[1] as string;
+    expect(pattern).toBeTruthy();
+    expect(readme).toContain(`Style files are the files matching \`${pattern}\`.`);
+  });
+
+  test('option defaults', () => {
+    const index = src('index.ts');
+    const [, prod, dev] = /options\.identifiers \?\? \(isProd \? '(\w+)' : '(\w+)'\)/.exec(index) ?? [];
+    expect(prod && dev).toBeTruthy();
+    // No default for the others: the plugin reads them only when they are set.
+    expect(index).toMatch(/options\.include === undefined\s*\?\s*\{\}/);
+    expect(index).toMatch(/options\.exclude === undefined\s*\?\s*\[\]/);
+    expect(index).toMatch(/optionExternals\(key, options\.externals\)/);
+    const cells = Object.fromEntries(
+      readme
+        .split('\n')
+        .filter((l) => /^\| `\w+`/.test(l))
+        .map((l) => l.split(/(?<!\\)\|/).map((c) => c.trim()))
+        .map((c) => [c[1], c[3]]),
+    );
+    expect(cells['`identifiers`']).toBe(`\`'${dev}'\` in development, \`'${prod}'\` in production`);
+    expect(cells['`externals`']).toBe('none');
+    expect(cells['`exclude`']).toBe('none');
+    expect(cells['`include`']).toBe('every style file, `node_modules` included');
+  });
+
+  test('which options of the official plugins throw and which warn', () => {
+    const block = /const FOREIGN_OPTIONS\b[\s\S]*?> = \{\n([\s\S]*?)\n\};/.exec(src('index.ts'))?.[1] ?? '';
+    const keys = [...block.matchAll(/^ {2}(\w+): \{/gm)].map((m) => ({ key: m[1] as string, at: m.index }));
+    const entries = keys.map((k, i) => ({
+      key: k.key,
+      throws: /\berror:/.test(block.slice(k.at, keys[i + 1]?.at ?? block.length)),
+    }));
+    expect(entries.filter((e) => e.throws).map((e) => e.key)).toEqual(['outputCss', 'emitCssInSsr', 'test']);
+    const paragraph = /^Options of the official plugins are checked\.[\s\S]*?\n\n/m.exec(readme)?.[0] ?? '';
+    const [throwPart = '', warnPart = ''] = paragraph.split(/\bthrow\b/);
+    for (const e of entries) expect(e.throws ? throwPart : warnPart, e.key).toContain(`\`${e.key}`);
+    // The troubleshooting table names a replacement for each of them.
+    const table = read(REPO, 'docs/troubleshooting.md');
+    for (const e of entries) expect(table, e.key).toMatch(new RegExp(`^\\| [^|]*\`${e.key}\``, 'm'));
+  });
+
+  test('the count of supplemental conformance fixtures', () => {
+    const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+    const n = fs
+      .readdirSync(path.join(REPO, 'tests/conformance/supplemental'), { withFileTypes: true })
+      .filter((e) => e.isDirectory()).length;
+    expect(read(REPO, 'docs/differences.md')).toContain(`and ${words[n]} of its own`);
   });
 });
 
