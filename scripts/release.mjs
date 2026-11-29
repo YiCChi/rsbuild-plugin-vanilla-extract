@@ -1,14 +1,15 @@
 // The release pipeline (.github/workflows/release.yml) and the change intent check of
 // pull requests (.github/workflows/ci.yml), with pnpm's release management: intents in
-// `.changeset/*.md` (`pnpm change`), applied by `pnpm version -r`, published by
-// `pnpm publish -r`. CONTRIBUTING.md describes the flow.
+// `.changeset/*.md` (`pnpm change`), applied by `pnpm version -r`. CONTRIBUTING.md
+// describes the flow.
 //
-//   node scripts/release.mjs status         what the release workflow has to do (job outputs)
-//   node scripts/release.mjs publish        publish the versions that are not on npm yet
-//   node scripts/release.mjs tag            tag and create a GitHub Release for published versions
-//   node scripts/release.mjs prepare        apply the intents on the release branch, open or update its PR
+//   node scripts/release.mjs status              what the release workflow has to do (job outputs)
+//   node scripts/release.mjs pack --out <dir>    pack the versions that are not on npm yet (no OIDC token)
+//   node scripts/release.mjs publish --dir <dir> publish those tarballs, with provenance
+//   node scripts/release.mjs tag [--wait]        tag and create a GitHub Release for published versions
+//   node scripts/release.mjs prepare             apply the intents on the release branch, open or update its PR
 //   node scripts/release.mjs check-intents --base <rev> --head <rev>
-//                                           fail when a public package changed without an intent
+//                                                fail when a public package changed without an intent
 //
 // Every command reads npm, git, pnpm and gh through a context object, so that the tests
 // (tests/release) run them against fakes.
@@ -26,6 +27,11 @@ const BOT_NAME = 'github-actions[bot]';
 const BOT_EMAIL = '41898282+github-actions[bot]@users.noreply.github.com';
 // A GitHub pull request body is limited to 65536 characters.
 const MAX_BODY = 60000;
+// `tag --wait`: how long a version just published may take to show up on npm.
+const WAIT_MS = 10 * 60_000;
+const WAIT_STEP_MS = 15_000;
+// The list of tarballs that `pack` writes and `publish` reads.
+const PACKED = 'packed.json';
 
 // Manifest fields that change what users of a package install or load. devDependencies
 // and scripts are not among them.
@@ -36,11 +42,18 @@ export const RELEASE_FIELDS = [
   'peerDependenciesMeta',
   'engines',
   'exports',
+  'imports',
   'main',
   'types',
   'type',
+  'bin',
   'files',
+  'sideEffects',
+  'publishConfig',
 ];
+
+// Files of a package that its build reads: a change to them changes `dist/`.
+export const BUILD_INPUTS = [/^src\//, /^rslib\.config\.[cm]?[jt]s$/, /^tsconfig\.build\.json$/];
 
 // ---------------------------------------------------------------------------------------
 // Pure helpers
@@ -94,15 +107,19 @@ export function changedReleaseFields(before, after) {
 export const tagName = (pkg, packages) => (packages.length === 1 ? `v${pkg.version}` : `${pkg.name}@${pkg.version}`);
 
 /**
- * The public packages that a diff changes in a way users see (their `src/`, or a field of
- * RELEASE_FIELDS), each with the reasons. `manifests(file)` returns the manifest before
- * and after the change.
+ * The public packages that a diff changes in a way users see (a build input, BUILD_INPUTS,
+ * or a field of RELEASE_FIELDS), each with the reasons. `manifests(file)` returns the
+ * manifest before and after the change.
  */
 export function packagesNeedingIntent(packages, changedFiles, manifests) {
   const result = [];
   for (const pkg of packages) {
     const reasons = [];
-    if (changedFiles.some((f) => f.startsWith(`${pkg.dir}/src/`))) reasons.push(`${pkg.dir}/src/`);
+    const own = changedFiles.filter((f) => f.startsWith(`${pkg.dir}/`)).map((f) => f.slice(pkg.dir.length + 1));
+    for (const input of BUILD_INPUTS) {
+      const hit = own.find((f) => input.test(f));
+      if (hit) reasons.push(`${pkg.dir}/${hit.startsWith('src/') ? 'src/' : hit}`);
+    }
     const manifest = `${pkg.dir}/package.json`;
     if (changedFiles.includes(manifest)) {
       const { before, after } = manifests(manifest);
@@ -171,20 +188,34 @@ const versionAt = (ctx, rev, dir) => {
   }
 };
 
+const headCommit = (ctx) => ctx.run('git', ['rev-parse', 'HEAD']).trim();
+
 /**
- * The newest first-parent commit of HEAD at which `dir/package.json` has `version`: HEAD
- * when it still has it, otherwise the parent of the commit that changed it. null when no
- * commit has it.
+ * The commit that introduced `version` in `dir/package.json`: the newest first-parent
+ * commit of HEAD where the manifest version changed to it (the merge of the release pull
+ * request). null when no commit has the version.
  */
-export function versionCommit(ctx, dir, version) {
-  if (versionAt(ctx, 'HEAD', dir) === version) return ctx.run('git', ['rev-parse', 'HEAD']).trim();
+export function introducedAt(ctx, dir, version) {
   const log = ctx.run('git', ['log', '--first-parent', '--format=%H', 'HEAD', '--', `${dir}/package.json`]);
   for (const commit of log.split('\n').filter(Boolean)) {
-    if (versionAt(ctx, commit, dir) !== version && versionAt(ctx, `${commit}^`, dir) === version) {
-      return ctx.run('git', ['rev-parse', `${commit}^`]).trim();
-    }
+    if (versionAt(ctx, commit, dir) === version && versionAt(ctx, `${commit}^`, dir) !== version) return commit;
   }
   return null;
+}
+
+/** Compare two versions `x.y.z[-pre]` (a prerelease sorts before its release). */
+export function compareVersions(a, b) {
+  const parse = (v) => {
+    const [core, pre] = v.split('-', 2);
+    return { core: core.split('.').map(Number), pre };
+  };
+  const x = parse(a);
+  const y = parse(b);
+  for (let i = 0; i < 3; i++) if (x.core[i] !== y.core[i]) return x.core[i] - y.core[i];
+  if (x.pre === y.pre) return 0;
+  if (x.pre === undefined) return 1;
+  if (y.pre === undefined) return -1;
+  return x.pre < y.pre ? -1 : 1;
 }
 
 const releaseTags = (ctx) =>
@@ -208,7 +239,11 @@ function untaggedVersions(ctx, packages) {
   return result;
 }
 
-/** The numbers of the open release pull requests (at most one). */
+/**
+ * The numbers of the open release pull requests: from the release branch of this
+ * repository. `--head` matches the branch name only, so a fork's `release` branch would
+ * match too.
+ */
 const openReleasePullRequests = (ctx) =>
   json(
     ctx.run('gh', [
@@ -221,9 +256,11 @@ const openReleasePullRequests = (ctx) =>
       '--state',
       'open',
       '--json',
-      'number',
+      'number,isCrossRepository',
     ]),
-  ).map((pr) => pr.number);
+  )
+    .filter((pr) => pr.isCrossRepository === false)
+    .map((pr) => pr.number);
 
 const bootstrapNotice = (ctx, unpublished) =>
   ctx.notice(
@@ -262,34 +299,107 @@ export async function status(ctx) {
   return out;
 }
 
-/** Publish the manifest versions that are not on npm (none when a package never was). */
-export async function publish(ctx) {
+/**
+ * Pack the manifest versions that are not on npm into `out` (and list them in
+ * `out/packed.json`), in a job without an OIDC token. Refuses when HEAD is not the commit
+ * that introduced a version: a run for a later commit would publish that later code under
+ * the version.
+ */
+export async function pack(ctx, { out }) {
+  if (!out) throw new Error('pack needs --out <dir>');
   const packages = await npmVersions(ctx, publicPackages(ctx));
   const unpublished = packages.filter((p) => p.published === null);
-  if (unpublished.length) return bootstrapNotice(ctx, unpublished);
-  const toPublish = packages.filter((p) => !p.published.includes(p.version));
-  if (!toPublish.length) return ctx.log('Every public package version is on npm.');
-  ctx.log(`Publishing ${toPublish.map((p) => `${p.name}@${p.version}`).join(', ')}`);
-  // `-r` publishes the versions that are not on the registry. The git checks are off: the
-  // workflow publishes the commit it was started for, which `main` may have moved past.
-  // Waiting for the version to be visible lets the tag job find it.
-  ctx.run('pnpm', ['publish', '-r', '--no-git-checks', '--report-summary', '--publish-wait-timeout', '300000'], {
-    stdio: 'inherit',
-  });
+  const packed = [];
+  if (unpublished.length) {
+    bootstrapNotice(ctx, unpublished);
+  } else {
+    const head = headCommit(ctx);
+    const toPublish = packages.filter((p) => !p.published.includes(p.version));
+    const wrong = toPublish
+      .map((p) => ({ ...p, intro: introducedAt(ctx, p.dir, p.version) }))
+      .filter((p) => p.intro !== head);
+    if (wrong.length) {
+      throw new Error(
+        wrong
+          .map(
+            (p) =>
+              `${p.name}@${p.version} was introduced by ${p.intro ?? 'no commit'}, not by ${head}: publishing ` +
+              `here would release later commits under that version. Re-run the Release run of that commit, or ` +
+              `publish it from that commit by hand (CONTRIBUTING.md, "When publishing fails").`,
+          )
+          .join('\n'),
+      );
+    }
+    for (const [i, p] of toPublish.entries()) {
+      const dir = path.join(out, String(i));
+      ctx.run('pnpm', ['--filter', p.name, 'pack', '--pack-destination', dir], { stdio: 'inherit' });
+      const tarballs = ctx.listDir(dir).filter((f) => f.endsWith('.tgz'));
+      if (tarballs.length !== 1) throw new Error(`expected one tarball in ${dir}, found ${tarballs.length}`);
+      packed.push({ name: p.name, version: p.version, file: `${i}/${tarballs[0]}` });
+    }
+  }
+  ctx.writeFile(path.join(out, PACKED), `${JSON.stringify(packed, null, 2)}\n`);
+  ctx.log(`Packed: ${packed.map((p) => `${p.name}@${p.version}`).join(', ') || 'none'}`);
+  return packed;
 }
 
-/** Tag and create a GitHub Release, with the changelog section, for every published version without one. */
-export async function tag(ctx) {
-  const packages = await npmVersions(ctx, publicPackages(ctx));
+/**
+ * Publish the tarballs that `pack` wrote to `dir`: without lifecycle scripts (nothing is
+ * built in the job that holds the OIDC token), with provenance (a publish that cannot
+ * attest fails). A version that is on npm already is skipped, so a re-run is safe.
+ */
+export async function publish(ctx, { dir }) {
+  if (!dir) throw new Error('publish needs --dir <dir>');
+  const packed = json(ctx.readFile(path.join(dir, PACKED)) ?? '[]');
+  for (const p of packed) {
+    const published = await ctx.fetchVersions(p.name);
+    if (published === null) throw new Error(`${p.name} is not on npm: the first release is published by hand.`);
+    if (published.includes(p.version)) {
+      ctx.log(`${p.name}@${p.version} is on npm already.`);
+      continue;
+    }
+    ctx.run(
+      'pnpm',
+      ['publish', path.join(dir, p.file), '--ignore-scripts', '--no-git-checks', '--provenance', '--access', 'public'],
+      { stdio: 'inherit' },
+    );
+  }
+  if (!packed.length) ctx.log('Nothing to publish.');
+}
+
+/**
+ * Tag and create a GitHub Release, with the changelog section, for every published version
+ * without one. The tag goes on the commit that introduced the version; an existing tag is
+ * used as it is, and the first release needs one. `wait`: first wait until npm lists the
+ * manifest versions (just published).
+ */
+export async function tag(ctx, { wait = false } = {}) {
+  let packages = await npmVersions(ctx, publicPackages(ctx));
   const unpublished = packages.filter((p) => p.published === null);
   if (unpublished.length) return bootstrapNotice(ctx, unpublished);
+  for (let waited = 0; wait; waited += WAIT_STEP_MS) {
+    const missing = packages.filter((p) => !p.published.includes(p.version));
+    if (!missing.length) break;
+    if (waited >= WAIT_MS) {
+      const list = missing.map((p) => `${p.name}@${p.version}`).join(', ');
+      ctx.warn(`Not on npm after ${WAIT_MS / 60_000} minutes: ${list}. The next run tags it.`);
+      break;
+    }
+    await ctx.sleep(WAIT_STEP_MS);
+    packages = await npmVersions(ctx, packages);
+  }
   const todo = untaggedVersions(ctx, packages);
   if (!todo.length) return ctx.log('Every published version has a GitHub Release.');
   for (const t of todo) {
     const tagged = ctx.run('git', ['tag', '--list', t.tag]).trim() === t.tag;
-    const target = tagged ? null : versionCommit(ctx, t.dir, t.version);
+    // The first version on npm was published by hand, from a commit only its tag records.
+    const first = t.published.every((v) => compareVersions(t.version, v) <= 0);
+    const target = tagged || first ? null : introducedAt(ctx, t.dir, t.version);
     if (!tagged && !target) {
-      ctx.warn(`${t.name}@${t.version}: no commit of ${t.dir}/package.json has this version, not tagged.`);
+      ctx.warn(
+        `${t.name}@${t.version}: ${first ? 'the first release' : 'no commit introduced this version'}; push the ` +
+          `tag ${t.tag} for the commit it was published from, the next run creates the release (CONTRIBUTING.md).`,
+      );
       continue;
     }
     const notes = ctx.writeTemp(`${t.tag}.md`, t.notes ?? `See ${t.dir}/CHANGELOG.md.`);
@@ -305,6 +415,7 @@ export async function tag(ctx) {
  * Apply the pending intents on the release branch (reset to the checked out commit of
  * `main`), push it, open or update its pull request, and start CI on it: pull requests
  * and pushes made with the workflow's token do not trigger workflows, a dispatch does.
+ * When the pushed branch has the same content already, nothing is pushed or started.
  * Without pending intents, close the release pull request and delete the branch.
  */
 export async function prepare(ctx) {
@@ -334,10 +445,23 @@ export async function prepare(ctx) {
 
   ctx.run('git', ['add', '-A']);
   ctx.run('git', ['-c', `user.name=${BOT_NAME}`, '-c', `user.email=${BOT_EMAIL}`, 'commit', '-m', title]);
-  ctx.run('git', ['push', '--force', 'origin', `HEAD:refs/heads/${RELEASE_BRANCH}`], { stdio: 'inherit' });
+
+  const remote = ctx.run('git', ['ls-remote', 'origin', `refs/heads/${RELEASE_BRANCH}`]).split(/\s/)[0] ?? '';
+  let unchanged = false;
+  if (remote) {
+    ctx.run('git', ['fetch', '--depth=1', 'origin', remote]);
+    const tree = (rev) => ctx.run('git', ['rev-parse', `${rev}^{tree}`]).trim();
+    unchanged = tree(remote) === tree('HEAD');
+  }
+  const open = openReleasePullRequests(ctx);
+  if (unchanged && open.length) return ctx.log(`#${open[0]} is up to date: ${title}`);
+  if (!unchanged) {
+    // Only over the branch as this run saw it.
+    const lease = `--force-with-lease=refs/heads/${RELEASE_BRANCH}:${remote}`;
+    ctx.run('git', ['push', lease, 'origin', `HEAD:refs/heads/${RELEASE_BRANCH}`], { stdio: 'inherit' });
+  }
 
   const bodyFile = ctx.writeTemp('release-pr.md', body);
-  const open = openReleasePullRequests(ctx);
   if (open.length) {
     ctx.run('gh', ['pr', 'edit', String(open[0]), '--title', title, '--body-file', bodyFile], {
       stdio: 'inherit',
@@ -361,9 +485,7 @@ function closeReleasePullRequest(ctx) {
     ctx.run(
       'gh',
       ['pr', 'close', String(number), '--comment', 'No pending change intents on main: nothing to release.'],
-      {
-        stdio: 'inherit',
-      },
+      { stdio: 'inherit' },
     );
   }
   ctx.run('git', ['push', 'origin', '--delete', RELEASE_BRANCH], { allowFailure: true, stdio: 'inherit' });
@@ -372,10 +494,12 @@ function closeReleasePullRequest(ctx) {
 
 /**
  * Fail when the diff from the merge base of `base` and `head` to `head` changes a public
- * package (its `src/` or a RELEASE_FIELDS field) without a change intent that names it.
- * An intent with `none` counts: it records that the change needs no release.
+ * package (a build input or a RELEASE_FIELDS field) without a change intent that names it.
+ * An intent with `none` counts: it records that the change needs no release. While a
+ * package is not on npm, only `none` intents may name it: pnpm would fold the others into
+ * the first release, which is published by hand as it is.
  */
-export function checkIntents(ctx, { base, head }) {
+export async function checkIntents(ctx, { base, head }) {
   if (!base || !head) throw new Error('check-intents needs --base <rev> and --head <rev>');
   const mergeBase = ctx.run('git', ['merge-base', base, head]).trim();
   const diff = (options = [], paths = []) =>
@@ -384,7 +508,7 @@ export function checkIntents(ctx, { base, head }) {
       .split('\n')
       .filter(Boolean);
   const changed = diff();
-  const packages = publicPackages(ctx);
+  const packages = await npmVersions(ctx, publicPackages(ctx));
   const manifests = (file) => {
     const read = (rev) => {
       const text = fileAt(ctx, rev, file);
@@ -392,31 +516,43 @@ export function checkIntents(ctx, { base, head }) {
     };
     return { before: read(mergeBase), after: read(head) };
   };
-  const needing = packagesNeedingIntent(packages, changed, manifests);
-  if (!needing.length) {
-    ctx.log('No public package changed in a way that needs a change intent.');
-    return true;
-  }
 
-  const named = new Set();
+  const named = new Map();
   const intents = diff(['--diff-filter=AM'], ['.changeset/*.md']).filter((f) => !/\/README\.md$/i.test(f));
   for (const file of intents) {
-    for (const key of Object.keys(parseIntent(fileAt(ctx, head, file) ?? ''))) {
-      named.add(key.startsWith('./') ? (packages.find((p) => `./${p.dir}` === key)?.name ?? key) : key);
+    for (const [key, bump] of Object.entries(parseIntent(fileAt(ctx, head, file) ?? ''))) {
+      const name = key.startsWith('./') ? (packages.find((p) => `./${p.dir}` === key)?.name ?? key) : key;
+      named.set(name, [...(named.get(name) ?? []), { file, bump }]);
     }
   }
-  const missing = needing.filter((p) => !named.has(p.name));
-  for (const p of needing.filter((x) => named.has(x.name))) ctx.log(`${p.name}: change intent found.`);
-  if (!missing.length) return true;
 
-  for (const p of missing) {
+  let ok = true;
+  for (const p of packages.filter((x) => x.published === null)) {
+    for (const { file, bump } of named.get(p.name) ?? []) {
+      if (bump === 'none') continue;
+      ok = false;
+      ctx.error(
+        `${file}: ${p.name} is not on npm yet, so its intents can only be \`none\` until the first release ` +
+          `(CONTRIBUTING.md, "Maintainers: setup"); this one is \`${bump}\`.`,
+      );
+    }
+  }
+
+  const needing = packagesNeedingIntent(packages, changed, manifests);
+  if (!needing.length) ctx.log('No public package changed in a way that needs a change intent.');
+  for (const p of needing) {
+    if (named.has(p.name)) {
+      ctx.log(`${p.name}: change intent found.`);
+      continue;
+    }
+    ok = false;
     ctx.error(
       `${p.name} changed (${p.reasons.join(', ')}) but no change intent in .changeset/ names it. ` +
         `Run \`pnpm change\` and commit the file it writes; for a change that needs no release, ` +
         `\`pnpm change --bump none --summary "<why>" ${p.name}\`.`,
     );
   }
-  return false;
+  return ok;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -462,12 +598,22 @@ export function createContext({ cwd = process.cwd(), env = process.env } = {}) {
       const abs = path.resolve(cwd, file);
       return fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : null;
     },
+    writeFile(file, content) {
+      const abs = path.resolve(cwd, file);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, content);
+    },
+    listDir(dir) {
+      const abs = path.resolve(cwd, dir);
+      return fs.existsSync(abs) ? fs.readdirSync(abs) : [];
+    },
     writeTemp(name, content) {
       tmp ??= fs.mkdtempSync(path.join(env.RUNNER_TEMP || os.tmpdir(), 'release-'));
       const file = path.join(tmp, name.replace(/[^\w.@-]/g, '_'));
       fs.writeFileSync(file, content);
       return file;
     },
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     log: (msg) => console.log(msg),
     notice: (msg) => console.log(github(`::notice::${msg}`)),
     warn: (msg) => console.log(github(`::warning::${msg}`)),
@@ -486,21 +632,26 @@ function option(argv, name) {
 
 async function main(argv) {
   const ctx = createContext({ cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..') });
+  const absolute = (dir) => dir && path.resolve(dir);
   const [command] = argv;
   switch (command) {
     case 'status':
       return void (await status(ctx));
+    case 'pack':
+      return void (await pack(ctx, { out: absolute(option(argv, '--out')) }));
     case 'publish':
-      return publish(ctx);
+      return publish(ctx, { dir: absolute(option(argv, '--dir')) });
     case 'tag':
-      return tag(ctx);
+      return tag(ctx, { wait: argv.includes('--wait') });
     case 'prepare':
       return prepare(ctx);
     case 'check-intents':
-      if (!checkIntents(ctx, { base: option(argv, '--base'), head: option(argv, '--head') })) process.exitCode = 1;
+      if (!(await checkIntents(ctx, { base: option(argv, '--base'), head: option(argv, '--head') }))) {
+        process.exitCode = 1;
+      }
       return;
     default:
-      throw new Error(`usage: node scripts/release.mjs <status|publish|tag|prepare|check-intents>`);
+      throw new Error(`usage: node scripts/release.mjs <status|pack|publish|tag|prepare|check-intents>`);
   }
 }
 
