@@ -8,7 +8,7 @@
     "test": "pnpm -r --workspace-concurrency=1 run test",
     "test:conformance": "pnpm --filter @rsbuild-plugin-vanilla-extract/conformance test",
     "lint": "biome check . && node scripts/ensure-plugin-dist.mjs && pnpm -r run typecheck",
-    "lint:package": "rm -rf .pack && pnpm --filter rsbuild-plugin-vanilla-extract pack --pack-destination .pack && publint run --strict .pack/*.tgz",
+    "lint:package": "node scripts/lint-package.mjs",
     "format": "biome format --write ."
   },
   "devDependencies": {

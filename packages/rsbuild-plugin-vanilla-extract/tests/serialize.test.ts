@@ -452,6 +452,53 @@ describe('values', () => {
   });
 });
 
+// Values JSON-style output would get wrong (PR review 2.5). Upstream's javascript-stringify
+// gets them wrong too (`{__proto__:…}` sets the prototype, `[,]`-less holes shorten arrays).
+describe('own __proto__ keys and sparse arrays', () => {
+  const run = (code: string, names: string[]) =>
+    new Function(`${code.replaceAll('export var', 'var')}; return { ${names.join(', ')} };`)();
+  const own = (o: object, k: string) => Object.getOwnPropertyDescriptor(o, k);
+
+  test('an own "__proto__" key stays an own property; the prototype is untouched', () => {
+    const value = JSON.parse('{"__proto__":"cls","a":"b"}');
+    const { x } = run(serializeVanillaModule([], { x: value }), ['x']);
+    expect(Object.keys(x)).toEqual(['__proto__', 'a']);
+    expect(own(x, '__proto__')?.value).toBe('cls');
+    expect(Object.getPrototypeOf(x)).toBe(Object.prototype);
+  });
+
+  test('an object under an own "__proto__" key, and nested in it', () => {
+    const value = JSON.parse('{"__proto__":{"__proto__":{"deep":"d"}}}');
+    const { x } = run(serializeVanillaModule([], { x: value }), ['x']);
+    expect(Object.getPrototypeOf(x)).toBe(Object.prototype);
+    expect(own(own(x, '__proto__')?.value, '__proto__')?.value).toEqual(JSON.parse('{"deep":"d"}'));
+  });
+
+  test('a shared reference restored at an own "__proto__" key does not set the prototype', () => {
+    const shared = { a: 1 };
+    const value: Record<string, unknown> = { one: shared };
+    Object.defineProperty(value, '__proto__', { value: shared, enumerable: true, writable: true, configurable: true });
+    const { x } = run(serializeVanillaModule([], { x: value }), ['x']);
+    expect(own(x, '__proto__')?.value).toBe(x.one);
+    expect(Object.getPrototypeOf(x)).toBe(Object.prototype);
+    expect(Object.keys(x)).toEqual(['one', '__proto__']);
+  });
+
+  /** An array of `length` with only `values` set: the other indexes are holes. */
+  const sparse = (length: number, values: Record<number, string>) => Object.assign(new Array<string>(length), values);
+  test.each([
+    ['one hole', sparse(1, {})],
+    ['holes around a value', sparse(3, { 1: 'a' })],
+    ['a trailing hole after a value', sparse(2, { 0: 'a' })],
+    ['a leading hole', sparse(2, { 1: 'a' })],
+  ])('sparse arrays keep their length and holes: %s', (_, arr) => {
+    const { x } = run(serializeVanillaModule([], { x: arr }), ['x']);
+    expect(x.length).toBe(arr.length);
+    for (let i = 0; i < arr.length; i++) expect(i in x, String(i)).toBe(i in arr);
+    expect(x).toEqual(arr);
+  });
+});
+
 describe('invalid exports', () => {
   class Thing {}
   test.each([

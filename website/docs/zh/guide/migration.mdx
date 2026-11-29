@@ -1,6 +1,6 @@
 ---
 title: 从 webpack 插件迁移
-description: 在 Rsbuild 项目里替换 @vanilla-extract/webpack-plugin（以及 @vanilla-extract/babel-plugin），包含配置项对照和检查清单，也适用于从 Vite 迁移的项目。
+description: 在 Rsbuild 项目里替换 @vanilla-extract/webpack-plugin（以及 @vanilla-extract/babel-plugin），包含配置项对照和检查清单，也适用于从 Vite 或 webpack 迁移的项目，以及从 Rollup 插件迁移到 Rslib 的组件库。
 ---
 
 import { PackageManagerTabs } from '@rspress/core/theme';
@@ -79,6 +79,9 @@ file scope，并按导出名命名 debug 标识符。如果项目里的 `@rsbuil
   （见[常见问题](/guide/troubleshooting#css-loader-url)）；设置了它时插件会在构建时发出警告。如果其他 CSS 需要某些 URL
   保持原样，用 `url.filter` 处理它们。
 - 把 webpack 插件的 `externals` 移到本插件的 [`externals`](/guide/options#externals) 配置项。
+- 去掉 webpack 插件的其他配置项：`outputCss` 改为在需要的 environment 上设置 `output.emitCss`，`test` 改为
+  [`include`](/guide/options#include) / [`exclude`](/guide/options#exclude)。把 `outputCss: false` 或不是默认值的 `test`
+  传给 `pluginVanillaExtract()` 会报错。
 
 ### 4. 检查开发环境类名 {#dev-names}
 
@@ -98,17 +101,22 @@ file scope，并按导出名命名 debug 标识符。如果项目里的 `@rsbuil
 | webpack 插件 | 本插件 | 原因 |
 | --- | --- | --- |
 | `identifiers` | [`identifiers`](/guide/options#identifiers) | 取值和默认值相同（开发环境 `'debug'`，生产环境 `'short'`）。 |
-| `outputCss` | 不需要 | CSS 按每个 environment 跟随 Rsbuild 的 `output.emitCss`（web 为 `true`，node 和 web-worker 为 `false`）。改为设置 `output.emitCss`。 |
+| `outputCss` | `output.emitCss`（`outputCss: false` 会报错） | CSS 按每个 environment 跟随 Rsbuild 的 `output.emitCss`（web 为 `true`，node 和 web-worker 为 `false`）。 |
 | `externals` | [`externals`](/guide/options#externals) | 用途相同：样式文件执行时用 Node 的 `require` 加载这些包，而不是打包。接受字符串和 RegExp；从项目根目录解析。 |
-| `test` | 不支持 | 样式文件就是匹配 `/\.css\.(ts\|tsx\|js\|jsx\|mjs\|cjs\|mts\|cts)$/` 的文件（webpack 插件的默认值，加上 `.mts` 和 `.cts`）。 |
-| `allowRuntime`（已废弃） | 不支持 | 上游已废弃。 |
+| `test` | [`include`](/guide/options#include) / [`exclude`](/guide/options#exclude)（不是默认值的 `test` 会报错） | 样式文件就是匹配 `/\.css\.(ts\|tsx\|js\|jsx\|mjs\|cjs\|mts\|cts)$/` 的文件（webpack 插件的默认值，加上 `.mts` 和 `.cts`）；`include` 和 `exclude` 以作用于路径的 Rspack 规则条件缩小这个范围，不能加入别的文件名。 |
+| `allowRuntime`（已废弃） | 不支持（输出警告） | 上游已废弃。 |
+
+插件会检查配置项的 key，这对没有类型检查的 JavaScript 配置文件尤其有用：`outputCss: false`、`emitCssInSsr: true`
+和不是默认值的 `test` 会直接报错，因为构建不会按它们的要求进行。下面几种情况会输出警告并被忽略：这些 key
+取插件本来就会采用的值，官方插件的其他配置项（`esbuildOptions`、`processCss`、`allowRuntime`、`runtime`、
+`unstable_mode`），以及未知的 key。每条信息都会给出应改用的设置（见[常见问题](/guide/troubleshooting#unknown-option)）。
 
 `@vanilla-extract/vite-plugin` 的配置项（适用于从 Vite 迁移的项目）：
 
 | Vite 插件 | 本插件 | 原因 |
 | --- | --- | --- |
 | `identifiers` | [`identifiers`](/guide/options#identifiers) | 取值相同。 |
-| `unstable_mode: 'emitCss'` | 默认行为 | 只要 `output.emitCss` 开启，CSS 就经 Rsbuild 的 CSS 管线产出。 |
+| `unstable_mode: 'emitCss'` | 默认行为（删掉这个配置项：它会输出警告） | 只要 `output.emitCss` 开启，CSS 就经 Rsbuild 的 CSS 管线产出。 |
 | `unstable_mode: 'transform'` | 不支持 | 样式文件总是在构建时求值。 |
 | `unstable_mode: 'inlineCssInDev'` | 只在 dev server 下设置 `output.injectStyles` | 只写 `output.injectStyles: true` 也会作用于生产构建；按命令设置（见下文）。 |
 | `unstable_pluginFilter` | 不需要 | 插件在隔离的管线里求值样式文件，其他插件不会作用于那里。 |
@@ -133,6 +141,16 @@ export default defineConfig(({ command }) => ({
 | `tools.cssLoader.url: false` | 移除（它会破坏样式文件里的资源文件） |
 | `@rsbuild/plugin-babel` + `@vanilla-extract/babel-plugin-debug-ids`（或 `@vanilla-extract/babel-plugin`） | 移除 |
 
+## 样式文件导入的代码 {#style-imports}
+
+样式文件和它导入的模块由插件的求值 layer 编译，而不是由应用的规则编译（见[求值 layer](/guide/how-it-works#fence)）：
+
+- SWC 把 TypeScript 和 JavaScript 编译为在 Node 中运行的代码，沿用 Rsbuild 配置中 parser、装饰器、class field 和 JSX 运行时的设置
+  （`source.decorators`、`tools.swc`）。SWC 插件（`jsc.experimental.plugins`）、浏览器 target 和 React Refresh 在那里不生效：
+  需要 SWC 或 Babel 插件才能编译的 tokens 文件，只能不依赖插件来写；
+- 需要 loader 的文件（SVG 组件、YAML、`?raw` import）在那里是资源文件：一个占位字符串，见[差异](/guide/differences#isolated)；
+- `resolve.alias`、tsconfig paths 和 `source.define` 和在应用里一样生效。
+
 ## 从 Vite 迁移 {#vite}
 
 从 Vite 迁移到 Rsbuild 的项目，用本插件替换 `@vanilla-extract/vite-plugin`；样式文件不需要改动。
@@ -146,6 +164,39 @@ export default defineConfig(({ command }) => ({
 - vanilla-extract 的 Vite 编译器会在导出字符串里保留未使用组合的类，本插件（和 webpack 插件一样）会去掉它；见
   [上游差异](/guide/differences#upstream)。
 
+## 从不使用 Rsbuild 的 webpack 项目迁移 {#webpack}
+
+本插件是 Rsbuild 插件。使用 `@vanilla-extract/webpack-plugin` 的 webpack 5 应用先迁移到 Rsbuild
+（[Rsbuild 的 webpack 迁移指南](https://rsbuild.rs/guide/migration/webpack)），新配置里不再写 `VanillaExtractPlugin`
+和它的 loader 规则，然后从第 2 步开始按上面的[步骤](#steps)操作。样式文件不需要改动。file scope 来自同样的
+`package.json` `name` 和相对项目根目录的路径，所以根目录相同时生产环境类名应当不变；本仓库的测试对比的是 Rsbuild 上的
+webpack 插件，不包括 webpack 5。
+
+## 组件库：从 Rollup 插件迁移到 Rslib {#rollup}
+
+用 Rollup 和 `@vanilla-extract/rollup-plugin` 构建的组件库，可以改用 [Rslib](/guide/integrations/rslib) 加本插件。
+样式文件不需要改动，变化的是产物结构。
+
+| Rollup | Rslib 加本插件 |
+| --- | --- |
+| `plugins` 里的 `vanillaExtractPlugin()` | `plugins` 里的 `pluginVanillaExtract()`，并设置 `output.target: 'web'`（Rslib 默认的 `'node'` 不产出 CSS） |
+| `output.preserveModules: true` | `bundle: false`：`button.css.ts` 产出 `button_css.js` 和 `button_css.css`（Rollup 产出 `button.css.js` 和旁边的一个 `.vanilla.css` 文件） |
+| `extract: { name }`，一个 CSS 文件 | `bundle: true`：所有样式文件的 CSS 都进入 `dist/index.css` |
+| `identifiers` | [`identifiers`](/guide/options#identifiers)：这里默认是 `'short'`（Rslib 以生产模式构建）；Rollup 插件除非 `NODE_ENV` 是 `production`，否则生成 debug 名 |
+| `esbuildOptions` | 不需要：样式文件按 Rslib 配置编译（`source.define`、`resolve.alias`） |
+| `cwd` | Rslib 的项目根目录 |
+| `unstable_injectFilescopes` | 没有对应项：样式文件在构建时求值 |
+| `external: [/^@vanilla-extract\//]` | Rslib 的 autoExternal（`dependencies`、`peerDependencies`） |
+
+然后：
+
+- 按新的文件名更新组件库 `package.json` 里的 `exports` 和 `sideEffects`（见
+  [package.json](/guide/integrations/rslib#package-json)）；
+- 使用 vanilla-extract 集成的使用方，如果用的是本插件，两种产物都能构建（本插件会跳过 Rollup 的产物，见
+  [常见问题](/guide/troubleshooting#compiled-libraries)）；如果用的是官方 Vite 或 webpack 插件，只有 Rslib 的产物能构建；
+- 两个插件都用 `package.json` 的 `name` 和相对根目录的路径生成 file scope，但本仓库没有对比它们的产物：
+  请检查使用方依赖的类名。
+
 ## 检查清单 {#checklist}
 
 - [ ] 已安装 `rsbuild-plugin-vanilla-extract`，已移除 `@vanilla-extract/webpack-plugin`
@@ -157,6 +208,8 @@ export default defineConfig(({ command }) => ({
 - [ ] 已移除 React Refresh 的 exclude
 - [ ] 已移除 `tools.cssLoader.url: false`（构建时不再出现 `url: false` 警告）
 - [ ] 已把 webpack 插件的 `externals` 移到本插件的 `externals`
+- [ ] 已把 webpack 插件的 `outputCss` 和 `test` 换成 `output.emitCss` 和 `include` / `exclude`
+  （构建时不再出现配置项警告）
 - [ ] 如果设置过 `identifiers`，已迁移过来
 - [ ] 已对照[差异](/guide/differences#debug-names)检查匹配开发环境类名的选择器或快照
 - [ ] 已对比生产构建；已检查 dev server 和 HMR

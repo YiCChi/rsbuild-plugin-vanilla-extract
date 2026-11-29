@@ -1,5 +1,5 @@
 // Production / development builds through the rsbuild CLI. One describe per scenario
-// of docs/spike/verify.mjs; test names keep the spike's check names.
+// of the M0 spike (`git show f718207:docs/spike/verify.mjs`); test names keep its check names.
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
@@ -58,7 +58,12 @@ describe('basic-prod', () => {
       .map((e) => fs.readFileSync(path.join(e.parentPath, e.name), 'utf8'))
       .join('\n')
       .replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
-    expect(code).not.toMatch(/integration|@babel|esbuild/);
+    // Imports, not names: the plugin names `esbuildOptions` of the official plugins in its
+    // option check.
+    expect(code).not.toMatch(
+      /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'](?:@vanilla-extract\/integration|@babel\/|esbuild)/,
+    );
+    expect(code).toMatch(/\bfrom\s*["']@emotion\/hash["']/);
     const pkg = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'package.json'), 'utf8'));
     expect(Object.keys(pkg.dependencies ?? {})).toEqual(['@emotion/hash']);
   });

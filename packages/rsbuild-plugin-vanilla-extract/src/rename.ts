@@ -4,9 +4,9 @@
 //   button__1ejhk1n3  ->  button_base__1ejhk1n3   (same as VE's babel debug ids)
 //
 // VE identifiers look like `[prefix__]<fileScopeHash><refCount base36>`, with a
-// leading "_" when they would start with a digit. The hash half tells which
-// file created the identifier, so the map depends only on that file's own
-// exports and is the same no matter which entry evaluated it.
+// leading "_" when they would start with a digit (a hash, or a file name such as
+// `2xl`). The hash half tells which file created the identifier, so the map depends
+// only on that file's own exports and is the same no matter which entry evaluated it.
 import hash from '@emotion/hash';
 import { getFunctionSerializer } from './serialize';
 
@@ -38,6 +38,19 @@ export function debugFileName(filePath: string): string {
 }
 
 const sanitize = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, '_');
+
+/** Copy of @vanilla-extract/css normalizeIdentifier: a CSS identifier cannot start with a digit. */
+const normalizeIdentifier = (identifier: string): string => (/^[0-9]/.test(identifier) ? `_${identifier}` : identifier);
+
+/**
+ * The prefix VE built (`<fileDebug>_<debugId>`, `<debugId>`) from the one in an identifier:
+ * without the "_" normalizeIdentifier put in front of a leading digit (`src/2xl.css.ts`
+ * gives `_2xl__<hash>`). A prefix that already reads as the file's own is kept.
+ */
+function denormalize(prefix: string, fileDebug: string): string {
+  if (prefix === fileDebug || prefix.startsWith(`${fileDebug}_`)) return prefix;
+  return /^_[0-9]/.test(prefix) ? prefix.slice(1) : prefix;
+}
 const firstToken = (s: string) => s.trim().split(/\s+/)[0] ?? '';
 
 interface RecipeConfig {
@@ -57,7 +70,7 @@ export function buildRenameMap(registry: Iterable<RegistryEntry>, packageName: s
       if (map.has(token)) return;
       const m = own.exec(token);
       if (!m) return;
-      const prefix = m[1] ?? '';
+      const prefix = denormalize(m[1] ?? '', fileDebug);
       const ident = m[2] as string;
       // Variables carry no file prefix: any prefix is a debugId VE was given
       // (`createVar('x')`, theme contract paths such as `color-brand` or `foo`). Keep it.
@@ -71,7 +84,7 @@ export function buildRenameMap(registry: Iterable<RegistryEntry>, packageName: s
       // any other one was chosen by the user (`style({}, 'card')`) and is kept.
       const known = sanitize(existing);
       if (known && known !== path && !path.endsWith(`_${known}`)) return;
-      const next = `${isVar ? path : [fileDebug, path].filter(Boolean).join('_')}__${ident}`;
+      const next = normalizeIdentifier(`${isVar ? path : [fileDebug, path].filter(Boolean).join('_')}__${ident}`);
       if (next !== token) map.set(token, next);
     };
 

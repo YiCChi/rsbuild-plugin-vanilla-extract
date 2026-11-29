@@ -1,0 +1,17 @@
+{
+  "name": "ui-kit",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "sideEffects": [
+    "*.css"
+  ],
+  "dependencies": {
+    "@vanilla-extract/recipes": "^0.5.7"
+  },
+  "peerDependencies": {
+    "@vanilla-extract/css": "^1.21.0"
+  }
+}

@@ -1,0 +1,90 @@
+name: Canary
+
+# The plugin relies on internals of its upstreams: Rspack's loader and module APIs, the
+# plugin and loader names of Rslib's CSS handling, vanilla-extract's identifier format
+# (docs/design.md, §7). This workflow installs the latest release of each of them over
+# the lockfile, as pnpm overrides, and runs the lint and the tests, so that a release
+# that breaks the plugin shows up here before users report it. Weekly and on demand
+# only: it is not a check of pull requests or pushes. Nothing is committed or pushed
+# (read-only token, no persisted credentials); the changed lockfile stays on the runner.
+
+on:
+  schedule:
+    # Mondays, 03:17 UTC.
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  latest:
+    name: Latest upstreams (Node lts/*)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Rstack, the integrations the tests run, and vanilla-extract with the official
+      # plugins the conformance and integration suites compare against.
+      UPSTREAMS: >-
+        @rsbuild/core
+        @rspack/core
+        @rslib/core
+        @rsbuild/plugin-react
+        @rstest/core
+        @rspress/core
+        @vanilla-extract/css
+        @vanilla-extract/recipes
+        @vanilla-extract/sprinkles
+        @vanilla-extract/dynamic
+        @vanilla-extract/webpack-plugin
+        @vanilla-extract/vite-plugin
+        @vanilla-extract/rollup-plugin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Version from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v4
+
+      # No dependency cache: the store would be saved under the key of a lockfile that
+      # this job does not use.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      # Overrides apply everywhere in the dependency graph, e.g. to the @rsbuild/core
+      # that @rslib/core depends on, and to the @rspack/core of @rsbuild/core. A second
+      # `overrides:` key would make the file invalid YAML: when the workspace already has
+      # one, the entries go under it (and an upstream it already overrides is an error).
+      - name: Override the upstreams with their latest releases
+        run: |
+          entries=$(mktemp)
+          existing=$(awk '/^overrides:/ { f = 1; next } /^[^[:space:]#]/ { f = 0 } f' pnpm-workspace.yaml)
+          for name in $UPSTREAMS; do
+            if grep -qE "^[[:space:]]+[\"']?$name[\"']?:" <<< "$existing"; then
+              echo "::error::pnpm-workspace.yaml already overrides $name: resolve it by hand"
+              exit 1
+            fi
+            version=$(pnpm view "$name" version)
+            echo "  \"$name\": \"$version\"  # Added by the canary workflow." >> "$entries"
+          done
+          if grep -q '^overrides:' pnpm-workspace.yaml; then
+            sed -i "/^overrides:/r $entries" pnpm-workspace.yaml
+          else
+            { echo; echo "overrides:"; cat "$entries"; } >> pnpm-workspace.yaml
+          fi
+          grep -n 'Added by the canary workflow' pnpm-workspace.yaml
+
+      - run: pnpm install --no-frozen-lockfile
+
+      - name: Chromium for the browser tests
+        run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install --with-deps chromium
+
+      - run: pnpm lint
+
+      - run: pnpm test

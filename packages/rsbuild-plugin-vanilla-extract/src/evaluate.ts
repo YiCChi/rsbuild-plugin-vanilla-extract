@@ -52,6 +52,23 @@ function loadVanillaCss(store: EnvironmentStore): VanillaCssApi {
   return { transformCss, setAdapter, removeAdapter };
 }
 
+/**
+ * Ends the file scopes and pops the collectors a failed evaluation left on
+ * @vanilla-extract/css's stacks: the style file (or a module it imports, or the layer
+ * guard) threw between `setFileScope` and `endFileScope`, `?ve-setup` and `?ve-teardown`.
+ * Nothing when they never ran (a module failed to build). importModule runs the modules
+ * synchronously, so no other evaluation is in between here.
+ */
+function releaseAdapters(store: EnvironmentStore): void {
+  if (store.pushedFileScopes) {
+    const { endFileScope } = store.require('@vanilla-extract/css/fileScope') as { endFileScope: () => void };
+    for (; store.pushedFileScopes > 0; store.pushedFileScopes--) endFileScope();
+  }
+  if (!store.pushedAdapters) return;
+  const { removeAdapter } = loadVanillaCss(store);
+  for (; store.pushedAdapters > 0; store.pushedAdapters--) removeAdapter();
+}
+
 export interface Evaluated extends Processed {
   result: EvalResult;
   /** Rslib bundleless output: where the scopes' CSS goes (lib-css.ts). */
@@ -75,6 +92,8 @@ export async function evaluateStyleFile(
     });
   } catch (err) {
     throw friendlyError(err, file);
+  } finally {
+    releaseAdapters(store);
   }
   const { root, packageName } = store;
   const lib: LibScopeContext | undefined = store.lib
