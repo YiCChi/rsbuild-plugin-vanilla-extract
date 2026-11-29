@@ -8,11 +8,13 @@
 import { describe, expect, test } from '@rstest/core';
 import {
   addFileScope,
+  compiledCssImports,
   declaredExportNames,
   detectSyntax,
   exportLocalNames,
   hasDefaultExport,
   isCompiledStyleModule,
+  moduleSpecifiers,
   stripCommentsAndStrings,
 } from '../src/file-scope';
 
@@ -506,5 +508,146 @@ describe('isCompiledStyleModule', () => {
     ['a plain module', "export const a = 'x';", false],
   ])('%s', (_, source, expected) => {
     expect(isCompiledStyleModule(source)).toBe(expected);
+  });
+});
+
+// Review of PR #2, 2.2: what decides how a style file is handled is read with the lexer,
+// never on the raw source, and the lexer keeps its place in JSX and after a few more tokens.
+describe('module specifiers, as the lexer reads them (review of PR #2)', () => {
+  test.each([
+    ['import x from "a";', ['a']],
+    ["import 'a'; import * as b from 'b'; export * from './c'; export { d } from './d';", ['a', 'b', './c', './d']],
+    ['const a = require("a"); const b = await import("b");', ['a', 'b']],
+    ['import{a}from"b"', ['b']],
+    ['// import "./a.vanilla.css"\nexport const a = 1;', []],
+    ['/* import "./a.vanilla.css" */ export const a = 1;', []],
+    ['const s = "import \'./a.vanilla.css\'";', []],
+    ['const s = `from "./a.vanilla.css"`;', []],
+    ['obj.require("a"); x.import("b");', []],
+  ])('%s', (source, expected) => {
+    expect(moduleSpecifiers(source)).toEqual(expected);
+  });
+});
+
+describe('addFileScope: a file scope is pre-compiled only when the module imports it (review of PR #2)', () => {
+  test.each([
+    [
+      'a line comment',
+      "// See @vanilla-extract/css/fileScope\nimport { style } from '@vanilla-extract/css';\nexport const a = style({});",
+    ],
+    [
+      'a block comment',
+      "/* @vanilla-extract/css/fileScope */\nimport { style } from '@vanilla-extract/css';\nexport const a = style({});",
+    ],
+    [
+      'a string',
+      "import { style } from '@vanilla-extract/css';\nexport const a = style({}); export const s = '@vanilla-extract/css/fileScope';",
+    ],
+  ])('mentioned in %s: the file scope is still added', (_, source) => {
+    expect(addFileScope({ ...base, source })).toBe(`${ESM_HEAD}\n${source}\n__ve_endFileScope();\n`);
+  });
+
+  test('a comment that mentions setFileScope( before the real call: the call is re-pointed', () => {
+    const source = [
+      'import { setFileScope, endFileScope } from "@vanilla-extract/css/fileScope";',
+      '// setFileScope("not-this-one")',
+      'setFileScope("lib.css.ts", "lib");',
+      'endFileScope();',
+    ].join('\n');
+    const out = addFileScope({ ...base, source });
+    expect(out).toContain('// setFileScope("not-this-one")');
+    expect(out).toContain('setFileScope("app/app.css.ts", "my-package");');
+  });
+
+  test('CJS: require of the file scope module is pre-compiled output too', () => {
+    const source = [
+      'const fs = require("@vanilla-extract/css/fileScope");',
+      'fs.setFileScope("lib.css.js", "lib");',
+      'exports.a = 1;',
+      'fs.endFileScope();',
+    ].join('\n');
+    const out = addFileScope({ ...base, source, cjsFooter: 'CJS_FOOTER' });
+    expect(out).toBe(`${source.replace('"lib.css.js", "lib"', '"app/app.css.ts", "my-package"')}\nCJS_FOOTER`);
+  });
+
+  test('the re-pointed file scope of pre-compiled output is counted, so a throw still ends it', () => {
+    const source = [
+      'import { setFileScope, endFileScope } from "@vanilla-extract/css/fileScope";',
+      'setFileScope("lib.css.ts", "lib");',
+      'export const a = 1;',
+      'endFileScope();',
+    ].join('\n');
+    const out = addFileScope({ ...base, source, counter: 'S', footer: 'FOOTER' });
+    expect(out).toBe(
+      [
+        'import { setFileScope, endFileScope } from "@vanilla-extract/css/fileScope";',
+        'setFileScope("app/app.css.ts", "my-package"), S.pushedFileScopes = (S.pushedFileScopes || 0) + 1;',
+        'export const a = 1;',
+        'endFileScope();',
+        'S.pushedFileScopes -= 1;',
+        'FOOTER',
+      ].join('\n'),
+    );
+  });
+});
+
+describe('isCompiledStyleModule: specifiers from the lexer, createUtils (review of PR #2)', () => {
+  test.each([
+    [
+      'a CSS import in a comment',
+      "// import './a.vanilla.css'\nimport { makeBox } from './helpers';\nexport const box = makeBox();",
+      false,
+    ],
+    [
+      'a CSS import in a string',
+      'export const note = "import \'./a.vanilla.css\'";\nexport const box = make();',
+      false,
+    ],
+    [
+      'sprinkles createUtils and a local helper: a source file',
+      "import { createMapValueFn } from '@vanilla-extract/sprinkles/createUtils';\nimport { properties } from './properties.css';\nexport const mapValue = createMapValueFn(properties);",
+      false,
+    ],
+    [
+      'compiled output with createUtils and its CSS file',
+      "import './assets/x.css.js.vanilla-Ab12.css';\nimport { createMapValueFn as _a } from '@vanilla-extract/sprinkles/createUtils';\nexport var mapValue = _a({ conditions: {} });",
+      true,
+    ],
+    ['`_`-joined hash', "import './assets/plain.css.js.vanilla_CSk0hLXL.css';\nexport var a = 'x';", true],
+  ])('%s', (_, source, expected) => {
+    expect(isCompiledStyleModule(source)).toBe(expected);
+  });
+});
+
+describe('compiledCssImports (review of PR #2)', () => {
+  test('a module known to be compiled: every relative CSS import, whatever its name', () => {
+    const source = [
+      "import './assets/8f9a1b.css';",
+      "import '../shared.vanilla.css';",
+      "import 'kit/reset.css';",
+      "// import './commented.css'",
+      "import { createRuntimeFn as _a } from '@vanilla-extract/recipes/createRuntimeFn';",
+      'export var b = _a({});',
+    ].join('\n');
+    expect(compiledCssImports(source)).toEqual(['./assets/8f9a1b.css', '../shared.vanilla.css']);
+  });
+});
+
+describe('lexing: JSX and a few more tokens (review of PR #2)', () => {
+  test.each([
+    ['a JSX closing tag', 'const el = <div>hi</div>; export const box = style({ width: 10 / 2 });'],
+    ['nested JSX closing tags', 'const el = <a><b>x</b></a>;\nexport const box = style({ width: 10 / 2 });'],
+    ['a regex after export default', 'export default /"/; export const a = 1;'],
+    ['division after a method named if', 'const y = obj.if(x) / 2; const s = "/"; export const a = 1;'],
+    ['division after a method named while', 'const y = obj.while(x) / 2; const s = "/"; export const a = 1;'],
+  ])('%s', (_, source) => {
+    expect(detectSyntax(source).hasESM).toBe(true);
+    expect(declaredExportNames(source)).toHaveLength(1);
+  });
+
+  test('the JSX closing tag no longer starts a regex', () => {
+    expect(stripCommentsAndStrings('const el = <div>hi</div>; export const box = style({ width: 10 / 2 });')).toBe(
+      'const el = <div>hi</div>; export const box = style({ width: 10 / 2 });',
+    );
   });
 });

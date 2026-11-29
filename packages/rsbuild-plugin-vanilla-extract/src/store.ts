@@ -56,17 +56,8 @@ function refs(): Map<string, number> {
 }
 
 /**
- * The entry of `key` as configured: the one in the store when another instance's compiler
- * holds it (same key, same contents), else `entry`, which goes into the store.
- */
-export function registerEnvironmentStore(key: string, entry: EnvironmentStore): EnvironmentStore {
-  const stores = environmentStores();
-  stores[key] ??= entry;
-  return stores[key];
-}
-
-/**
- * A compiler starts using `key`: the entry is put back if the last holder released it in
+ * A compiler starts using `key`: `entry` goes into the store unless another holder put the
+ * entry of the same key there (same contents), also when the last holder released it in
  * between (the same instance building again). Returns the release, which runs once.
  */
 export function acquireEnvironmentStore(key: string, entry: EnvironmentStore): () => void {

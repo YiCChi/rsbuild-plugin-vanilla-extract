@@ -147,13 +147,13 @@ integration.
 **What the plugin does.** A style file that imports the CSS file of its scope as the official
 plugins name it (`button.css.js.vanilla.css`, or `assets/button.css.js.vanilla-<hash>.css` with
 Rollup's default asset names) or a runtime of compiled output
-(`@vanilla-extract/recipes/createRuntimeFn`, `@vanilla-extract/sprinkles/createRuntimeSprinkles`,
-`@vanilla-extract/sprinkles/createUtils`), and nothing that source files use (no
-`@vanilla-extract/css`, no style API of `@vanilla-extract/recipes` or
-`@vanilla-extract/sprinkles`, no call such as `style()` or `recipe()`), is taken for compiled
-output and left to the normal JS pipeline; the CSS file it imports goes through Rsbuild's CSS
-pipeline like any CSS. A style file of the app that composes a class of such a module
-(`style([button, { padding: 4 }])`) imports that CSS file too, before its own CSS (not in an
+(`@vanilla-extract/recipes/createRuntimeFn`, `@vanilla-extract/sprinkles/createRuntimeSprinkles`),
+and nothing that source files use (no `@vanilla-extract/css`, no style API of
+`@vanilla-extract/recipes` or `@vanilla-extract/sprinkles`, no call such as `style()` or
+`recipe()`), is taken for compiled output and left to the normal JS pipeline; the CSS files it
+imports go through Rsbuild's CSS pipeline like any CSS. A style file of the app that composes a
+class of such a module (`style([button, { padding: 4 }])`) imports its relative `.css` files
+too, whatever their names, before its own CSS (not in an
 Rslib bundleless build, whose output would import a file of another package). The repository's
 tests build such a library with Rollup and find each of its rules in the app's CSS. The official
 Vite and webpack plugins compile the same modules again and fail. Libraries that publish style
@@ -162,8 +162,9 @@ plugin.
 
 **What to do.** Nothing, when the build passes and the styles are there. If a library's compiled
 output is not recognized (for example, built with `assetFileNames: '[hash][extname]'`, its
-modules import their CSS under a name without `.vanilla`), its CSS is missing from the output:
-leave it out with [`exclude`](/guide/options#exclude).
+modules import their CSS under a name without `.vanilla` and use no runtime), its CSS is missing
+from the output: leave it out with [`exclude`](/guide/options#exclude). The modules it names are
+compiled output for the plugin, also where a style file of the app composes their classes.
 
 ```ts title="rsbuild.config.ts"
 pluginVanillaExtract({ exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/ });

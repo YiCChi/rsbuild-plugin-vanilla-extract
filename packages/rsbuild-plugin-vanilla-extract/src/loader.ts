@@ -39,7 +39,7 @@ export type MainOptions = BaseOptions & {
   /** Rslib bundleless output: a published file of its own. */
   bundleless?: boolean;
 };
-export type LoaderOptions = (BaseOptions & { mode: 'runtime' | 'asset' }) | ScopedOptions | MainOptions;
+export type LoaderOptions = (BaseOptions & { mode: 'runtime' | 'asset' | 'compiled' }) | ScopedOptions | MainOptions;
 
 type Context = Rspack.LoaderContext<LoaderOptions>;
 
@@ -68,6 +68,9 @@ async function run(ctx: Context, source: string, opts: LoaderOptions): Promise<s
     case 'scoped':
       // Compiled output of another integration (a library's dist/): a plain module.
       return isCompiledStyleModule(source) ? compiledInLayer(ctx, source) : scoped(ctx, source, opts);
+    case 'compiled':
+      // A style file the `exclude` option names, run during an evaluation.
+      return compiledInLayer(ctx, source);
     case 'asset':
       return `export default ${JSON.stringify(assetMarker(ctx.resourcePath))};`;
     case 'main':
@@ -133,9 +136,10 @@ function scoped(ctx: Context, source: string, { key, root, packageName, debug }:
 }
 
 /**
- * Compiled output of another integration, run during an evaluation (a style file composes a
- * class of a library built by @vanilla-extract/rollup-plugin): as it is, plus a note to the
- * collector of the CSS files it imports. In the eval layer they are asset markers; the
+ * Compiled output of another integration, or a style file the `exclude` option names, run
+ * during an evaluation (a style file composes a class of a library built by
+ * @vanilla-extract/rollup-plugin): as it is, plus a note to the collector of the relative
+ * CSS files it imports. In the eval layer they are asset markers; the
  * main loader imports them in the style module, where the cascade had them.
  */
 function compiledInLayer(ctx: Context, source: string): string {

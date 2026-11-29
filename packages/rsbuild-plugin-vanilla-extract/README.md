@@ -71,16 +71,20 @@ pluginVanillaExtract({
   // e.g. packages that read files next to their own code or load native addons.
   externals: ['tokens-pkg'],
   // Rspack rule conditions on the style file's path: which style files the plugin compiles
-  // (default: every `.css.ts`, `.css.js`, ... in node_modules too) and which it leaves to
-  // the normal JS pipeline.
+  // where the app's modules import them (default: every `.css.ts`, `.css.js`, ... in
+  // node_modules too), and which it leaves to the normal JS pipeline as compiled output.
+  // Style files that an evaluated style file imports always run with their file scope,
+  // unless `exclude` names them.
   include: /[\\/]src[\\/]/,
   exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/,
 });
 ```
 
 Options of the official plugins are checked: `outputCss`, `test` and `emitCssInSsr` throw
-(use `output.emitCss`, and `include` / `exclude`); `esbuildOptions`, `processCss`,
-`allowRuntime`, `runtime`, `unstable_mode` and unknown keys print a warning and are ignored.
+when the value would change the build (`outputCss: false`, a `test` other than the default
+filter, `emitCssInSsr: true`; use `output.emitCss`, and `include` / `exclude`) and print a
+warning otherwise; `esbuildOptions`, `processCss`, `allowRuntime`, `runtime`, `unstable_mode`
+and unknown keys print a warning and are ignored.
 
 `'short'` class names are those of the official plugins: the file scope hash is computed
 from the package name (the closest `package.json` with a `name` at or above the project
@@ -152,7 +156,8 @@ Also remove `@vanilla-extract/babel-plugin-debug-ids` / `@vanilla-extract/babel-
 - **Compiled libraries**: a style file that a vanilla-extract integration already compiled
   (e.g. `dist/button.css.js` of a library built with `@vanilla-extract/rollup-plugin`, which
   imports a `.vanilla.css` file and no `@vanilla-extract/css`) goes through the normal JS
-  pipeline with its CSS. Use `exclude` for compiled output the plugin does not recognize.
+  pipeline with its CSS. Use `exclude` for compiled output the plugin does not recognize: the
+  modules it names are compiled output too, also where a style file composes their classes.
 - **`externals`** are resolved from the project root: in a pnpm workspace, a package that
   only a workspace library depends on must be resolvable from the app.
 - **Module Federation `shared`** packages cannot be imported by style files (a build error

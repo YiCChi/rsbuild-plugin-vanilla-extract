@@ -30,6 +30,7 @@ const REGEX_KEYWORDS = new Set([
   'yield',
   'await',
   'extends',
+  'default',
 ]);
 // Keywords whose `(...)` is followed by a statement, where a `/` starts a regex:
 // `if (ok) /x/.test(s)`. After any other `)` it is a division: `f(x) / 2`.
@@ -58,7 +59,17 @@ const escapeLength = (s: string, i: number): number => (s[i + 1] === '\r' && s[i
  * decided from the token before it.
  */
 export function stripCommentsAndStrings(source: string): string {
+  return lex(source, false);
+}
+
+/**
+ * The lexer behind `stripCommentsAndStrings`. With `keepLength`, every blanked character
+ * becomes a space (line breaks of block comments stay), so an index in the result is the
+ * same index in `source`.
+ */
+function lex(source: string, keepLength: boolean): string {
   const n = source.length;
+  const blank = (count: number): string => (keepLength && count > 0 ? ' '.repeat(count) : '');
   let out = '';
   let i = 0;
   // Brace depth in the code being read, and the depths of the enclosing code of every
@@ -74,9 +85,13 @@ export function stripCommentsAndStrings(source: string): string {
   let word = '';
   let wordBefore = '';
   let last = '';
+  // Whether the word token right before the current one is a property (`obj.if`).
+  let property = false;
 
   // Reads template text from `i` up to its end (`` ` ``) or its next expression (`${`).
   const templateText = (): void => {
+    const start = i;
+    const text = (): string => blank(i - start);
     while (i < n) {
       const c = source[i];
       if (c === '\\') {
@@ -84,13 +99,13 @@ export function stripCommentsAndStrings(source: string): string {
         continue;
       }
       if (c === '`') {
-        out += '`';
+        out += `${text()}\``;
         i++;
         regex = false;
         return;
       }
       if (c === '$' && source[i + 1] === '{') {
-        out += '${';
+        out += `${text()}\${`;
         i += 2;
         templates.push(depth);
         depth = 0;
@@ -99,6 +114,7 @@ export function stripCommentsAndStrings(source: string): string {
       }
       i++;
     }
+    out += text();
   };
 
   while (i < n) {
@@ -110,7 +126,9 @@ export function stripCommentsAndStrings(source: string): string {
       continue;
     }
     if (c === '/' && next === '/') {
+      const start = i;
       while (i < n && source[i] !== '\n' && source[i] !== '\r') i++;
+      out += blank(i - start);
       continue;
     }
     if (c === '/' && next === '*') {
@@ -122,10 +140,12 @@ export function stripCommentsAndStrings(source: string): string {
       continue;
     }
     const tokenWord = word;
+    const tokenProperty = property;
     const lastWord = wordBefore;
     const before = last;
     wordBefore = word;
     word = '';
+    property = false;
     last = c;
     if (c === '"' || c === "'") {
       let j = i + 1;
@@ -138,8 +158,9 @@ export function stripCommentsAndStrings(source: string): string {
         if (d === c || d === '\n' || d === '\r') break;
         j++;
       }
-      out += `${c}${c}`;
-      i = source[j] === c ? j + 1 : j;
+      const closed = source[j] === c;
+      out += keepLength ? `${c}${blank(j - i - 1)}${closed ? c : ''}` : `${c}${c}`;
+      i = closed ? j + 1 : j;
       regex = false;
       continue;
     }
@@ -150,7 +171,8 @@ export function stripCommentsAndStrings(source: string): string {
       continue;
     }
     if (c === '/') {
-      if (regex) {
+      // `</`: a JSX closing tag (`<div>hi</div>`), not a regex.
+      if (regex && source[i - 1] !== '<') {
         let j = i + 1;
         let inClass = false;
         while (j < n) {
@@ -166,7 +188,7 @@ export function stripCommentsAndStrings(source: string): string {
           j++;
         }
         if (source[j] === '/') {
-          out += '/ /';
+          out += keepLength ? `/${blank(j - i - 1)}/` : '/ /';
           i = j + 1;
           regex = false; // the flags, if any, are read as a word
           continue;
@@ -186,7 +208,8 @@ export function stripCommentsAndStrings(source: string): string {
       i = j;
       last = source[j - 1] as string;
       // A property (`a.of`) is an operand, whatever its name.
-      regex = REGEX_KEYWORDS.has(word) && before !== '.';
+      property = before === '.';
+      regex = REGEX_KEYWORDS.has(word) && !property;
       continue;
     }
     if (c >= '0' && c <= '9') {
@@ -220,7 +243,9 @@ export function stripCommentsAndStrings(source: string): string {
     i++;
     if (c === '{') depth++;
     else if (c === '}') depth--;
-    if (c === '(') parens.push(PAREN_KEYWORDS.has(tokenWord) || (tokenWord === 'await' && lastWord === 'for'));
+    // A method named like a keyword (`obj.if(x) / 2`) is a call: a division follows.
+    if (c === '(')
+      parens.push(!tokenProperty && (PAREN_KEYWORDS.has(tokenWord) || (tokenWord === 'await' && lastWord === 'for')));
     // `}` may end a block (a statement follows) or an object literal: the former, as before.
     regex = c === ')' ? (parens.pop() ?? false) : c !== ']';
   }
@@ -445,15 +470,35 @@ export function exportLocalNames(source: string): Record<string, string> {
   return locals;
 }
 
-// Module specifiers of import / export-from / dynamic import / require, as written.
-const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(["'])([^"'\r\n]+)\1/g;
-// Runtimes that compiled vanilla-extract output imports, and source files do not.
-const COMPILED_RUNTIME =
-  /^@vanilla-extract\/(?:recipes\/createRuntimeFn|sprinkles\/createRuntimeSprinkles|sprinkles\/createUtils)$/;
+// A module specifier of import / export-from / dynamic import / require, on lexed code
+// whose string contents are blanked to spaces (`lex(source, true)`).
+const SPECIFIER = /(?<![\w$.])(?:from\s*|import\s*\(?\s*|require\s*\(\s*)(["'])[^"'\r\n]*\1/g;
+
+/**
+ * The module specifiers of import / export-from / dynamic import / require, as written:
+ * found on lexed code, so a comment or a string that only looks like an import is none.
+ */
+export function moduleSpecifiers(source: string): string[] {
+  const code = lex(source, true);
+  return [...code.matchAll(SPECIFIER)].map((m) => {
+    const end = (m.index as number) + m[0].length - 1;
+    return source.slice(code.lastIndexOf(m[1] as string, end - 1) + 1, end);
+  });
+}
+
+const FILE_SCOPE = '@vanilla-extract/css/fileScope';
+// Runtimes that only compiled vanilla-extract output imports. Not
+// `@vanilla-extract/sprinkles/createUtils`: compiled output imports it (for a
+// `createMapValueFn` it exports), and so do source files (it is a public entry point).
+const COMPILED_RUNTIME = /^@vanilla-extract\/(?:recipes\/createRuntimeFn|sprinkles\/createRuntimeSprinkles)$/;
+// Entry points that source files and compiled output both import: no evidence either way.
+const SHARED_RUNTIME = /^@vanilla-extract\/sprinkles\/createUtils$/;
 // The CSS file of a scope, as the official plugins emit it: `x.css.ts.vanilla.css`, or
-// with a hash from Rollup's `assetFileNames` (`[name]-[hash][extname]`, the default, or
-// `[name].[hash][extname]`).
-const COMPILED_CSS = /\.vanilla(?:[-.][\w-]+)?\.css$/;
+// with a hash from Rollup's `assetFileNames` (`[name]-[hash][extname]`, the default,
+// `[name].[hash][extname]` or `[name]_[hash][extname]`).
+const COMPILED_CSS = /\.vanilla(?:[-._][\w-]+)?\.css$/;
+// A relative import of a CSS file.
+const RELATIVE_CSS = /^\.\.?\/.*\.css(?:[?#].*)?$/;
 // What only source files import: the style APIs of vanilla-extract's packages.
 const SOURCE_PACKAGE = /^@vanilla-extract\/(?:css|recipes|sprinkles|dynamic)(?:\/|$)/;
 // Calls of vanilla-extract style APIs (also through a module of the project).
@@ -469,21 +514,24 @@ const STYLE_CALL =
  * no file scope, no style API of `@vanilla-extract/css`, recipes or sprinkles (runtime
  * entry points aside), no style API call. Such a module goes through the normal JS and CSS
  * pipeline: evaluated again, its CSS would be lost (and its recipes are no longer
- * serializable).
+ * serializable). Imports are read with the lexer: comments and strings do not count.
  */
 export function isCompiledStyleModule(source: string): boolean {
-  if (source.includes('@vanilla-extract/css/fileScope')) return false;
-  const specifiers = [...source.matchAll(SPECIFIER)].map((m) => m[2] as string);
-  if (specifiers.some((s) => SOURCE_PACKAGE.test(s) && !COMPILED_RUNTIME.test(s))) return false;
+  const specifiers = moduleSpecifiers(source);
+  if (specifiers.includes(FILE_SCOPE)) return false;
+  const runtime = (s: string) => COMPILED_RUNTIME.test(s) || SHARED_RUNTIME.test(s);
+  if (specifiers.some((s) => SOURCE_PACKAGE.test(s) && !runtime(s))) return false;
   if (!specifiers.some((s) => COMPILED_CSS.test(s) || COMPILED_RUNTIME.test(s))) return false;
   return !STYLE_CALL.test(stripCommentsAndStrings(source));
 }
 
-/** The CSS files a compiled style module imports (`isCompiledStyleModule`), as written: relative specifiers. */
+/**
+ * The CSS files a module known to be compiled imports (`isCompiledStyleModule`, or one the
+ * `exclude` option leaves alone), as written: every relative `.css` specifier, whatever the
+ * file is named (`assetFileNames: '[hash][extname]'` drops the `.vanilla`).
+ */
 export function compiledCssImports(source: string): string[] {
-  return [...source.matchAll(SPECIFIER)]
-    .map((m) => m[2] as string)
-    .filter((s) => /^\.\.?\//.test(s) && COMPILED_CSS.test(s));
+  return moduleSpecifiers(source).filter((s) => RELATIVE_CSS.test(s));
 }
 
 export interface AddFileScopeOptions {
@@ -515,14 +563,24 @@ export function addFileScope({
   // Any ESM syntax makes it an ES module for Rspack, so the footer must be ESM too.
   const esm = detectSyntax(source).hasESM;
 
-  if (source.includes('@vanilla-extract/css/fileScope')) {
-    // Pre-compiled VE output (e.g. a library in node_modules): re-point its scope.
-    const rescoped = source.replace(/setFileScope\(((\n|.)*?)\)/, `setFileScope(${scopeArgs})`);
-    return `${rescoped}\n${esm ? footer : cjsFooter}`;
+  const push = counter ? `${counter}.pushedFileScopes = (${counter}.pushedFileScopes || 0) + 1` : '';
+  const popped = counter ? [`${counter}.pushedFileScopes -= 1;`] : [];
+
+  if (moduleSpecifiers(source).includes(FILE_SCOPE)) {
+    // Pre-compiled VE output (e.g. a library in node_modules): re-point its scope, the
+    // first `setFileScope(...)` call of the code, and count it like our own.
+    const code = lex(source, true);
+    const call = /(?<![\w$])setFileScope\s*\(/.exec(code);
+    let rescoped = source;
+    if (call) {
+      const open = call.index + call[0].length - 1;
+      const close = closing(code, open);
+      rescoped = `${source.slice(0, open)}(${scopeArgs})${push ? `, ${push}` : ''}${source.slice(close + 1)}`;
+    }
+    return [rescoped, ...(call ? popped : []), esm ? footer : cjsFooter].join('\n');
   }
 
-  const pushed = counter ? [`${counter}.pushedFileScopes = (${counter}.pushedFileScopes || 0) + 1;`] : [];
-  const popped = counter ? [`${counter}.pushedFileScopes -= 1;`] : [];
+  const pushed = push ? [`${push};`] : [];
   if (esm) {
     return [
       `import { setFileScope as __ve_setFileScope, endFileScope as __ve_endFileScope } from "@vanilla-extract/css/fileScope";`,

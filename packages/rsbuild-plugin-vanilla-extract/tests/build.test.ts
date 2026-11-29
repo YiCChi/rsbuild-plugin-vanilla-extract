@@ -937,6 +937,70 @@ describe('include / exclude', () => {
       expect(out.js()).toMatch(/kit_button__abc0/);
     },
   );
+
+  // Review of PR #2, 2.1: `include` / `exclude` decide what the main compilation compiles;
+  // in the eval layer every style file is still run with its file scope, and the ones
+  // `exclude` names are compiled output, whose CSS comes along.
+  const composing = (lib: Record<string, string>) => ({
+    ...lib,
+    'src/app.css.ts': `import { style } from '@vanilla-extract/css';\nimport { btn } from 'legacy-ui/button.css.js';\nexport const app = style([btn, { padding: 3 }]);\n`,
+    'src/index.ts': `import { app } from './app.css';\nconsole.log(app);\n`,
+  });
+  const legacyUi = (code: string) => ({
+    'node_modules/legacy-ui/package.json': JSON.stringify({
+      name: 'legacy-ui',
+      type: 'module',
+      sideEffects: ['*.css'],
+    }),
+    'node_modules/legacy-ui/assets/8f9a1b.css': '.legacy_btn__x0 { color: rgb(9, 8, 7); }\n',
+    'node_modules/legacy-ui/button.css.js': code,
+  });
+
+  test.each(['production', 'development'] as const)(
+    '%s: exclude, and a style file composing a class of the excluded library: its CSS comes along',
+    async (mode) => {
+      const dir = makeFixture(
+        `exclude-compose-${mode}`,
+        composing(legacyUi(`import './assets/8f9a1b.css';\nvar btn = 'legacy_btn__x0';\nexport { btn };\n`)),
+        veLinks(),
+      );
+      const out = await build(dir, { mode }, { exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/ } as never);
+      const css = out.css();
+      expect(css).toMatch(/\.legacy_btn__x0\s*\{\s*color: (?:#090807|rgb\(9, 8, 7\))/);
+      expect(css.indexOf('legacy_btn__x0')).toBeLessThan(css.indexOf('padding: 3px'));
+      expect(out.js()).toMatch(/legacy_btn__x0/);
+    },
+  );
+
+  test('compiled output found by its recipe runtime: a CSS file without `.vanilla` in its name comes along', async () => {
+    const dir = makeFixture(
+      'compiled-runtime-hash-css',
+      composing(
+        legacyUi(
+          `import './assets/8f9a1b.css';\nimport { createRuntimeFn as _a } from '@vanilla-extract/recipes/createRuntimeFn';\nvar btn = 'legacy_btn__x0';\nvar r = _a({ defaultClassName: 'r', variantClassNames: {}, defaultVariants: {}, compoundVariants: [] });\nexport { btn, r };\n`,
+        ),
+      ),
+      veLinks(),
+    );
+    const out = await build(dir, { mode: 'production' });
+    expect(out.css()).toMatch(/\.legacy_btn__x0\s*\{\s*color: #090807/);
+  });
+
+  test('include: a style file outside it that an included one imports still gets its file scope', async () => {
+    const dir = makeFixture(
+      'include-shared-theme',
+      {
+        'shared/theme.css.ts': `import { createTheme, style } from '@vanilla-extract/css';\nexport const [theme, vars] = createTheme({ brand: 'rgb(1, 2, 3)' });\nexport const base = style({ margin: 5 });\n`,
+        'src/app.css.ts': `import { style } from '@vanilla-extract/css';\nimport { vars, base } from '../shared/theme.css';\nexport const app = style([base, { color: vars.brand }]);\n`,
+        'src/index.ts': `import { app } from './app.css';\nconsole.log(app);\n`,
+      },
+      veLinks(),
+    );
+    const out = await build(dir, { mode: 'production' }, { include: /[\\/]src[\\/]/ } as never);
+    const css = out.css();
+    expect(css).toMatch(/--\w+: #010203/);
+    expect(css).toContain('margin: 5px');
+  });
 });
 
 describe('options of the official plugins', () => {

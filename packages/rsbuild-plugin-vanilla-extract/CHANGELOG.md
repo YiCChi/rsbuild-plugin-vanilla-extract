@@ -14,9 +14,11 @@ First release.
   Development (`'debug'`) class names are named after exports, without Babel.
 - Options: `identifiers` (`'short'`, `'debug'` or a function), `externals` (packages that
   style files load with Node's `require` during evaluation), and `include` / `exclude`
-  (Rspack rule conditions on the path: which style files the plugin compiles).
-- Options of the official plugins are checked: `outputCss`, `test` and `emitCssInSsr` throw,
-  naming the Rsbuild setting to use instead (`output.emitCss`, `include` / `exclude`);
+  (Rspack rule conditions on the path: which style files the plugin compiles where the app
+  imports them; what `exclude` names is compiled output, also during evaluation).
+- Options of the official plugins are checked: `outputCss`, `test` and `emitCssInSsr` throw
+  when the value would change the build, naming the Rsbuild setting to use instead
+  (`output.emitCss`, `include` / `exclude`), and warn otherwise;
   `esbuildOptions`, `processCss`, `allowRuntime`, `runtime`, `unstable_mode` and unknown
   keys print a warning and are ignored.
 - Style files that another vanilla-extract integration already compiled (a library built
@@ -38,7 +40,7 @@ First release.
   declaration shim that keeps the default export), Rstest, Rspress, storybook-rsbuild and
   Modern.js.
 - The persistent cache digest includes the plugin and vanilla-extract versions, the options,
-  the target and the CSS settings.
+  the target, the CSS settings and the SWC options that style files' imports inherit.
 - Clear build errors for a second registration in one environment and for Module Federation
   `shared` packages imported by style files; a warning when `tools.cssLoader.url: false` is set.
 - A style file that throws while it runs fails the build without leaving vanilla-extract's

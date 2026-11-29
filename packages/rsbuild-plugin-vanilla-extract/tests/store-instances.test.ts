@@ -3,11 +3,10 @@
 // compilers does: closing one must not take it from another that is still building or
 // watching (review of the fix branch, item 1). A single instance that builds again
 // registers it again.
-import fs from 'node:fs';
 import path from 'node:path';
 import { createRsbuild, type RsbuildPlugin, type Rspack } from '@rsbuild/core';
 import { afterAll, describe, expect, test } from '@rstest/core';
-import { loadPlugin, makeFixture, readAll, removeFixtures, veLinks } from './helpers/build';
+import { loadPlugin, makeFixture, readAll, removeFixtures, veLinks, waitUntil, writeFileAtomic } from './helpers/build';
 
 afterAll(removeFixtures);
 
@@ -74,7 +73,6 @@ describe('one store entry, several instances (fix review 1)', () => {
       veLinks(),
     );
     const results: Array<boolean[]> = [[], []];
-    let wake = () => {};
     const servers = [];
     for (const i of [0, 1]) {
       const rsbuild = await createRsbuild({
@@ -85,42 +83,53 @@ describe('one store entry, several instances (fix review 1)', () => {
           server: { port: 41_000 + Math.floor(Math.random() * 2000), printUrls: false },
           dev: { writeToDisk: true },
           output: { distPath: { root: `dist-${i}` } },
-          plugins: [
-            pluginVanillaExtract(),
-            onDone((errors) => {
-              results[i]?.push(errors);
-              wake();
-            }),
-          ],
+          plugins: [pluginVanillaExtract(), onDone((errors) => results[i]?.push(errors))],
         },
       });
       servers.push(await rsbuild.startDevServer());
     }
-    const until = (check: () => boolean) =>
-      new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`timeout ${JSON.stringify(results)}`)), 30_000);
-        wake = () => {
-          if (check()) {
-            clearTimeout(timer);
-            resolve();
-          }
-        };
-        wake();
-      });
+    const state = () => JSON.stringify(results);
     try {
-      await until(() => results[0]?.length === 1 && results[1]?.length === 1);
+      await waitUntil(
+        () => !!results[0]?.length && !!results[1]?.length,
+        () => `the first build of both (${state()})`,
+      );
       // The one that registered last.
       await servers[1]?.server.close();
-      fs.writeFileSync(
+      const built = results[0]?.length ?? 0;
+      writeFileAtomic(
         path.join(dir, 'src/a.css.ts'),
         `import { style } from '@vanilla-extract/css';\nexport const a = style({ color: 'teal' });\n`,
       );
-      await until(() => (results[0]?.length ?? 0) >= 2);
-      expect(results[0]).toEqual([false, false]);
-      expect(readAll(path.join(dir, 'dist-0'), '.css')).toContain('teal');
+      // The rebuild that has the edit, not "the next build": a save may reach the watcher
+      // as more than one change.
+      await waitUntil(
+        () => (results[0]?.length ?? 0) > built && readAll(path.join(dir, 'dist-0'), '.css').includes('teal'),
+        () => `a rebuild with the edit (${state()})`,
+      );
+      expect(results[0]?.some(Boolean)).toBe(false);
     } finally {
       for (const s of servers) await s.server.close();
     }
+  });
+
+  // Review of PR #2, 2.3: an entry goes into the store when a compiler takes it, not when
+  // the config is made (inspectConfig makes no compiler, so nothing would release it).
+  test('inspectConfig alone leaves nothing in the store', async () => {
+    const pluginVanillaExtract = await loadPlugin();
+    const dir = makeFixture('store-inspect', { 'src/index.ts': 'console.log(1);\n' }, veLinks());
+    const before = storeKeys();
+    const rsbuild = await createRsbuild({
+      cwd: dir,
+      config: {
+        mode: 'production',
+        logLevel: 'silent',
+        environments: { web: {}, node: { output: { target: 'node' } } },
+        plugins: [pluginVanillaExtract()],
+      },
+    });
+    await rsbuild.inspectConfig();
+    expect(storeKeys().filter((k) => !before.includes(k))).toEqual([]);
   });
 
   test('one instance: inspectConfig, then build twice, then a dev server twice', async () => {
@@ -151,12 +160,17 @@ describe('one store entry, several instances (fix review 1)', () => {
       expect(readAll(path.join(dir, 'dist'), '.css')).toContain('color: plum');
     }
     for (let i = 0; i < 2; i++) {
+      const built = results.length;
       const { server } = await rsbuild.startDevServer();
-      const t = Date.now();
-      while (results.length < 3 + i && Date.now() - t < 30_000) await new Promise((r) => setTimeout(r, 50));
+      await waitUntil(
+        () => results.length > built,
+        () => `dev server ${i + 1} to build (${JSON.stringify(results)})`,
+      );
       await server.close();
     }
-    expect(results).toEqual([false, false, false, false]);
+    // Two builds, then at least one per dev server (a watcher may rebuild once more), none failed.
+    expect(results.length).toBeGreaterThanOrEqual(4);
+    expect(results.some(Boolean)).toBe(false);
     expect(storeKeys().filter((k) => !before.includes(k))).toEqual([]);
   });
 });

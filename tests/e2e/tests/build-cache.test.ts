@@ -39,6 +39,46 @@ describe('build-cache', () => {
   });
 });
 
+// The eval layer's SWC options inherit Rsbuild's (decorators, parser settings) on the final
+// config, which Rspack does not hash into the style module's cache (review of PR #2, 2.3):
+// switching `source.decorators` through an environment variable, same config file, must
+// not reuse what the other semantics evaluated.
+describe('build-cache: inherited SWC options', () => {
+  const dir = makeFixture(
+    'build-cache-swc',
+    {
+      'src/tokens.ts': `export const seen: string[] = [];
+function key(target: unknown, _name: unknown) {
+  seen.push(target === undefined ? 'standard' : 'legacy');
+}
+export class Tokens {
+  @key brand = 'x';
+}
+`,
+      'src/a.css.ts': `import { style } from '@vanilla-extract/css';
+import { seen } from './tokens';
+export const a = style({ color: seen[0] === 'legacy' ? 'rgb(1, 2, 3)' : 'rgb(4, 5, 6)' });
+`,
+      'src/index.ts': `import { a } from './a.css';\ndocument.body.className = a;\n`,
+    },
+    {
+      config: CONFIG(
+        `{ performance: { buildCache: true }, source: { decorators: { version: process.env.VE_DECORATORS } } }`,
+      ),
+    },
+  );
+
+  test.each([
+    ['legacy', /color: (?:#010203|rgb\(1, 2, 3\))/],
+    ['2022-03', /color: (?:#040506|rgb\(4, 5, 6\))/],
+    ['legacy', /color: (?:#010203|rgb\(1, 2, 3\))/],
+  ])('decorators %s', async (version, color) => {
+    const r = await build(dir, [], { VE_DECORATORS: version });
+    expect(r.ok, r.log).toBe(true);
+    expect(css(dir)).toMatch(color);
+  });
+});
+
 // The virtual CSS request names the CSS by hash and the CSS lives in memory (design §7.2).
 // Across processes, either side may come from the persistent cache while the other one
 // rebuilds. A pass-through loader on the virtual CSS with its own file dependency lets
