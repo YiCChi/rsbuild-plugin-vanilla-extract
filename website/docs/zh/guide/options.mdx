@@ -99,16 +99,21 @@ pluginVanillaExtract({ externals: ['tokens-pkg', /^@acme\/native-/] });
 - **类型：** `Rspack.RuleSetCondition`
 - **默认值：** 无（所有文件名符合样式文件规则的文件，包括 `node_modules` 里的）
 
-插件编译哪些样式文件，用作用于文件绝对路径的 Rspack 规则条件表示：RegExp、字符串（路径前缀）、函数，
-或者由它们组成的数组（匹配其中任意一个即可）。其他样式文件走普通的 JS 管线：不会被求值，导出的就是它们代码里的导出。
+应用的模块 import 样式文件时，插件编译其中哪些，用作用于文件绝对路径的 Rspack 规则条件表示：RegExp、
+字符串（路径前缀）、函数，或者由它们组成的数组（匹配其中任意一个即可）。应用的模块 import 的其他样式文件走普通的
+JS 管线：不会被求值，导出的就是它们代码里的导出。
 
 ```ts title="rsbuild.config.ts"
 // Only the app's own style files.
 pluginVanillaExtract({ include: /[\\/]src[\\/]/ });
 ```
 
-以源码形式发布样式文件的组件库（`.css.ts` 文件，或者调用 `setFileScope` 的 JavaScript）需要插件编译：
-使用上面这样的 `include` 时，把它的目录也加进去
+`include` 不作用于样式文件的求值过程：被求值的样式文件 import 的每个样式文件都带着自己的 file scope 运行，
+不管在不在 `include` 里，除非它是编译产物或者匹配 `exclude`。使用上面的 `include` 时，`src/app.css.ts`
+可以 import `../shared/theme.css.ts`。
+
+以源码形式发布样式文件的组件库（`.css.ts` 文件，或者调用 `setFileScope` 的 JavaScript），在应用的 JS
+直接 import 它们时需要插件编译：使用上面这样的 `include` 时，把它的目录也加进去
 （`include: [/[\\/]src[\\/]/, /[\\/]node_modules[\\/]@acme[\\/]tokens[\\/]/]`）。
 
 ## `exclude` {#exclude}
@@ -119,14 +124,18 @@ pluginVanillaExtract({ include: /[\\/]src[\\/]/ });
 插件交给普通 JS 管线处理的样式文件，用作用于文件路径的 Rspack 规则条件表示。匹配 `exclude` 的文件即使也匹配
 `include`，也不会被编译。
 
+插件把这样的文件当作编译产物，求值 import 了它的样式文件时也是如此：它按原样运行，不带 file scope，它 import
+的相对路径 `.css` 文件会放进那个样式文件的 CSS，排在那个文件自己的规则之前。应用里组合了被排除组件库中某个类的样式文件，
+会把这个组件库的 CSS 一起带进来，即使应用的 JS 没有 import 这个组件库。
+
 官方集成编译好的产物不需要这个配置项也会被跳过，例如用 `@vanilla-extract/rollup-plugin` 构建的组件库里的
 `dist/button.css.js`：判断条件是样式文件 import 了官方插件命名的、它自己 scope 的 CSS 文件（`.vanilla.css`，
 或者 Rollup 默认资源文件名下的 `.vanilla-<hash>.css`）或编译产物使用的运行时
-（`@vanilla-extract/recipes/createRuntimeFn`、`@vanilla-extract/sprinkles/createRuntimeSprinkles`、
-`@vanilla-extract/sprinkles/createUtils`），并且没有源码文件才会用到的东西：不导入 `@vanilla-extract/css`，
-不使用 `@vanilla-extract/recipes` 或 `@vanilla-extract/sprinkles` 的样式 API，没有 `style()` 这样的调用。
-不符合这个特征的编译产物用 `exclude` 排除，例如用别的文件名 import 自己 CSS 的模块
-（见[常见问题](/guide/troubleshooting#compiled-libraries)）。
+（`@vanilla-extract/recipes/createRuntimeFn`、`@vanilla-extract/sprinkles/createRuntimeSprinkles`），
+并且没有源码文件才会用到的东西：不导入 `@vanilla-extract/css`，不使用 `@vanilla-extract/recipes` 或
+`@vanilla-extract/sprinkles` 的样式 API，没有 `style()` 这样的调用。模块一旦被当作编译产物，它 import
+的每个相对路径 `.css` 文件都算数，不管文件叫什么名字。不符合这个特征的编译产物用 `exclude` 排除，
+例如用别的文件名 import 自己 CSS、又不使用运行时的模块（见[常见问题](/guide/troubleshooting#compiled-libraries)）。
 
 ```ts title="rsbuild.config.ts"
 pluginVanillaExtract({ exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/ });

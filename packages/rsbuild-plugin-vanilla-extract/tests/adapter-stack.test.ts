@@ -9,7 +9,16 @@ import path from 'node:path';
 import { createRsbuild, type ModifyRspackConfigUtils, type RsbuildPlugin, type Rspack } from '@rsbuild/core';
 import { afterAll, describe, expect, test } from '@rstest/core';
 import type { Adapter } from '@vanilla-extract/css';
-import { build, loadPlugin, makeFixture, removeFixtures, veLinks } from './helpers/build';
+import {
+  build,
+  loadPlugin,
+  makeFixture,
+  readAll,
+  removeFixtures,
+  veLinks,
+  waitUntil,
+  writeFileAtomic,
+} from './helpers/build';
 
 afterAll(removeFixtures);
 
@@ -102,7 +111,6 @@ describe('adapter stack after a failed evaluation (PR review 2.1)', () => {
     );
     const logs: string[] = [];
     const results: boolean[] = [];
-    let wake = () => {};
     const done: RsbuildPlugin = {
       name: 'done',
       setup(api) {
@@ -110,7 +118,6 @@ describe('adapter stack after a failed evaluation (PR review 2.1)', () => {
           (compiler as Rspack.Compiler).hooks.done.tap('done', (stats) => {
             results.push(stats.hasErrors());
             for (const e of stats.toJson({ errors: true }).errors ?? []) logs.push(e.message);
-            wake();
           });
         });
       },
@@ -124,28 +131,25 @@ describe('adapter stack after a failed evaluation (PR review 2.1)', () => {
         plugins: [pluginVanillaExtract(), done],
       },
     });
-    const next = (n: number) =>
-      new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`no build ${n} (${JSON.stringify(results)})`)), 30_000);
-        wake = () => {
-          if (results.length >= n) {
-            clearTimeout(timer);
-            resolve();
-          }
-        };
-        wake();
-      });
     const watching = await rsbuild.build({ watch: true });
     try {
-      await next(1);
+      await waitUntil(
+        () => results.length >= 1,
+        () => `the first build (${JSON.stringify(results)})`,
+      );
       expect(results[0]).toBe(true);
-      fs.writeFileSync(
+      writeFileAtomic(
         path.join(dir, 'src/a.css.ts'),
         `${STYLE}import { fromHelper } from './helper';\nexport const a = style([fromHelper, { color: 'teal' }]);\n`,
       );
-      await next(2);
-      expect(results[1]).toBe(true);
-      expect(logs.join('\n')).toMatch(/Styles were unable to be assigned to a file/);
+      // The build of the new file, not "the second build": a save may reach the watcher as
+      // more than one change. Every build after the first one fails, with this error.
+      await waitUntil(
+        () => /Styles were unable to be assigned to a file/.test(logs.join('\n')),
+        () => `the file scope error (${JSON.stringify(results)}): ${logs.join('\n')}`,
+      );
+      expect(results.length).toBeGreaterThanOrEqual(2);
+      expect(results.every(Boolean)).toBe(true);
     } finally {
       await watching.close();
     }
@@ -203,14 +207,12 @@ describe('adapter stack after a failed evaluation (PR review 2.1)', () => {
       veLinks(),
     );
     const results: boolean[] = [];
-    let wake = () => {};
     const done: RsbuildPlugin = {
       name: 'done',
       setup(api) {
         api.onAfterCreateCompiler(({ compiler }) => {
           (compiler as Rspack.Compiler).hooks.done.tap('done', (stats) => {
             results.push(stats.hasErrors());
-            wake();
           });
         });
       },
@@ -225,24 +227,21 @@ describe('adapter stack after a failed evaluation (PR review 2.1)', () => {
           plugins: [pluginVanillaExtract(), done],
         },
       });
-      const next = (n: number) =>
-        new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error(`no build ${n} (${JSON.stringify(results)})`)), 30_000);
-          wake = () => {
-            if (results.length >= n) {
-              clearTimeout(timer);
-              resolve();
-            }
-          };
-          wake();
-        });
       const watching = await rsbuild.build({ watch: true });
       try {
-        await next(1);
+        await waitUntil(
+          () => results.length >= 1,
+          () => `the first build (${JSON.stringify(results)})`,
+        );
         expect(results[0]).toBe(true);
-        fs.writeFileSync(path.join(dir, 'src/a.css.ts'), `${STYLE}export const fresh = style({ color: 'teal' });\n`);
-        await next(2);
-        expect(results.at(-1)).toBe(false);
+        writeFileAtomic(path.join(dir, 'src/a.css.ts'), `${STYLE}export const fresh = style({ color: 'teal' });\n`);
+        // The build of the fixed file, not "the second build": a save may reach the watcher
+        // as more than one change. Every build after the first one succeeds.
+        await waitUntil(
+          () => results.length >= 2 && readAll(path.join(dir, 'dist'), '.css').includes('teal'),
+          () => `the CSS of the fixed file (${JSON.stringify(results)})`,
+        );
+        expect(results.slice(1).some(Boolean)).toBe(false);
       } finally {
         await watching.close();
       }

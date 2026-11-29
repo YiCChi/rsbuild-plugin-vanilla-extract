@@ -30,12 +30,7 @@ import {
 } from './lib-css';
 import type { LoaderOptions } from './loader';
 import { findPackageName, relativePosix } from './paths';
-import {
-  acquireEnvironmentStore,
-  type EnvironmentStore,
-  registerEnvironmentStore,
-  resolveVanillaExtract,
-} from './store';
+import { acquireEnvironmentStore, type EnvironmentStore, resolveVanillaExtract } from './store';
 import { baseEvalSwcOptions, findSwcOptions, inheritSwcOptions } from './swc-options';
 import type { IdentifierOption } from './types';
 
@@ -60,13 +55,17 @@ export interface PluginVanillaExtractOptions {
    */
   externals?: LayerExternalsOption;
   /**
-   * Which style files (`.css.ts`, `.css.js`, ...) the plugin compiles, as an Rspack rule
-   * condition on their path. Default: all of them, node_modules included.
+   * Which style files (`.css.ts`, `.css.js`, ...) the plugin compiles where the app imports
+   * them, as an Rspack rule condition on their path. Default: all of them, node_modules
+   * included. A style file outside it still runs with its own file scope when a style file
+   * the plugin evaluates imports it.
    */
   include?: Rspack.RuleSetCondition;
   /**
    * Style files the plugin leaves to the normal JS pipeline, as an Rspack rule condition
-   * on their path: e.g. a library's compiled output that is not recognized as such.
+   * on their path: e.g. a library's compiled output that is not recognized as such. When
+   * a style file the plugin evaluates imports one of them, it runs as compiled output, and
+   * the relative `.css` files it imports go into that style file's CSS.
    * Compiled output of the official integrations (it imports `.vanilla.css` files or
    * vanilla-extract runtimes, and no `@vanilla-extract/css`) is left alone without it.
    */
@@ -169,6 +168,14 @@ function realRoot(root: string): string {
 const serializeOptions = (value: unknown): string =>
   JSON.stringify(value, (_, v) => (typeof v === 'function' || v instanceof RegExp ? v.toString() : v)) ?? '';
 
+/** JSON with object keys sorted: the same text for the same options, whatever the key order. */
+const stableStringify = (value: unknown): string =>
+  JSON.stringify(value, (_, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : v,
+  ) ?? '';
+
 type LoaderMode = LoaderOptions['mode'];
 
 // Rules added by any instance of the plugin, and the fences around foreign rules. One
@@ -229,7 +236,9 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
       } = resolveVanillaExtract(root, import.meta.url);
       const ownRequests = [...vanillaCssRequests(veExports), ...builtinRequests()];
       const identifiersFor = (isProd: boolean): IdentifierOption => options.identifiers ?? (isProd ? 'short' : 'debug');
-      // Store key and store entry of each environment this instance serves.
+      // Store key and store entry of each environment this instance serves. The entry goes
+      // into the store (globalThis) when a compiler takes it: a config made without a
+      // compiler (inspectConfig) leaves nothing behind.
       const keys = new Map<string, string>();
       const entries = new Map<string, EnvironmentStore>();
       // SWC options of the eval layer's rule, per environment (swc-options.ts).
@@ -309,7 +318,7 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
           requireExternal: createRequire(path.join(root, 'package.json')),
           ...(rootDir === undefined ? {} : { lib: { rootDir } }),
         };
-        entries.set(environment.name, registerEnvironmentStore(key, entry));
+        entries.set(environment.name, entry);
         config.plugins ??= [];
         config.plugins.push(cssStorePlugin(environment.name), layerGuardPlugin());
         if (bundleless) {
@@ -333,13 +342,24 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
           { test: RUNTIME_DIR_RE, sideEffects: true, enforce: 'pre', use: use('runtime', {}) },
           {
             test: CSS_TS,
-            ...(options.include === undefined ? {} : { include: options.include }),
-            exclude: options.exclude === undefined ? RUNTIME_DIR_RE : [RUNTIME_DIR_RE, options.exclude],
+            exclude: RUNTIME_DIR_RE,
             enforce: 'pre',
             oneOf: [
+              // `include` / `exclude` decide which style files the main compilation compiles.
+              // In the eval layer every style file runs with its file scope (an included one
+              // may import one outside `include`), except compiled output: what `exclude`
+              // names is taken as such, and its CSS imports come along (loader.ts).
+              ...(options.exclude === undefined
+                ? []
+                : [{ issuerLayer: LAYER, include: options.exclude, use: use('compiled', {}) }]),
               { issuerLayer: LAYER, use: use('scoped', { debug: identifiers === 'debug' }) },
               // Style files are side effects by nature (globalStyle-only files).
-              { sideEffects: true, use: use('main', { outputCss, bundleless }) },
+              {
+                ...(options.include === undefined ? {} : { include: options.include }),
+                ...(options.exclude === undefined ? {} : { exclude: options.exclude }),
+                sideEffects: true,
+                use: use('main', { outputCss, bundleless }),
+              },
             ],
           },
           // A clean module pipeline for the eval layer: no react-refresh, no client
@@ -392,7 +412,16 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
             // vanilla-extract CSS a CSS Module.
             guardCssModules(config.module?.rules);
             const evalSwc = evalSwcOptions.get(config.name as string);
-            if (evalSwc) inheritSwcOptions(evalSwc, findSwcOptions(config.module?.rules, ownRules()));
+            if (evalSwc) {
+              inheritSwcOptions(evalSwc, findSwcOptions(config.module?.rules, ownRules()));
+              // The persistent cache does not see the eval layer's options change (style
+              // modules reach them through importModule), e.g. `source.decorators` set from an
+              // environment variable: they are part of the cache version, like the digest above.
+              const cache = config.cache;
+              if (typeof cache === 'object' && cache.type === 'persistent') {
+                cache.version = `${cache.version ?? ''}-ve-swc-${hash(stableStringify(evalSwc))}`;
+              }
+            }
             if (cssEnvs.has(config.name as string) && hasCssLoaderUrlFalse(config.module?.rules)) {
               api.logger.warn(
                 `[vanilla-extract] environment "${config.name}": css-loader has \`url: false\` (tools.cssLoader.url). The url() of assets that style files use stays a path relative to the style file and is not emitted. Remove it, or use \`url: { filter }\` to leave other URLs alone.`,

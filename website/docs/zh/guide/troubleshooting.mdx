@@ -119,18 +119,19 @@ workspace 根目录（pnpm 的 `publicHoistPattern`）。
 
 **插件的处理。** 如果一个样式文件 import 了官方插件命名的、它自己 scope 的 CSS 文件（`button.css.js.vanilla.css`，
 或者 Rollup 默认资源文件名下的 `assets/button.css.js.vanilla-<hash>.css`）或编译产物使用的运行时
-（`@vanilla-extract/recipes/createRuntimeFn`、`@vanilla-extract/sprinkles/createRuntimeSprinkles`、
-`@vanilla-extract/sprinkles/createUtils`），并且没有源码文件才会用到的东西（不导入 `@vanilla-extract/css`，
-不使用 `@vanilla-extract/recipes` 或 `@vanilla-extract/sprinkles` 的样式 API，没有 `style()`、`recipe()`
-这样的调用），插件就把它当作编译产物，交给普通的 JS 管线；它 import 的 CSS 文件和其他 CSS 一样走 Rsbuild 的
-CSS 管线。应用里组合了这种模块中某个类的样式文件（`style([button, { padding: 4 }])`）也会 import 这个 CSS
-文件，放在它自己的 CSS 之前（Rslib bundleless 构建除外，那样产物会 import 另一个包里的文件）。仓库的测试用 Rollup
+（`@vanilla-extract/recipes/createRuntimeFn`、`@vanilla-extract/sprinkles/createRuntimeSprinkles`），
+并且没有源码文件才会用到的东西（不导入 `@vanilla-extract/css`，不使用 `@vanilla-extract/recipes` 或
+`@vanilla-extract/sprinkles` 的样式 API，没有 `style()`、`recipe()` 这样的调用），插件就把它当作编译产物，
+交给普通的 JS 管线；它 import 的 CSS 文件和其他 CSS 一样走 Rsbuild 的 CSS 管线。应用里组合了这种模块中某个类的样式文件
+（`style([button, { padding: 4 }])`）也会 import 它的相对路径 `.css` 文件，不管文件叫什么名字，放在自己的 CSS
+之前（Rslib bundleless 构建除外，那样产物会 import 另一个包里的文件）。仓库的测试用 Rollup
 构建了这样一个组件库，应用的 CSS 里能找到它的每一条规则。官方的 Vite 和 webpack 插件会把同样的模块再编译一遍，构建失败。
 以源码形式发布样式文件的组件库（`.css.ts`，或者调用 `setFileScope` 的 JavaScript）仍由插件编译。
 
 **怎么办。** 构建通过、样式也在时，什么都不用做。如果某个组件库的编译产物没有被识别出来（例如用
-`assetFileNames: '[hash][extname]'` 构建，它的模块 import 的 CSS 文件名里没有 `.vanilla`），产物里就会缺少它的
-CSS：用 [`exclude`](/guide/options#exclude) 把它排除。
+`assetFileNames: '[hash][extname]'` 构建，它的模块 import 的 CSS 文件名里没有 `.vanilla`，也不使用运行时），
+产物里就会缺少它的 CSS：用 [`exclude`](/guide/options#exclude) 把它排除。插件把它匹配的模块当作编译产物，
+应用的样式文件组合它们的类时也是如此。
 
 ```ts title="rsbuild.config.ts"
 pluginVanillaExtract({ exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/ });

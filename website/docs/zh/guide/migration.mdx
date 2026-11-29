@@ -107,8 +107,9 @@ file scope，并按导出名命名 debug 标识符。如果项目里的 `@rsbuil
 | `allowRuntime`（已废弃） | 不支持（输出警告） | 上游已废弃。 |
 
 插件会检查配置项的 key，这对没有类型检查的 JavaScript 配置文件尤其有用：`outputCss: false`、`emitCssInSsr: true`
-和不是默认值的 `test` 会直接报错，因为构建不会按它们的要求进行；这些 key 取插件本来就会采用的值时，以及
-`esbuildOptions`、`processCss`、`allowRuntime`、`runtime`、`unstable_mode` 和未知的 key，会输出警告并被忽略。每条信息都会给出应改用的设置（见[常见问题](/guide/troubleshooting#unknown-option)）。
+和不是默认值的 `test` 会直接报错，因为构建不会按它们的要求进行。下面几种情况会输出警告并被忽略：这些 key
+取插件本来就会采用的值，官方插件的其他配置项（`esbuildOptions`、`processCss`、`allowRuntime`、`runtime`、
+`unstable_mode`），以及未知的 key。每条信息都会给出应改用的设置（见[常见问题](/guide/troubleshooting#unknown-option)）。
 
 `@vanilla-extract/vite-plugin` 的配置项（适用于从 Vite 迁移的项目）：
 
