@@ -101,6 +101,12 @@ and an `import` in the exports.
 - `output.filename` renames `.css` chunks to `_css`; wrapped Rslib externals rename imports.
 - A scope's CSS goes to `<name>_css.css` next to its style file when that file is an entry,
   else to `_vanilla-extract/<name>-<hash>_css.css`, emitted with equal content by each user.
+- CSS files of compiled output the style file ran (`collector.compiled`) are copied to
+  `_vanilla-extract/<name>-<hash>_css.css` (hash of `<package>/<path in it>` and content;
+  the source map names `<package>/<path in it>` too, the same from every install
+  location), through a virtual CSS module whose resource is the original file, so url()
+  resolves from there. One in the library's own entries is imported where Rslib emits it.
+  `inCascade` in `process.ts` orders them among the scopes, as in app builds.
 - An `enforce: 'post'` loader pitches before `libCssExtractLoader` and intercepts its
   `emitFile`, so files are assigned by module, not by a predicted name.
 - `libOutputPlugin` checks that every imported `_css.css` exists, strips virtual requests

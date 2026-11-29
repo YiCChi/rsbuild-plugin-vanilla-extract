@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Rspack } from '@rsbuild/core';
 
 import { COLLECTOR, ENTRY, ENTRY_RE, REGISTRY, STORE } from './constants';
-import { cssHash, cssRequest } from './css-request';
+import { compiledCssRequest, compiledCssText, cssHash, cssRequest, relativeCssImport } from './css-request';
 import { cssStore } from './css-store';
 import { ASSET_RE, assetMarker, type Evaluated, evaluateStyleFile, fromHex } from './evaluate';
 import {
@@ -18,12 +18,15 @@ import {
 import {
   collidingFiles,
   collisionCandidates,
+  compiledCssFile,
   libCssFile,
+  type LibScopeContext,
   libCssImports,
   outputPathOf,
   relativeImport,
 } from './lib-css';
 import { relativePosix } from './paths';
+import { inCascade } from './process';
 import { type StringMapper, serializeVanillaModule } from './serialize';
 import { getEnvironmentStore } from './store';
 
@@ -155,6 +158,58 @@ function compiledInLayer(ctx: Context, source: string): string {
 }
 
 /**
+ * Rslib bundleless output: the imports of `cssFile`, a CSS file of compiled output the
+ * style file ran. One that is an entry of the library (compiled output in its own source)
+ * is in the output already: imported where it goes. Any other one (a dependency's) is
+ * copied to `_vanilla-extract/` (`compiledCssFile`): the style module imports the copy and
+ * emits it, like the CSS of a scope no entry emits; the library's consumers then need no
+ * access to the dependency's files.
+ */
+function libCompiledCssImports(
+  ctx: Context,
+  cssFile: string,
+  {
+    key,
+    root,
+    file,
+    dir,
+    lib,
+    stored,
+  }: {
+    key: string;
+    root: string;
+    file: string;
+    /** Where the style module goes. */
+    dir: string;
+    lib: LibScopeContext;
+    stored: Map<string, string>;
+  },
+): string[] {
+  const entry = lib.entries.get(cssFile);
+  if (entry) return [`import ${JSON.stringify(relativeImport(dir, entry))};`];
+  // A `.css` specifier that names a module, not a file (`./b.css` -> `b.css.js`): that
+  // module noted its own CSS files when it ran.
+  if (!fs.statSync(cssFile, { throwIfNoEntry: false })?.isFile()) return [];
+  ctx.addDependency(cssFile);
+  const css = compiledCssText(fs.readFileSync(cssFile, 'utf8'));
+  if (!css.trim()) return [];
+  const imported = relativeCssImport(css);
+  if (imported !== undefined) {
+    throw new Error(
+      `[vanilla-extract] ${relativePosix(root, file)} runs compiled output that imports ${relativePosix(root, cssFile)}, whose \`@import ${JSON.stringify(imported)}\` does not resolve from its copy in the library output (\`_vanilla-extract/\`). Build the library in bundle mode, or keep this file out of what the style file runs.`,
+    );
+  }
+  const copy = compiledCssFile(cssFile, css, lib.rootDir, root);
+  const hash = cssHash(css);
+  stored.set(hash, css);
+  const out = relativePosix(lib.rootDir, copy);
+  return [
+    `import ${JSON.stringify(relativeImport(dir, copy))};`,
+    `import ${JSON.stringify(compiledCssRequest({ key, root, file, resource: cssFile, name: copy, hash, out }))};`,
+  ];
+}
+
+/**
  * The exports of a style file, as upstream sees them (its eval returns `module.exports`).
  * `import * as ns` of a CommonJS module gives a namespace Rspack creates
  * (`__webpack_require__.t`: no prototype, `default` = `module.exports`, plus copies of
@@ -191,10 +246,12 @@ async function main(ctx: Context, source: string, { key, root, packageName, outp
   // One import per file scope. The request names the CSS by hash; the CSS itself goes
   // to the compiler's CSS store, where the virtual CSS module reads it (css-loader.ts, design §4).
   // Rslib bundleless output: imports of CSS files instead (lib-css.ts, design §5).
+  // CSS files of compiled output it ran come where they were imported (inCascade).
   const cssImports: string[] = [];
   if (outputCss) {
     const stored = cssStore(ctx._compiler);
     const { lib } = evaluated;
+    const ordered = inCascade(scopes, result.collector.compiled);
     if (lib) {
       // A file created later must rebuild this module (persistent cache too).
       for (const f of collisionCandidates(file)) if (!fs.existsSync(f)) ctx.addMissingDependency(f);
@@ -206,39 +263,34 @@ async function main(ctx: Context, source: string, { key, root, packageName, outp
       }
       // Imports are relative to where the output goes (a symlinked entry's own path).
       const dir = path.dirname(outputPathOf(file, lib.entries));
-      for (const { cssFile, emit } of libCssImports(scopes, lib)) {
-        cssImports.push(`import ${JSON.stringify(relativeImport(dir, cssFile))};`);
-        if (!emit) continue;
-        // A CSS file this style file emits, through Rsbuild's CSS pipeline.
-        const hash = cssHash(emit.css);
-        stored.set(hash, emit.css);
-        const out = relativePosix(lib.rootDir, cssFile);
-        const fileScope = emit.fileScope;
-        const request = cssRequest({ key, root, packageName, fileScope, file, hash, resource: file, out });
-        cssImports.push(`import ${JSON.stringify(request)};`);
+      for (const item of ordered) {
+        if (typeof item === 'string') {
+          cssImports.push(...libCompiledCssImports(ctx, item, { key, root, file, dir, lib, stored }));
+          continue;
+        }
+        for (const { cssFile, emit } of libCssImports([item], lib)) {
+          cssImports.push(`import ${JSON.stringify(relativeImport(dir, cssFile))};`);
+          if (!emit) continue;
+          // A CSS file this style file emits, through Rsbuild's CSS pipeline.
+          const hash = cssHash(emit.css);
+          stored.set(hash, emit.css);
+          const out = relativePosix(lib.rootDir, cssFile);
+          const fileScope = emit.fileScope;
+          const request = cssRequest({ key, root, packageName, fileScope, file, hash, resource: file, out });
+          cssImports.push(`import ${JSON.stringify(request)};`);
+        }
       }
     } else {
-      // CSS files of compiled output it ran, in the cascade where they were imported (before
-      // the scopes collected after them), once each.
-      const compiled = result.collector.compiled ?? [];
-      const seen = new Set<string>();
-      let next = 0;
-      const compiledUpTo = (at: number) => {
-        for (; next < compiled.length && (compiled[next] as { at: number }).at <= at; next++) {
-          for (const f of (compiled[next] as { files: string[] }).files) {
-            if (seen.has(f)) continue;
-            seen.add(f);
-            cssImports.push(`import ${JSON.stringify(f)};`);
-          }
+      for (const item of ordered) {
+        if (typeof item === 'string') {
+          cssImports.push(`import ${JSON.stringify(item)};`);
+          continue;
         }
-      };
-      for (const { fileScope, css, at } of scopes) {
-        compiledUpTo(at);
+        const { fileScope, css } = item;
         const hash = cssHash(css);
         stored.set(hash, css);
         cssImports.push(`import ${JSON.stringify(cssRequest({ key, root, packageName, fileScope, file, hash }))};`);
       }
-      compiledUpTo(Number.POSITIVE_INFINITY);
     }
   }
   const assetImports = new Map<string, string>();

@@ -49,7 +49,7 @@ import {
 } from './css-request';
 import type { ExternalData, ExternalsFunction, ExternalValue } from './externals';
 import { hasDefaultExport } from './file-scope';
-import { escapeRegExp, pathKey, type ResolveApi, relativePosix } from './paths';
+import { escapeRegExp, findPackage, pathKey, type ResolveApi, relativePosix } from './paths';
 
 /** Name of the Rsbuild plugin Rslib adds to bundleless environments. */
 export const RSLIB_LIB_CSS_PLUGIN = 'rsbuild:lib-css';
@@ -84,6 +84,27 @@ export const foreignCssFile = (fileScope: FileScope, rootDir: string): string =>
     '_vanilla-extract',
     `${stemOf(fileScope.filePath)}-${hash(`${fileScope.packageName ?? ''}\0${fileScope.filePath}`)}_css.css`,
   );
+
+/**
+ * Where a CSS file of compiled output comes from, whatever its install location:
+ * `<package name>/<path in the package>` (`ui-kit/dist/button.css.js.vanilla.css`), else
+ * its path relative to the project root.
+ */
+export function compiledCssId(cssFile: string, root: string): string {
+  const pkg = findPackage(path.dirname(cssFile));
+  return pkg ? `${pkg.name}/${relativePosix(pkg.dir, cssFile)}` : relativePosix(root, cssFile);
+}
+
+/**
+ * The copy of `cssFile`, a CSS file of compiled output (a dependency's `button.css.js.vanilla.css`),
+ * in the library output: `<rootDir>/_vanilla-extract/<name>-<hash>_css.css`. The hash covers
+ * `compiledCssId` and `css` (two versions of one package get two files), not where it was
+ * installed or built.
+ */
+export function compiledCssFile(cssFile: string, css: string, rootDir: string, root: string): string {
+  const name = path.basename(cssFile).split('.')[0] || 'compiled';
+  return path.join(rootDir, '_vanilla-extract', `${name}-${hash(`${compiledCssId(cssFile, root)}\0${css}`)}_css.css`);
+}
 
 /** JS output names: an entry named `<x>.css` (a style file `<x>.css.ts`) is emitted as `<x>_css`. */
 export const libJsName = (name: string): string => (name.endsWith('.css') ? `${name.slice(0, -4)}_css` : name);
@@ -332,16 +353,16 @@ function bundlelessQueryOf(ctx: Context): CssQuery & { out: string } {
 }
 
 /**
- * The source map of a scope's CSS file that several style files emit
- * (`_vanilla-extract/…`): the same for all, naming the scope's source file, not the
- * emitting style file (Rspack fails on two different contents for one file). `mapFile` is
- * where the map is written (in the output directory): sources are relative to it. What
+ * The source map of a CSS file that several style files emit (a scope's
+ * `_vanilla-extract/…`, a copy of a compiled output's CSS file): the same for all, naming
+ * `source` (the scope's source file, relative to the map; for a copy, `compiledCssId`),
+ * not the emitting style file (Rspack fails on two different contents for one file). What
  * the extraction loader put in `file` and `sourceRoot` (the emitting module's) goes.
  */
-export function sharedCssMap(map: string, mapFile: string, scopeFile: string): string | undefined {
+export function sharedCssMap(map: string, source: string): string | undefined {
   try {
     const json = JSON.parse(map) as { sources?: unknown; sourceRoot?: unknown; file?: unknown };
-    json.sources = [relativePosix(path.dirname(mapFile), scopeFile)];
+    json.sources = [source];
     delete json.sourceRoot;
     delete json.file;
     return JSON.stringify(json);
@@ -369,8 +390,16 @@ export function pitch(this: Context): void {
 
   const { rootDir, root } = this.getOptions();
   if (rootDir === undefined) return;
-  const { out: target, fileScope } = bundlelessQueryOf(this);
-  const scope = fileScope?.filePath;
+  const { out: target, fileScope, from } = bundlelessQueryOf(this);
+  // A file several style files may emit (a scope's `_vanilla-extract/…`, a copy of a
+  // compiled output's CSS file): its map names the source, the same for every emitter.
+  const outputPath = this._compiler?.options.output.path ?? rootDir;
+  const mapSource =
+    fileScope && root
+      ? relativePosix(path.dirname(path.join(outputPath, `${target}.map`)), path.resolve(root, fileScope.filePath))
+      : from !== undefined && root
+        ? compiledCssId(this.resourcePath, root)
+        : undefined;
   const data = this.data;
   data.target = target;
   const emitFile = this.emitFile;
@@ -383,11 +412,9 @@ export function pitch(this: Context): void {
     let body = content;
     if (name.endsWith('.map') && name !== target) {
       out = `${target}.map`;
-      if (scope && root) {
+      if (mapSource !== undefined) {
         const text = typeof body === 'string' ? body : Buffer.isBuffer(body) ? body.toString() : undefined;
-        const outputPath = this._compiler?.options.output.path ?? rootDir;
-        const shared =
-          text === undefined ? undefined : sharedCssMap(text, path.join(outputPath, out), path.resolve(root, scope));
+        const shared = text === undefined ? undefined : sharedCssMap(text, mapSource);
         if (shared === undefined) return;
         body = shared;
       }

@@ -1,0 +1,22 @@
+{
+  "name": "kit-ext",
+  "private": true,
+  "type": "module",
+  "sideEffects": [
+    "*.css",
+    "*_css.js",
+    "*_css.cjs"
+  ],
+  "exports": {
+    ".": {
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.cjs"
+    }
+  },
+  "dependencies": {
+    "ui-kit": "*"
+  },
+  "peerDependencies": {
+    "@vanilla-extract/css": "^1.21.0"
+  }
+}

@@ -14,6 +14,8 @@ import { cssQueryIn, cssRequest } from '../src/css-request';
 import type { ExternalData } from '../src/externals';
 import libCssLoader, {
   collidingFiles,
+  compiledCssFile,
+  compiledCssId,
   cssImportsOf,
   dtsShim,
   foreignCssFile,
@@ -84,6 +86,42 @@ describe('file names', () => {
     expect(redirectedStyleModule('./button.js', '/p/src/button.ts')).toBe('./button.js');
     expect(redirectedStyleModule('./button.css.js', undefined)).toBe('./button.css.js');
     expect(redirectedStyleModule('pkg/a.css.js', '/n/pkg/a.css.js')).toBe('pkg/a.css.js');
+  });
+
+  test('copies of compiled output CSS files: named by package, path and content, not by where they are', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 've-compiled-css-'));
+    try {
+      const write = (rel: string, text: string) => {
+        fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+        fs.writeFileSync(path.join(dir, rel), text);
+      };
+      for (const at of ['a', 'b', 'c']) {
+        write(`${at}/node_modules/ui-kit/package.json`, JSON.stringify({ name: 'ui-kit' }));
+        // No name (a `type` marker): not the package root.
+        write(`${at}/node_modules/ui-kit/dist/package.json`, JSON.stringify({ type: 'module' }));
+      }
+      write('c/node_modules/ui-kit/package.json', JSON.stringify({ name: 'other-kit' }));
+      const css = '.x{color:red}';
+      const copy = (at: string, rel = 'dist/button.css.js.vanilla.css', text = css) =>
+        compiledCssFile(path.join(dir, at, 'node_modules/ui-kit', rel), text, '/lib/src', '/lib');
+      const a = copy('a');
+      expect(a).toMatch(/^[\\/]lib[\\/]src[\\/]_vanilla-extract[\\/]button-\w+_css\.css$/);
+      // The same file of the same package elsewhere: the same copy.
+      expect(copy('b')).toBe(a);
+      // Another package, another path, other content (another version): another copy.
+      expect(copy('c')).not.toBe(a);
+      expect(copy('a', 'dist/assets/button-x1.css')).toMatch(/[\\/]button-x1-\w+_css\.css$/);
+      expect(copy('a', 'dist/assets/button-x1.css')).not.toBe(a);
+      expect(copy('a', undefined, '.x{color:blue}')).not.toBe(a);
+      // The map source of a copy: the same from every install location.
+      const id = (at: string) =>
+        compiledCssId(path.join(dir, at, 'node_modules/ui-kit/dist/button.css.js.vanilla.css'), dir);
+      expect(id('a')).toBe('ui-kit/dist/button.css.js.vanilla.css');
+      expect(id('b')).toBe(id('a'));
+      expect(id('c')).toBe('other-kit/dist/button.css.js.vanilla.css');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('source files that would collide with the output names', () => {
@@ -460,11 +498,10 @@ describe('output checks', () => {
     expect(dtsShim('a_css.cjs', true)).toBe('export * from "./a.css.cjs";\nexport { default } from "./a.css.cjs";\n');
   });
 
-  test('the source map of a shared scope file names the scope’s source, whoever emits it', () => {
+  test('the source map of a shared CSS file names its source, whoever emits it', () => {
     const a = sharedCssMap(
       JSON.stringify({ version: 3, sources: ['webpack://kit/./src/a.css.ts'], sourceRoot: '', mappings: 'AAAA' }),
-      '/p/dist/_vanilla-extract/base-x_css.css.map',
-      '/p/outside/base.css.ts',
+      '../../outside/base.css.ts',
     );
     const b = sharedCssMap(
       JSON.stringify({
@@ -473,13 +510,12 @@ describe('output checks', () => {
         sources: ['webpack://kit/./src/b/b.css.ts'],
         mappings: 'AAAA',
       }),
-      '/p/dist/_vanilla-extract/base-x_css.css.map',
-      '/p/outside/base.css.ts',
+      '../../outside/base.css.ts',
     );
     expect(a).toBe(b);
     expect(JSON.parse(a as string).sources).toEqual(['../../outside/base.css.ts']);
     expect(JSON.parse(a as string).file).toBe(undefined);
-    expect(sharedCssMap('not json', '/p/x.map', '/p/x.css.ts')).toBe(undefined);
+    expect(sharedCssMap('not json', 'x.css.ts')).toBe(undefined);
   });
 
   test('a style file reached through a symlinked directory: output where its entry names it', () => {
