@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "build": "pnpm -r run build",
-    "test": "pnpm -r run build && pnpm -r run test",
+    "test": "pnpm -r run build && pnpm -r --workspace-concurrency=1 run test",
+    "test:conformance": "pnpm --filter @rsbuild-plugin-vanilla-extract/conformance test",
     "lint": "biome check . && pnpm -r run typecheck",
     "lint:package": "rm -rf .pack && pnpm --filter rsbuild-plugin-vanilla-extract pack --pack-destination .pack && publint run --strict .pack/*.tgz",
     "format": "biome format --write ."

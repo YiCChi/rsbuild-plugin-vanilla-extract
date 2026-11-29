@@ -112,6 +112,8 @@ Each review finding has a case; `node verify.mjs` runs them all at once:
 
 Mutation checks: removing the fence makes layer-fence fail; removing the `sideEffects` of `.css.ts` in the main compilation makes side-effects-false fail. We also found that v2 no longer panics even with all sideEffects rules removed: review B1 was triggered by the old entry attached to the user file, which the fixed entry eliminated. The layer's sideEffects rules are kept as a defense.
 
+Since M1, these cases live in `tests/e2e` (Rstest + Playwright). M2a added `tests/conformance`: upstream's (995d1e8) 9 e2e fixtures, 10 compiler fixtures (`vite-config` without `plugin.css.ts`, which depends on the Vite plugin), 2 asset variants and 5 supplemental fixtures of this repository (`supplemental/`), each built on Rsbuild 2.3.5 with this plugin and with `@vanilla-extract/webpack-plugin` 2.3.27, comparing export values, DOM, CSS (including raw builds with Lightning CSS and minification turned off: rule counts, duplicated rules), production JS bytes, the CSS imports of each style module and screenshots, and checking against upstream's CSS snapshots and the inline snapshots of the compiler tests. Result: in production, class names, DOM, CSS and JS are byte-for-byte identical to the official plugin (two documented exceptions); development-mode builds differ only in the debug-name differences listed in the README (each one asserted). After review, two plugin bugs were fixed: the serializer lost nested shared references and circular references (it now produces the same output as javascript-stringify with `references: true`, which makes the production JS of sprinkles identical to the official plugin's), and CommonJS style files got an extra `export default`. On Rspack, the official plugin cannot build `template-string-paths` (an `[id]` directory) or file assets without `tools.cssLoader.url: false`; this plugin builds both. The result tables are in `tests/conformance/README.md`.
+
 ## 4. Debug names without a parser: renaming by export name after execution
 
 ### 4.1 Decision
@@ -200,10 +202,10 @@ Built-in replacements in the plugin (all in `docs/spike/plugin/`): `file-scope.m
 
 1. **No `require` in `executeModule`**: externals of type `node-commonjs` / `commonjs` fail with `require is not defined` during evaluation; it is now injected through globalThis. This could be raised as a feature request with Rspack.
 2. **Request length**: in dev, the named module id carries the whole base64 CSS (the review measured 776 bytes of CSS repeated 5 times in the dev output). Production is fine after minification. A possible direction: content hash + in-memory Map + `VirtualModulesPlugin`, but the Map being empty on a persistent cache hit has to be handled.
-3. **Renaming depends on VE internals**: the identifier format, the `__recipe__` field and the `getDebugFileName` rules are not public API. The peer version range must be pinned, and the `names-dev` case must run on every VE upgrade.
+3. **Renaming depends on VE internals**: the identifier format, the `__recipe__` field and the `getDebugFileName` rules are not public API. The peer version range must be pinned, and the `names-dev` case must run on every VE upgrade. `tests/conformance` asserts every dev name difference, so if VE or the official plugin changes behavior after an upgrade, the tests fail.
 4. **Side effects of the layer isolation**: user-defined loaders do not run inside the layer. When a `.css.ts` imports files that need a loader, such as `.svg` components or yaml, they are treated as assets. A plain CSS side-effect import such as `import './reset.css'` in a `.css.ts` does not reach the output either (the official plugin behaves the same). This needs to be documented.
 5. **Multiple copies of `@vanilla-extract/css`**: externals are resolved from the project root. If a library and an app in a monorepo use two incompatible VE versions, the library's `style()` goes to the copy at the root. The official plugin has the same problem.
-6. **Not verified**: the actual effect of browser HMR (only the dev server rebuild and the CSS served were verified), Windows paths, Rslib, Rstest, Rspress.
+6. **Not verified**: Windows paths, Rslib, Rstest, Rspress. Browser HMR is verified in M1 by the Playwright cases of `tests/e2e`; output consistency with the official plugin is verified in M2a by `tests/conformance` (covering only the production and development modes of `rsbuild build`, not the dev server).
 
 ## 8. Review record
 
@@ -228,5 +230,6 @@ Findings of the first adversarial review (a Fable subagent, with its experiment 
 - **M0 (done)** spike v2: `docs/spike/plugin/`, `docs/spike/verify.mjs` 53/53.
 - **M1** core plugin: turn the spike into a TypeScript package; write unit tests with Rstest (the serializer against the cases of the official `serializeVanillaModule`, the renaming against the cases of `babel-plugin-debug-ids`); move the `verify.mjs` scenarios to e2e; add Playwright to verify browser HMR; handle the request length.
 - **M2** Rstack verification: Rslib bundle mode, Rstest, Rspress, storybook-rsbuild, Windows CI.
+  - **M2a (done)** conformance: `tests/conformance` compares this plugin with the official webpack plugin on upstream fixtures (see §3.1), included in `pnpm test`.
 - **M3** Rslib bundleless, documentation site (Rspress), migration guide from webpack-plugin.
 - **Upstream**: require support in Rspack's `executeModule`; propose to vanilla-extract splitting a babel-free core out of integration.

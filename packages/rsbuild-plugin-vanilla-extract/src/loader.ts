@@ -4,7 +4,7 @@ import { COLLECTOR, ENTRY, REGISTRY, STORE } from './constants';
 import { cssHash, cssRequest } from './css-loader';
 import { cssStore } from './css-store';
 import { ASSET_RE, assetMarker, type Evaluated, evaluateStyleFile, fromHex, toPosix } from './evaluate';
-import { addFileScope, declaredExportNames } from './file-scope';
+import { addFileScope, declaredExportNames, detectSyntax } from './file-scope';
 import { type StringMapper, serializeVanillaModule } from './serialize';
 import { getEnvironmentStore } from './store';
 
@@ -39,7 +39,7 @@ async function run(ctx: Context, source: string, opts: LoaderOptions): Promise<s
     case 'asset':
       return `export default ${JSON.stringify(assetMarker(ctx.resourcePath))};`;
     case 'main':
-      return main(ctx, opts);
+      return main(ctx, source, opts);
     default:
       throw new Error(`unknown mode ${(opts as { mode: unknown }).mode}`);
   }
@@ -88,7 +88,22 @@ function scoped(ctx: Context, source: string, { root, packageName, debug }: Scop
   });
 }
 
-async function main(ctx: Context, { key, root, packageName, outputCss }: MainOptions): Promise<string> {
+/**
+ * The exports of a style file, as upstream sees them (its eval returns `module.exports`).
+ * `import * as ns` of a CommonJS module gives a namespace Rspack creates
+ * (`__webpack_require__.t`: no prototype, `default` = `module.exports`, plus copies of
+ * its properties); serializing it would add an `export default` the file does not have.
+ * A CommonJS module compiled from ESM (`__esModule`) is its own namespace, `default`
+ * included, as upstream sees it too.
+ */
+export function moduleExports(ns: Record<string, unknown>, esm: boolean): Record<string, unknown> {
+  if (esm || Object.getPrototypeOf(ns) !== null) return ns;
+  const cjs = ns.default;
+  if (cjs === null || (typeof cjs !== 'object' && typeof cjs !== 'function')) return ns;
+  return Object.fromEntries(Object.entries(cjs as Record<string, unknown>));
+}
+
+async function main(ctx: Context, source: string, { key, root, packageName, outputCss }: MainOptions): Promise<string> {
   const file = ctx.resourcePath;
   const store = getEnvironmentStore(key);
   let evaluated: Evaluated;
@@ -137,7 +152,8 @@ async function main(ctx: Context, { key, root, packageName, outputCss }: MainOpt
     parts.push(JSON.stringify(s.slice(last)));
     return { code: `(${parts.join(' + ')})` };
   };
-  const code = serializeVanillaModule(cssImports, result.exportsNs, { rename, unusedCompositionRegex, mapString });
+  const exports = moduleExports(result.exportsNs, detectSyntax(source).hasESM);
+  const code = serializeVanillaModule(cssImports, exports, { rename, unusedCompositionRegex, mapString });
   const assets = [...assetImports].map(([abs, id]) => `import ${id} from ${JSON.stringify(abs)};`);
   return [...assets, code].join('\n');
 }

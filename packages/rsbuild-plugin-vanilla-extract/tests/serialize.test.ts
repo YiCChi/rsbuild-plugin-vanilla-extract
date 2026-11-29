@@ -4,7 +4,8 @@
 // `packages/integration/src/processVanillaFile.test.ts` (describe
 // 'serializeVanillaModule'). Adapted to our API and output:
 //   - options object `{ unusedCompositionRegex }` instead of a positional regex;
-//   - JSON-style output (double quotes, quoted keys) instead of javascript-stringify;
+//   - JSON-style output (double quotes, quoted keys) instead of javascript-stringify
+//     (shared and circular references are restored the same way, see below);
 //   - import paths are JSON strings ("my-package" instead of 'my-package');
 //   - the import alias is `_` + 5 chars of @emotion/hash (upstream: of an md5 hex
 //     digest), so `_86bce` reads `_zmu5j`. It is local to the generated module.
@@ -291,11 +292,120 @@ describe('values', () => {
     expect(serializeVanillaModule([], { m: new Map([['k', 'v']]) })).toBe('export var m = {};');
   });
 
-  test('the same object twice inside one export is serialized twice (no self reference)', () => {
+  // Shared and circular references below the top level, as upstream's javascript-stringify
+  // with `references: true`: written once, restored after the value is built.
+  const run = (code: string, names: string[]) =>
+    new Function(`${code.replaceAll('export var', 'var')}; return { ${names.join(', ')} };`)();
+
+  test('the same object twice inside one export keeps its identity', () => {
     const shared = { a: 1 };
-    expect(serializeVanillaModule([], { x: { one: shared, two: shared } })).toBe(
-      'export var x = {"one":{"a":1},"two":{"a":1}};',
+    const code = serializeVanillaModule([], { x: { one: shared, two: shared } });
+    expect(code).toBe('export var x = (function(){var x={"one":{"a":1},"two":undefined};x.two=x.one;return x;}());');
+    const { x } = run(code, ['x']);
+    expect(x.two).toBe(x.one);
+    expect(Object.keys(x)).toEqual(['one', 'two']);
+  });
+
+  test('shared arrays and objects at any depth, restored in the order they were met', () => {
+    // Shape of @vanilla-extract/sprinkles defineProperties(): `responsiveArray` shared
+    // between the conditions and every property.
+    const responsiveArray = ['mobile', 'tablet'];
+    const conditions = { responsiveArray };
+    const value = { conditions, styles: { display: { responsiveArray }, 'padding-top': { responsiveArray } } };
+    const code = serializeVanillaModule([], { value });
+    expect(code).toBe(
+      'export var value = (function(){var x={"conditions":{"responsiveArray":["mobile","tablet"]},' +
+        '"styles":{"display":{"responsiveArray":undefined},"padding-top":{"responsiveArray":undefined}}};' +
+        'x.styles.display.responsiveArray=x.conditions.responsiveArray;' +
+        'x.styles["padding-top"].responsiveArray=x.conditions.responsiveArray;return x;}());',
     );
+    const out = run(code, ['value']).value;
+    expect(out.styles.display.responsiveArray).toBe(out.conditions.responsiveArray);
+    expect(out.styles['padding-top'].responsiveArray).toBe(out.conditions.responsiveArray);
+    expect(out).toEqual(value);
+  });
+
+  test('array indexes and reserved words in restore paths', () => {
+    const shared = { a: 1 };
+    const code = serializeVanillaModule([], { x: { list: [shared, shared], default: shared } });
+    expect(code).toContain('x.list[1]=x.list[0];x["default"]=x.list[0];');
+    const { x } = run(code, ['x']);
+    expect(x.list[1]).toBe(x.list[0]);
+    expect(x.default).toBe(x.list[0]);
+  });
+
+  test('each argument of a serialized function is its own value', () => {
+    const shared = { a: 1 };
+    const fn = withSerializer('f', 'p', [{ one: shared, two: shared }, shared]);
+    const code = serializeVanillaModule([], { fn });
+    expect(code.split('\n')[1]).toMatch(
+      /^export var fn = _\w+\(\(function\(\)\{var x=\{"one":\{"a":1\},"two":undefined\};x\.two=x\.one;return x;\}\(\)\),\{"a":1\}\);$/,
+    );
+  });
+
+  test('a repeated function value is a reference too', () => {
+    const fn = withSerializer('f', 'p', []);
+    const code = serializeVanillaModule([], { x: { a: fn, b: fn } });
+    expect(code).toMatch(
+      /^export var x = \(function\(\)\{var x=\{"a":_\w+\(\),"b":undefined\};x\.b=x\.a;return x;\}\(\)\);$/m,
+    );
+  });
+
+  test('circular reference inside an export', () => {
+    const loop: Record<string, unknown> = { name: 'loop' };
+    loop.self = loop;
+    const code = serializeVanillaModule([], { x: { loop } });
+    expect(code).toBe(
+      'export var x = (function(){var x={"loop":{"name":"loop","self":undefined}};x.loop.self=x.loop;return x;}());',
+    );
+    const { x } = run(code, ['x']);
+    expect(x.loop.self).toBe(x.loop);
+  });
+
+  test('an export that contains itself', () => {
+    const me: Record<string, unknown> = { a: 'x' };
+    me.self = me;
+    const code = serializeVanillaModule([], { me });
+    expect(code).toBe('export var me = (function(){var x={"a":"x","self":undefined};x.self=x;return x;}());');
+    const { me: out } = run(code, ['me']);
+    expect(out.self).toBe(out);
+  });
+
+  test('a module namespace that contains itself is a reference, not a stack overflow', () => {
+    const ns: Record<string, unknown> = Object.create(null);
+    Object.defineProperty(ns, Symbol.toStringTag, { value: 'Module' });
+    ns.a = 'x';
+    ns.self = ns;
+    const code = serializeVanillaModule([], { me: ns });
+    expect(code).toBe('export var me = (function(){var x={"a":"x","self":undefined};x.self=x;return x;}());');
+    const { me } = run(code, ['me']);
+    expect(me.self).toBe(me);
+  });
+
+  test('another export met twice: its name first, then a reference (as upstream)', () => {
+    const shared = { a: 1 };
+    const code = serializeVanillaModule([], { shared, x: { one: shared, two: shared } });
+    expect(code).toBe(
+      lines(
+        'export var shared = {"a":1};',
+        'export var x = (function(){var x={"one":shared,"two":undefined};x.two=x.one;return x;}());',
+      ),
+    );
+    const mod = run(code, ['shared', 'x']);
+    expect(mod.x.one).toBe(mod.shared);
+    expect(mod.x.two).toBe(mod.shared);
+  });
+
+  test('restore paths use the renamed keys', () => {
+    const shared = { a: 1 };
+    const code = serializeVanillaModule(
+      [],
+      { x: { cls__1: shared, other: shared } },
+      { rename: (s) => s.replace('cls__1', 'card_cls__1') },
+    );
+    expect(code).toContain('x.other=x.card_cls__1;');
+    const { x } = run(code, ['x']);
+    expect(x.other).toBe(x.card_cls__1);
   });
 
   test('mapString can rewrite strings or replace them with code', () => {
@@ -360,21 +470,6 @@ describe('invalid exports', () => {
   test('broken function serializer params', () => {
     const fn = Object.assign(() => {}, { __function_serializer__: { importPath: 1, importName: 'f', args: [] } });
     expect(() => serializeVanillaModule([], { fn })).toThrow('Invalid function serialization params at "fn"');
-  });
-
-  test('circular reference inside an export', () => {
-    // Upstream allows this (javascript-stringify `references: true`); VE never produces it.
-    const loop: Record<string, unknown> = {};
-    loop.self = loop;
-    expect(() => serializeVanillaModule([], { x: { loop } })).toThrow('Circular reference in export at "x.loop.self"');
-  });
-
-  test('a module namespace that contains itself is a circular reference, not a stack overflow', () => {
-    const ns: Record<string, unknown> = Object.create(null);
-    Object.defineProperty(ns, Symbol.toStringTag, { value: 'Module' });
-    ns.a = 'x';
-    ns.self = ns;
-    expect(() => serializeVanillaModule([], { me: ns })).toThrow('Circular reference in export at "me.self"');
   });
 
   test('circular reference between exports', () => {

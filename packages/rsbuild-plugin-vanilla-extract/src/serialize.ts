@@ -40,6 +40,23 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === null || proto === Object.prototype;
 }
 
+type Key = string | number;
+
+// javascript-stringify's identifier test and reserved words, for the restore paths.
+const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const RESERVED = new Set(
+  (
+    'break else new var case finally return void catch for switch while continue function this with default if ' +
+    'throw delete in try do instanceof typeof abstract enum int short boolean export interface static byte ' +
+    'extends long super char final native synchronized class float package throws const goto private transient ' +
+    'debugger implements protected volatile double import public let yield'
+  ).split(' '),
+);
+const accessPath = (keys: Key[]): string =>
+  keys
+    .map((k) => (typeof k === 'string' && !RESERVED.has(k) && IDENTIFIER.test(k) ? `.${k}` : `[${JSON.stringify(k)}]`))
+    .join('');
+
 function invalid(path: string): Error {
   return new Error(
     `[vanilla-extract] Invalid export at "${path}". You can only export plain objects, arrays, strings, numbers, booleans, null/undefined and functions created by vanilla-extract (e.g. recipe()).`,
@@ -63,7 +80,33 @@ export function serializeVanillaModule(
   }
   const deps = new Map<string, Set<string>>(entries.map(([k]) => [exportName(k), new Set()]));
 
-  function stringify(value: unknown, owner: string, path: string, stack: Set<unknown>): string {
+  // Shared and circular references inside one value, as javascript-stringify's
+  // `references: true` (upstream): the first occurrence is written out, every later one
+  // is written as `undefined` and restored after the value is built, in order:
+  //   (function(){var x={"a":{…},"b":undefined};x.b=x.a;return x;}())
+  // Each export and each argument of a serialized function is its own value.
+  interface Refs {
+    tracking: Map<unknown, Key[]>;
+    unpack: Array<[Key[], Key[]]>;
+  }
+
+  function serialize(value: unknown, owner: string, path: string): string {
+    const refs: Refs = { tracking: new Map(), unpack: [] };
+    const body = stringify(value, owner, path, [], refs);
+    if (!refs.unpack.length) return body;
+    const restore = refs.unpack.map(([at, from]) => `x${accessPath(at)}=x${accessPath(from)};`).join('');
+    return `(function(){var x=${body};${restore}return x;}())`;
+  }
+
+  function stringify(value: unknown, owner: string, path: string, at: Key[], refs: Refs): string {
+    if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
+      const first = refs.tracking.get(value);
+      if (first) {
+        refs.unpack.push([at, first]);
+        return 'undefined';
+      }
+      refs.tracking.set(value, at);
+    }
     if (value === null) return 'null';
     switch (typeof value) {
       case 'undefined':
@@ -94,7 +137,7 @@ export function serializeVanillaModule(
         }
         const alias = `_${hash(`${importName}${importPath}`).slice(0, 5)}`;
         fnImports.add(`import { ${importName} as ${alias} } from ${JSON.stringify(importPath)};`);
-        return `${alias}(${args.map((a, i) => stringify(a, owner, `${path}(${i})`, stack)).join(',')})`;
+        return `${alias}(${args.map((a, i) => serialize(a, owner, `${path}(${i})`)).join(',')})`;
       }
       case 'object': {
         const reused = lookup.get(value);
@@ -102,22 +145,22 @@ export function serializeVanillaModule(
           deps.get(owner)?.add(reused);
           return reused;
         }
-        if (stack.has(value)) throw new Error(`[vanilla-extract] Circular reference in export at "${path}"`);
         let target: object = value;
         if (!Array.isArray(target) && !isPlainObject(target)) {
           if (!(Symbol.toStringTag in target)) throw invalid(path);
-          // Module namespace objects re-exported as values.
+          // Module namespace objects re-exported as values (tracked as the original value
+          // above, so a namespace that contains itself is a reference, not a fresh copy).
           target = Object.fromEntries(Object.entries(target));
         }
-        // Track the original value: a namespace that contains itself is a cycle, not a fresh copy each time.
-        stack.add(value);
-        const out = Array.isArray(target)
-          ? `[${target.map((v, i) => stringify(v, owner, `${path}[${i}]`, stack)).join(',')}]`
-          : `{${Object.entries(target)
-              .map(([k, v]) => `${JSON.stringify(rename(k))}:${stringify(v, owner, `${path}.${k}`, stack)}`)
-              .join(',')}}`;
-        stack.delete(value);
-        return out;
+        if (Array.isArray(target)) {
+          return `[${target.map((v, i) => stringify(v, owner, `${path}[${i}]`, [...at, i], refs)).join(',')}]`;
+        }
+        return `{${Object.entries(target)
+          .map(([k, v]) => {
+            const key = rename(k);
+            return `${JSON.stringify(key)}:${stringify(v, owner, `${path}.${k}`, [...at, key], refs)}`;
+          })
+          .join(',')}}`;
       }
       default:
         throw invalid(path);
@@ -127,7 +170,7 @@ export function serializeVanillaModule(
   const code = new Map<string, string>();
   for (const [k, v] of entries) {
     const name = exportName(k);
-    const body = stringify(v, name, k, new Set());
+    const body = serialize(v, name, k);
     code.set(
       name,
       k === 'default'

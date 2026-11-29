@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "rstest run",
+    "test": "node ../../scripts/ensure-plugin-dist.mjs && rstest run",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
@@ -13,7 +13,7 @@
     "@types/node": "^24.0.0",
     "@vanilla-extract/css": "1.21.3",
     "@vanilla-extract/recipes": "0.5.7",
-    "playwright": "1.65.1",
+    "playwright": "catalog:",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "rsbuild-plugin-vanilla-extract": "workspace:*",

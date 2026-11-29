@@ -1,3 +1,7 @@
 packages:
   - packages/*
   - tests/*
+allowBuilds:
+  esbuild: false
+catalog:
+  playwright: 1.65.1
