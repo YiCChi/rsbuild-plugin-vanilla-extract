@@ -13,6 +13,7 @@ import libCssLoader, {
   cssImportsOf,
   dtsShim,
   foreignCssFile,
+  LibEntries,
   libCssExternal,
   libCssFile,
   libCssImports,
@@ -149,8 +150,9 @@ describe('detecting the output root', () => {
 });
 
 describe('which scopes a style file links to', () => {
-  const root = '/p';
-  const entries = new Map(
+  // Resolved: on Windows, '/p' has no drive, and the paths below must name one file.
+  const root = path.resolve('/p');
+  const entries = new LibEntries(
     ['src/theme.css.ts', 'src/button/button.css.ts', 'src/plain.ts'].map((f) => [
       path.resolve(root, f),
       path.resolve(root, f),
@@ -395,9 +397,53 @@ describe('output checks', () => {
   });
 
   test('a style file reached through a symlinked directory: output where its entry names it', () => {
-    const entries = new Map([[path.resolve('/p/ext/x.css.ts'), path.resolve('/p/src/linked/x.css.ts')]]);
+    const entries = new LibEntries([[path.resolve('/p/ext/x.css.ts'), path.resolve('/p/src/linked/x.css.ts')]]);
     expect(outputPathOf(path.resolve('/p/ext/x.css.ts'), entries)).toBe(path.resolve('/p/src/linked/x.css.ts'));
     expect(outputPathOf(path.resolve('/p/src/y.css.ts'), entries)).toBe(path.resolve('/p/src/y.css.ts'));
+  });
+
+  // The entry map on Windows, through path.win32 on every OS: Rspack's resource path and
+  // the entry's realpath can differ in drive letter case and separators.
+  describe('the entry map on Windows', () => {
+    const win = path.win32;
+
+    test('a file is found whatever the case and separators of its path', () => {
+      const entries = new LibEntries([['D:\\p\\ext\\x.css.ts', 'D:\\p\\src\\linked\\x.css.ts']], win);
+      expect(outputPathOf('D:\\p\\ext\\x.css.ts', entries)).toBe('D:\\p\\src\\linked\\x.css.ts');
+      expect(outputPathOf('d:\\P\\Ext\\x.css.ts', entries)).toBe('D:\\p\\src\\linked\\x.css.ts');
+      expect(outputPathOf('D:/p/ext/x.css.ts', entries)).toBe('D:\\p\\src\\linked\\x.css.ts');
+      expect(outputPathOf('D:\\p\\src\\y.css.ts', entries)).toBe('D:\\p\\src\\y.css.ts');
+      expect(entries.size).toBe(1);
+      // One file: a second spelling replaces the first.
+      entries.set('d:/p/ext/x.css.ts', 'D:\\p\\src\\other\\x.css.ts');
+      expect(entries.size).toBe(1);
+      expect([...entries.values()]).toEqual(['D:\\p\\src\\other\\x.css.ts']);
+    });
+
+    test('a scope of another style file links to that file’s entry', () => {
+      const entries = new LibEntries(
+        [
+          ['C:/P/src/theme.css.ts', 'C:\\p\\src\\theme.css.ts'],
+          ['C:/p/src/button/button.css.ts', 'C:\\p\\src\\button\\button.css.ts'],
+        ],
+        win,
+      );
+      const ctx = {
+        file: 'C:\\p\\src\\button\\button.css.ts',
+        root: 'C:\\p',
+        packageName: 'kit',
+        rootDir: 'C:\\p\\src',
+        entries,
+      };
+      expect(linkedStyleFile({ filePath: 'src/theme.css.ts', packageName: 'kit' }, ctx)).toBe(
+        'C:\\p\\src\\theme.css.ts',
+      );
+      expect(linkedStyleFile({ filePath: 'src/Theme.css.ts', packageName: 'kit' }, ctx)).toBe(
+        'C:\\p\\src\\theme.css.ts',
+      );
+      expect(linkedStyleFile({ filePath: 'src/left-out.css.ts', packageName: 'kit' }, ctx)).toBe(undefined);
+      expect(linkedStyleFile({ filePath: 'src/theme.css.ts', packageName: 'other' }, ctx)).toBe(undefined);
+    });
   });
 });
 

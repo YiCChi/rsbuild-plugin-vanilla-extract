@@ -668,13 +668,14 @@ module.exports.pitch = function () {
     );
     fs.writeFileSync(
       path.join(dir, 'rslib.rename.mjs'),
-      `import { defineConfig } from '@rslib/core';
+      `import { fileURLToPath } from 'node:url';
+import { defineConfig } from '@rslib/core';
 import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
 const rename = {
   name: 'rename-css',
   setup(api) {
     api.modifyRspackConfig((config) => {
-      config.module.rules.unshift({ test: /\\.css$/, enforce: 'post', use: [{ loader: new URL('./rename-loader.cjs', import.meta.url).pathname }] });
+      config.module.rules.unshift({ test: /\\.css$/, enforce: 'post', use: [{ loader: fileURLToPath(new URL('./rename-loader.cjs', import.meta.url)) }] });
     });
   },
 };

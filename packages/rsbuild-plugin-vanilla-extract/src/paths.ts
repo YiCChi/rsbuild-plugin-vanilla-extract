@@ -5,12 +5,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export type PathApi = Pick<typeof path, 'sep' | 'relative' | 'isAbsolute'>;
+export type ResolveApi = Pick<typeof path, 'sep' | 'resolve'>;
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** `p` with `/` separators. File scopes and class name hashes use posix paths on every OS. */
 export const toPosix = (p: string, api: Pick<PathApi, 'sep'> = path): string =>
   api.sep === '\\' ? p.replace(/\\/g, '/') : p;
+
+/**
+ * `p` as a key of a map of files: resolved, and on Windows case-folded (drive letters and
+ * file names are case-insensitive there; `c:\x` and `C:/x` are one file). A map keyed by
+ * paths uses this on insert and on lookup alike.
+ */
+export function pathKey(p: string, api: ResolveApi = path): string {
+  const abs = api.resolve(p);
+  return api.sep === '\\' ? abs.toLowerCase() : abs;
+}
 
 /**
  * Posix path of `to` relative to `from`. Where none exists (Windows: another drive),
