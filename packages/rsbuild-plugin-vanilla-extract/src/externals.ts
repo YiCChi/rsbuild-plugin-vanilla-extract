@@ -104,18 +104,18 @@ const fencedMap = (map: Record<string, ExternalValue>): ExternalItem => ({
   byLayer: { [LAYER]: {}, default: map as ExternalItem },
 });
 
-/**
- * One function for a run of RegExp / function externals, with Rspack's semantics: a
- * RegExp that matches externalizes the request as is; a function's result (callback,
- * promise or, with one parameter, return value) ends the run unless it is undefined
- * (`false` too: Rspack then bundles the request). Nothing in the eval layer.
- */
 /** Rewrites what a function external returned (see `fenceExternals`). */
 export type ExternalResultMapper = (
   data: ExternalData,
   result: ExternalValue,
 ) => ExternalValue | Promise<ExternalValue>;
 
+/**
+ * One function for a run of RegExp / function externals, with Rspack's semantics: a
+ * RegExp that matches externalizes the request as is; a function's result (callback,
+ * promise or, with one parameter, return value) ends the run unless it is undefined
+ * (`false` too: Rspack then bundles the request). Nothing in the eval layer.
+ */
 export function joinedExternal(
   items: (RegExp | ExternalsFunction)[],
   mapResult?: ExternalResultMapper,
@@ -171,14 +171,12 @@ export function joinedExternal(
 }
 
 /**
- * `item` for every request except those issued from the eval layer, as one item.
- * Strings and request maps become native lookups; RegExps and functions a function;
- * an item with its own `byLayer` a `byLayer` function.
+ * An object item of `externals` for every request except those issued from the eval
+ * layer: a request map becomes a native lookup; an item with its own `byLayer` a
+ * `byLayer` function. (`fenceExternals` handles strings, RegExps and functions.)
  */
-export function fenceExternal(item: ExternalItem, mapResult?: ExternalResultMapper): ExternalItem {
-  if (typeof item === 'string') return fencedMap({ [item]: item });
+function fenceExternal(item: Exclude<ExternalItem, string | RegExp | ExternalsFunction>): ExternalItem {
   if (isRequestMap(item)) return fencedMap(item);
-  if (item instanceof RegExp || typeof item === 'function') return joinedExternal([item], mapResult);
   return { byLayer: (layer) => (layer === LAYER ? undefined : item) };
 }
 
@@ -218,7 +216,7 @@ export function fenceExternals(
       runHasFunction = true;
     } else {
       flush();
-      out.push(fenceExternal(item, mapResult));
+      out.push(fenceExternal(item));
     }
   }
   flush();
