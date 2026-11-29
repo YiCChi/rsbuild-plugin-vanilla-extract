@@ -209,7 +209,7 @@ export function styleFiles(root: string, spec: FixtureSpec, { all = false } = {}
 // Serializes what each style file exports: strings, plain data, and for functions
 // (recipes, sprinkles, map/normalize helpers) their own properties and the result
 // of calling them without arguments. Runs in the browser.
-const PROBE_RUNTIME = `
+export const PROBE_RUNTIME = `
 const ser = (v, seen) => {
   if (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return v;
   if (v === undefined) return { $undefined: true };

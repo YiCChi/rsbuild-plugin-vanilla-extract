@@ -48,7 +48,7 @@ Not used, and why:
 - `fixtures/next-16-app-pages-router`, `tests/e2e/fixtures-next-unified.playwright.ts`,
   `tests/e2e/css-deduplication.playwright.ts`: Next.js (out of scope, design §2).
 - `fixtures/react-library-example`: input of the Rollup plugin's library build tests; no
-  page, no snapshot. Library output (bundleless) is milestone M3.
+  page, no snapshot. Library output is checked with `themed` instead (see below).
 - `tests/compiler/fixtures/vite-config/plugin.css.ts` (see above).
 - `tests/vite-plugin/*`: behaviour of the Vite plugin.
 - `tests/{jsdom,recipes,sprinkles,types,walkObject}`: unit tests of the runtime packages,
@@ -141,6 +141,15 @@ For each fixture, in a production build (`rsbuild build`) and a development-mode
   official, pixelmatch (threshold 0.1); 0 differing pixels.
 - **assets**: every `url()` of ours that is not a data URI, and every exported asset URL,
   is a file of the output.
+
+**Rslib bundleless library** (`tests/bundleless.test.ts`, production only): `themed`, the
+fixture of the Rollup plugin's `preserveModules` tests, built as a bundleless library with
+Rslib 1.1.0 and this plugin (one `<name>_css.js` and one `<name>_css.css` per style file,
+design §6.1). Its style modules, imported in Node, export what the official plugin's and
+this plugin's bundle-mode probes export; its CSS files (raw) hold the official raw CSS's
+top-level nodes, each once and in the official order within every file; a plain Rsbuild
+app consuming the library (no vanilla-extract plugin) renders the same DOM, computed
+colors, rule count and screenshot (0 differing pixels) as the official app.
 
 Legend: ✅ identical, ≈ equivalent (same after the normalization above, `url("x")` and
 `url(x)` taken as equal), ⚠️ only the documented debug-name deviations (listed below,

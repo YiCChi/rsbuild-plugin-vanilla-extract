@@ -1,9 +1,19 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Rspack } from '@rsbuild/core';
 import { COLLECTOR, ENTRY, ENTRY_RE, REGISTRY, STORE } from './constants';
 import { cssHash, cssRequest } from './css-loader';
 import { cssStore } from './css-store';
 import { ASSET_RE, assetMarker, type Evaluated, evaluateStyleFile, fromHex } from './evaluate';
 import { addFileScope, declaredExportNames, detectSyntax } from './file-scope';
+import {
+  collidingFiles,
+  collisionCandidates,
+  libCssFile,
+  libCssImports,
+  outputPathOf,
+  relativeImport,
+} from './lib-css';
 import { relativePosix } from './paths';
 import { type StringMapper, serializeVanillaModule } from './serialize';
 import { getEnvironmentStore } from './store';
@@ -16,7 +26,12 @@ interface BaseOptions {
 }
 
 export type ScopedOptions = BaseOptions & { mode: 'scoped'; debug: boolean };
-export type MainOptions = BaseOptions & { mode: 'main'; outputCss: boolean };
+export type MainOptions = BaseOptions & {
+  mode: 'main';
+  outputCss: boolean;
+  /** Rslib bundleless output: a published file of its own. */
+  bundleless?: boolean;
+};
 export type LoaderOptions = (BaseOptions & { mode: 'runtime' | 'asset' }) | ScopedOptions | MainOptions;
 
 type Context = Rspack.LoaderContext<LoaderOptions>;
@@ -25,7 +40,16 @@ export default function loader(this: Context, source: string): void {
   const opts = this.getOptions();
   const callback = this.async();
   run(this, source, opts).then(
-    (code) => callback(null, code),
+    (code) => {
+      // Library output: source maps point at the style file itself (every generated line at
+      // its start), not at the generated module, which holds the plugin's requests and
+      // absolute paths. (With no mappings at all, Rspack emits no map for ESM output.)
+      if (opts.mode === 'main' && opts.bundleless && this.sourceMap) {
+        const mappings = Array.from({ length: code.split('\n').length }, () => 'AAAA').join(';');
+        const map = { version: 3, sources: [this.resourcePath], sourcesContent: [source], names: [], mappings };
+        callback(null, code, map as unknown as string);
+      } else callback(null, code);
+    },
     (err: Error) => callback(err),
   );
 }
@@ -124,13 +148,39 @@ async function main(ctx: Context, source: string, { key, root, packageName, outp
 
   // One import per file scope. The request names the CSS by hash; the CSS itself goes
   // to the compiler's CSS store, where the virtual CSS module reads it (css-loader.ts, design §7.2).
+  // Rslib bundleless output: imports of CSS files instead (lib-css.ts, design §6.1).
   const cssImports: string[] = [];
   if (outputCss) {
     const stored = cssStore(ctx._compiler);
-    for (const { fileScope, css } of scopes) {
-      const hash = cssHash(css);
-      stored.set(hash, css);
-      cssImports.push(`import ${JSON.stringify(cssRequest({ key, root, packageName, fileScope, file, hash }))};`);
+    const { lib } = evaluated;
+    if (lib) {
+      // A file created later must rebuild this module (persistent cache too).
+      for (const f of collisionCandidates(file)) if (!fs.existsSync(f)) ctx.addMissingDependency(f);
+      const colliding = collidingFiles(file);
+      if (colliding.length) {
+        throw new Error(
+          `[vanilla-extract] ${relativePosix(root, file)} becomes ${path.basename(libCssFile(file)).replace(/\.css$/, '.{js,css}')} in the library output, and so would ${colliding.map((f) => relativePosix(root, f)).join(', ')}. Rename one of them.`,
+        );
+      }
+      // Imports are relative to where the output goes (a symlinked entry's own path).
+      const dir = path.dirname(outputPathOf(file, lib.entries));
+      for (const { cssFile, emit } of libCssImports(scopes, lib)) {
+        cssImports.push(`import ${JSON.stringify(relativeImport(dir, cssFile))};`);
+        if (!emit) continue;
+        // A CSS file this style file emits, through Rsbuild's CSS pipeline.
+        const hash = cssHash(emit.css);
+        stored.set(hash, emit.css);
+        const out = relativePosix(lib.rootDir, cssFile);
+        const fileScope = emit.fileScope;
+        const request = cssRequest({ key, root, packageName, fileScope, file, hash, resource: file, out });
+        cssImports.push(`import ${JSON.stringify(request)};`);
+      }
+    } else {
+      for (const { fileScope, css } of scopes) {
+        const hash = cssHash(css);
+        stored.set(hash, css);
+        cssImports.push(`import ${JSON.stringify(cssRequest({ key, root, packageName, fileScope, file, hash }))};`);
+      }
     }
   }
   const assetImports = new Map<string, string>();

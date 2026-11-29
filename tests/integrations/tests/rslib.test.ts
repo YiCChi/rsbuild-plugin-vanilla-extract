@@ -1,6 +1,5 @@
 // Rslib: a component library built with the plugin (bundle mode), then consumed by an
-// Rsbuild app that does not use the plugin. Bundleless mode (milestone M3) is recorded
-// as it behaves today.
+// Rsbuild app that does not use the plugin. Bundleless mode: rslib-bundleless.test.ts.
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -129,38 +128,4 @@ test('persistent cache: target node, then web, then node again (warm cache each 
     expect(fs.existsSync(path.join(dir, 'dist/index.css'))).toBe(target === 'web');
   }
   expect(fs.existsSync(path.join(dir, 'node_modules/.cache'))).toBe(true);
-});
-
-// Milestone M3 is the target there: one `.css.js` plus one CSS file per style file, as
-// @vanilla-extract/rollup-plugin outputs. This test records what Rslib does today.
-test('bundleless mode today: builds; a .css.js per style file, CSS in <file>.css.css, one extra chunk', async () => {
-  const dir = makeFixture('rslib-lib', { packages: LIB_PACKAGES });
-  fs.writeFileSync(
-    path.join(dir, 'rslib.config.mjs'),
-    `import { defineConfig } from '@rslib/core';
-import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
-export default defineConfig({
-  lib: [{ format: 'esm', bundle: false, dts: false }],
-  source: { entry: { index: ['./src/**'] } },
-  output: { target: 'web', minify: false },
-  plugins: [pluginVanillaExtract()],
-});
-`,
-  );
-  const r = await run(BIN.rslib(), ['build'], dir);
-  expect(r.ok).toBe(true);
-  const files = list(path.join(dir, 'dist'), '');
-  console.log(`[rslib bundleless] ${files.join(', ')}`);
-  expect(files).toEqual(
-    expect.arrayContaining(['index.js', 'button.css.js', 'theme.css.js', 'button.css.css', 'theme.css.css']),
-  );
-  expect(read(dir, 'dist/button.css.js')).toMatch(/defaultClassName":"\w+"/);
-  expect(read(dir, 'dist/button.css.js')).toContain('import "./button.css.css";');
-  expect(read(dir, 'dist/theme.css.js')).toMatch(/var themeClass = "\w+"/);
-  // The theme scope's CSS, imported by both style files, goes through an extra chunk
-  // with a generated name (e.g. `j.js`, importing ./theme.css.css), not theme.css.js.
-  const chunks = files.filter((f) => f.endsWith('.js') && !['index.js', 'button.css.js', 'theme.css.js'].includes(f));
-  expect(chunks).toHaveLength(1);
-  expect(read(dir, 'dist', chunks[0] as string)).toContain('import "./theme.css.css";');
-  expect(read(dir, 'dist/theme.css.css')).toMatch(/--\w+: #ff69b4/);
 });

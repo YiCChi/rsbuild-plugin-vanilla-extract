@@ -17,6 +17,7 @@ export const REGISTRY: string = resolveHere('./runtime/registry.js');
 export const COLLECTOR: string = resolveHere('./runtime/collector.js');
 export const LOADER: string = resolveHere('./loader.js');
 export const CSS_LOADER: string = resolveHere('./css-loader.js');
+export const LIB_CSS_LOADER: string = resolveHere('./lib-css.js');
 // Rule conditions and comparisons against paths Rspack reports. A string condition is
 // a case-sensitive prefix test; these compare the way the file system does, so that
 // on Windows a drive letter or directory in another case, or `/` for `\`, still

@@ -65,6 +65,15 @@ describe('virtual CSS request', () => {
     expect(parseCssQuery(query).fileScope).toEqual({ filePath: 'src/a!b?c&d.css.ts', packageName: 'x' });
   });
 
+  test('a resource override (bundleless: each style file its own modules): scope in the query', () => {
+    const r = parts(
+      cssRequest({ ...base, fileScope: { filePath: 'src/button.css.ts', packageName: 'app' }, resource: file }),
+    );
+    expect(r.match).toBe(path.join(root, 'src/button.css.ts.vanilla.css'));
+    expect(r.resource).toBe(file);
+    expect(parseCssQuery(r.query).fileScope).toEqual({ filePath: 'src/button.css.ts', packageName: 'app' });
+  });
+
   test('a query without environment key or hash is rejected', () => {
     expect(() => parseCssQuery('?hash=a')).toThrow(/malformed virtual CSS request/);
     expect(() => parseCssQuery('?key=a')).toThrow(/malformed virtual CSS request/);
@@ -111,12 +120,12 @@ describe('virtual CSS loader', () => {
     exportsNs: {},
   });
 
-  const call = (hash: string, result: EvalResult, compiler: object = {}) => {
+  const call = (hash: string, result: EvalResult, compiler: object = {}, extraQuery = '', k = key) => {
     const warnings: Error[] = [];
     let cacheable = true;
     let imports = 0;
     const ctx = {
-      query: `?key=${key}&hash=${hash}`,
+      query: `?key=${k}&hash=${hash}${extraQuery}`,
       resourcePath: file,
       _compiler: compiler,
       importModule: async () => {

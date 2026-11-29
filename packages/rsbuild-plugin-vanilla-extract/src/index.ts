@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import hash from '@emotion/hash';
 import type { RsbuildPlugin, Rspack } from '@rsbuild/core';
-import { CSS_TS, JS, LAYER, LOADER, PLUGIN_NAME, RUNTIME_DIR_RE, VIRTUAL_CSS } from './constants';
+import { CSS_TS, JS, LAYER, LIB_CSS_LOADER, LOADER, PLUGIN_NAME, RUNTIME_DIR_RE, VIRTUAL_CSS } from './constants';
+import { guardCssModules } from './css-modules';
 import { cssStorePlugin } from './css-store';
 import {
   builtinRequests,
@@ -13,6 +14,17 @@ import {
   vanillaCssRequests,
 } from './externals';
 import { layerGuardPlugin } from './layer-guard';
+import {
+  type LibCssLoaderOptions,
+  libCssExternal,
+  libCssRootDir,
+  libExternalResult,
+  libJsName,
+  libOutputPlugin,
+  RSLIB_ASSET_PLUGIN,
+  RSLIB_DTS_PLUGIN,
+  RSLIB_LIB_CSS_PLUGIN,
+} from './lib-css';
 import type { LoaderOptions } from './loader';
 import { environmentStores, resolveVanillaExtract } from './store';
 import type { IdentifierOption } from './types';
@@ -71,11 +83,23 @@ function ownRules(): WeakSet<object> {
   return g[OWN_RULES];
 }
 
-// The key ends up in generated code, so it must be the same on every run (persistent
-// cache). It includes the identifiers so that two Rsbuild instances on the same root
-// and environment name with different settings do not share a store entry.
-const storeKey = (root: string, environment: string, identifiers: IdentifierOption): string =>
-  hash(`${root}\0${environment}\0${serializeOptions(identifiers)}`);
+// The key ends up in generated code and module identifiers, so it must be the same on every
+// run (persistent cache) and must not depend on where the project is: published library
+// output would differ between checkouts (module ids are hashes of identifiers). It is the
+// package, environment and identifiers; a second root with the same ones in this process
+// (two copies of a project built side by side) gets a key that includes its path.
+const KEY_ROOTS = Symbol.for('rsbuild-plugin-vanilla-extract.key-roots');
+type GlobalWithKeys = typeof globalThis & { [KEY_ROOTS]?: Map<string, string> };
+function storeKey(root: string, packageName: string, environment: string, identifiers: IdentifierOption): string {
+  const g = globalThis as GlobalWithKeys;
+  g[KEY_ROOTS] ??= new Map();
+  const options = serializeOptions(identifiers);
+  const key = hash(`${packageName}\0${environment}\0${options}`);
+  const owner = g[KEY_ROOTS].get(key);
+  if (owner !== undefined && owner !== root) return hash(`${root}\0${environment}\0${options}`);
+  g[KEY_ROOTS].set(key, root);
+  return key;
+}
 
 export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}): RsbuildPlugin {
   return {
@@ -96,22 +120,28 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
       const identifiersFor = (isProd: boolean): IdentifierOption => options.identifiers ?? (isProd ? 'short' : 'debug');
       // Store key of each environment this instance serves.
       const keys = new Map<string, string>();
+      // Environments that are Rslib bundleless builds.
+      const bundlelessEnvs = new Set<string>();
 
       // The persistent cache does not track plugin code and options (review: buildCache),
       // and Rsbuild's cache version does not include the target. Rspack 2.3.4 panics when
       // it restores a cache written with more module rules than the current config has
       // ("index out of bounds"), which a target switch through an environment variable
       // (same config file) did: the plugin's rules differ per target.
-      api.modifyEnvironmentConfig((config) => {
+      // Rslib's bundleless mode adds a rule too (lib-css.ts); Rslib registers its CSS plugin
+      // for bundleless environments only.
+      api.modifyEnvironmentConfig((config, { name }) => {
         const bc = config.performance.buildCache;
         if (!bc) return;
-        const { target, emitCss } = config.output;
+        const { target, emitCss, injectStyles } = config.output;
         const digest = [
           `rsbuild-plugin-vanilla-extract@${__PLUGIN_VERSION__}`,
           `@vanilla-extract/css@${veVersion}`,
           serializeOptions(options),
           `target=${target}`,
           `emitCss=${String(emitCss)}`,
+          `injectStyles=${String(injectStyles)}`,
+          `bundleless=${String(api.isPluginExists(RSLIB_LIB_CSS_PLUGIN, { environment: name }))}`,
         ];
         const base = bc === true ? {} : bc;
         config.performance.buildCache = { ...base, cacheDigest: [...(base.cacheDigest ?? []), ...digest] };
@@ -127,15 +157,37 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
           );
         }
         const identifiers = identifiersFor(isProd);
-        const key = storeKey(root, environment.name, identifiers);
+        const key = storeKey(root, packageName, environment.name, identifiers);
         keys.set(environment.name, key);
-        store[key] = { identifiers, root, packageName, require: veRequire };
-        config.plugins ??= [];
-        config.plugins.push(cssStorePlugin(environment.name), layerGuardPlugin());
         // Same rule as Rsbuild's CSS pipeline (`emitCss ?? target === 'web'`): no CSS for
         // node / web-worker targets unless output.emitCss says so.
         const { target, emitCss } = environment.config.output;
         const outputCss = emitCss ?? target === 'web';
+        // Rslib bundleless output (lib-css.ts): `<name>_css.js`, and with CSS, one CSS file
+        // per file scope.
+        const bundleless = api.isPluginExists(RSLIB_LIB_CSS_PLUGIN, { environment: environment.name });
+        const rootDir = bundleless && outputCss ? libCssRootDir(config.module?.rules) : undefined;
+        if (bundleless) {
+          bundlelessEnvs.add(environment.name);
+          if (outputCss && !environment.config.output.injectStyles && rootDir === undefined) {
+            api.logger.warn(
+              `[vanilla-extract] environment "${environment.name}" is an Rslib bundleless build, but its CSS rules have no Rslib libCssExtractLoader: style files keep the bundle-mode layout (CSS of shared style files in generated chunks).`,
+            );
+          }
+        }
+        store[key] = {
+          identifiers,
+          root,
+          packageName,
+          require: veRequire,
+          ...(rootDir === undefined ? {} : { lib: { rootDir } }),
+        };
+        config.plugins ??= [];
+        config.plugins.push(cssStorePlugin(environment.name), layerGuardPlugin());
+        if (bundleless) {
+          const dtsShims = api.isPluginExists(RSLIB_DTS_PLUGIN, { environment: environment.name });
+          config.plugins.push(libOutputPlugin({ dtsShims }));
+        }
         const use = <M extends LoaderMode>(
           mode: M,
           extra: Omit<Extract<LoaderOptions, { mode: M }>, 'mode' | 'key' | 'root' | 'packageName'>,
@@ -155,7 +207,7 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
             oneOf: [
               { issuerLayer: LAYER, use: use('scoped', { debug: identifiers === 'debug' }) },
               // Style files are side effects by nature (globalStyle-only files).
-              { sideEffects: true, use: use('main', { outputCss }) },
+              { sideEffects: true, use: use('main', { outputCss, bundleless }) },
             ],
           },
           // A clean module pipeline for the eval layer: no react-refresh, no client
@@ -184,9 +236,18 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
             ],
           },
         ];
+        // Rslib (lib-css.ts): ahead of the CSS extraction loader on the virtual CSS modules.
+        if (
+          outputCss &&
+          (rootDir !== undefined || api.isPluginExists(RSLIB_ASSET_PLUGIN, { environment: environment.name }))
+        ) {
+          const libOptions: LibCssLoaderOptions = rootDir === undefined ? {} : { rootDir, root };
+          rules.push({ test: VIRTUAL_CSS, enforce: 'post', use: [{ loader: LIB_CSS_LOADER, options: libOptions }] });
+        }
         for (const r of rules) ownRules().add(r);
         config.module ??= {};
         config.module.rules ??= [];
+        guardCssModules(config.module.rules);
         config.module.rules.unshift(...rules);
       });
 
@@ -200,9 +261,27 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
           for (const config of bundlerConfigs) {
             const key = config.name === undefined ? undefined : keys.get(config.name);
             if (!key) continue;
-            config.externals = layerExternals(ownExternals(key, ownRequests), config.externals);
+            config.externals = bundlelessEnvs.has(config.name as string)
+              ? layerExternals(
+                  ownExternals(key, ownRequests),
+                  [libCssExternal, ...([] as Rspack.ExternalItem[]).concat(config.externals ?? [])],
+                  libExternalResult,
+                )
+              : layerExternals(ownExternals(key, ownRequests), config.externals);
             for (const plugin of config.plugins ?? []) {
               if (isExternalsPlugin(plugin)) plugin.externals = fenceExternals(plugin.externals);
+            }
+            // Bundleless: `<name>.css.js` would be compiled again by any vanilla-extract
+            // integration of a consumer. On the final config, after `tools.rspack`.
+            if (bundlelessEnvs.has(config.name as string)) {
+              config.output ??= {};
+              const filename = config.output.filename;
+              config.output.filename = (pathData, assetInfo) => {
+                const template =
+                  typeof filename === 'function' ? filename(pathData, assetInfo) : (filename ?? '[name].js');
+                const name = pathData.chunk?.name;
+                return name && libJsName(name) !== name ? template.replaceAll('[name]', libJsName(name)) : template;
+              };
             }
           }
         },
