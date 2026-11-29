@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # engines (plugin, and Rsbuild 2.3.5 itself): ^20.19.0 || >=22.12.0.
+        # The floor of each range, plus the latest LTS.
+        node: ["20.19.0", "22.12.0", "lts/*"]
+    steps:
+      - uses: actions/checkout@v4
+
+      # Version from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # Chromium for the browser HMR tests (tests/e2e/tests/hmr.test.ts). With CI set,
+      # those tests fail instead of skipping when the browser cannot start. Browsers are
+      # cached per Playwright version; the system libraries are installed every time.
+      - id: playwright
+        run: echo "version=$(pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
+      - if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install --with-deps chromium
+      - if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install-deps chromium
+
+      # Builds the plugin first (scripts/ensure-plugin-dist.mjs): the website type-checks
+      # against dist/index.d.ts.
+      - run: pnpm lint
+
+      # The unit tests, tests/conformance, tests/e2e, tests/integrations (Rslib, Rstest,
+      # Rspress, storybook-rsbuild, Modern.js, the docs' snippets and migration example)
+      # against the dist/ built by `pnpm lint` (each suite rebuilds it only when stale), and
+      # the docs site's tests (builds the site, checks links and translations).
+      - run: pnpm test
+
+      # The published tarball: exports, files and types resolve (publint, strict).
+      - run: pnpm lint:package
+
+  windows:
+    name: Windows (Node lts/*)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: pnpm
+
+      # Fixtures go to the runner's temp directory, on the drive of the checkout (D:): the
+      # default TEMP is on C: (an 8.3 path), and a fixture on another drive than the
+      # packages it links to gives cross-drive relative paths. (The runner context is not
+      # available in job-level env.)
+      - run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - run: pnpm install --frozen-lockfile
+
+      # Chromium for the browser tests. No system libraries to install on Windows.
+      - id: playwright
+        run: echo "version=$(pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
+      - if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install chromium
+
+      # Builds the plugin first, as in the Linux job.
+      - run: pnpm lint
+
+      # One step per suite, so that a failure names the suite. Each suite rebuilds dist/
+      # only when stale; the website's builds the site itself.
+      - run: pnpm --filter rsbuild-plugin-vanilla-extract test
+      - run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e test
+      - run: pnpm --filter @rsbuild-plugin-vanilla-extract/integrations test
+      - run: pnpm --filter @rsbuild-plugin-vanilla-extract/conformance test
+      - run: pnpm --filter @rsbuild-plugin-vanilla-extract/website test

@@ -1,0 +1,12 @@
+{
+  "name": "@fixtures/themed",
+  "version": "0.0.31",
+  "main": "src/index.ts",
+  "sideEffects": true,
+  "author": "SEEK",
+  "private": true,
+  "dependencies": {
+    "@vanilla-extract/css": "workspace:^",
+    "@vanilla-extract/dynamic": "workspace:^"
+  }
+}

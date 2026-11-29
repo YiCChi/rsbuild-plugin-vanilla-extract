@@ -1,0 +1,39 @@
+---
+title: Storybook
+description: 通过 storybook-rsbuild 在 Storybook 中使用 vanilla-extract。
+---
+
+# Storybook
+
+[storybook-rsbuild](https://storybook.rsbuild.rs)（`storybook-builder-rsbuild`，以及基于它的
+`storybook-react-rsbuild` 等框架包）会加载项目的 `rsbuild.config.*`，所以在那里注册插件就够了。
+测试版本 storybook-react-rsbuild 3.6.4 和 Storybook 10.6.9，覆盖 `storybook build` 和 `storybook dev`，
+使用默认的 `react-docgen`。
+
+```ts title="rsbuild.config.ts" fixture="storybook/rsbuild.config.ts"
+import { defineConfig } from '@rsbuild/core';
+import { pluginReact } from '@rsbuild/plugin-react';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+export default defineConfig({
+  plugins: [pluginReact(), pluginVanillaExtract()],
+});
+```
+
+没有这个文件时，在 `.storybook/main.ts` 里加上插件：
+
+```ts title=".storybook/main.ts" fixture="storybook/.storybook/main.ts"
+import { mergeRsbuildConfig } from '@rsbuild/core';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+import type { StorybookConfig } from 'storybook-react-rsbuild';
+
+const config: StorybookConfig = {
+  stories: ['../src/**/*.stories.tsx'],
+  framework: 'storybook-react-rsbuild',
+  rsbuildFinal: (config) => mergeRsbuildConfig(config, { plugins: [pluginVanillaExtract()] }),
+};
+
+export default config;
+```
+
+两种方式选一种：两处都注册会报错（"registered more than once"）。

@@ -1,0 +1,169 @@
+---
+title: How it works
+description: The evaluation layer, debug names from exports, virtual CSS modules, caching and HMR of rsbuild-plugin-vanilla-extract.
+---
+
+import { Pipeline } from '../../../components/Pipeline';
+
+# How it works
+
+A vanilla-extract style file is a program: it runs at build time, registers CSS through
+`style()`, `createTheme()` and friends, and exports class names. A bundler integration has to
+compile it with its imports, run it, collect the CSS, and replace the module with its exports
+plus the CSS. This page describes how this plugin does each step. You do not need it to use
+the plugin; it explains the behavior described in [Differences](/guide/differences) and
+[Troubleshooting](/guide/troubleshooting).
+
+## Overview {#overview}
+
+<Pipeline />
+
+(The diagram is a React component of this site, styled with `.css.ts` files that this plugin
+compiles.)
+
+## Evaluation in a layer of the same compilation {#layer}
+
+Rspack gives loaders `this.importModule(request, { layer })`: it builds a module and its
+imports in the current compilation and executes them, and every execution gets a module cache
+of its own. The plugin's main loader calls it for each style file with a fixed entry of its own,
+`<plugin>/runtime/entry.js?ve-entry&file=<style file>`, in a layer named `vanilla-extract`.
+
+The entry imports three things in order, and ES module evaluation order guarantees that they
+run in that order:
+
+1. `entry.js?ve-setup`: sets vanilla-extract's adapter to a collector, so that every
+   `style()` call registers its CSS there;
+2. the style file and the modules it imports (other style files, tokens, packages);
+3. `entry.js?ve-teardown`: removes the adapter.
+
+Because the entry is the plugin's file and not the style file with a query, editing a style
+file never makes the entry look changed, and a file reached twice through a cycle is one module
+evaluated once.
+
+Each style file in the layer gets `setFileScope(...)` prepended. The file scope is the path
+relative to the project root plus a package name: that of the closest `package.json` with a
+`name` at or above the root. The official plugins set the same file scope, which is why
+production class names are the same.
+
+### A clean module pipeline {#fence}
+
+Inside the layer, only the plugin's own rules apply:
+
+- TypeScript and JavaScript: `builtin:swc-loader` with a minimal configuration;
+- JSON: as JSON;
+- anything else (images, fonts, SVG): a placeholder string, see [assets](#assets).
+
+Rules of Rsbuild, of other plugins and your own (`tools.rspack`), including those plugins
+insert from their `apply()` such as React Refresh's, are wrapped once the compiler exists so
+that they do not match modules of the layer. Your code is never compiled with a
+development-only transform in the layer, and no loader of yours runs on style files' imports.
+`resolve.alias`, tsconfig paths, `source.define` and file watching do apply: they are features
+of the compilation, not of rules.
+
+### Externals {#externals}
+
+The layer externalizes `@vanilla-extract/css` (and its subpaths) and Node built-in modules,
+resolved from the project root, so that the adapter the runtime sets and the one `style()` uses
+are the same instance, plus the packages of the [`externals`](/guide/options#externals) option.
+Node's `require` loads them when the style file runs. Everything else a style file imports,
+including `@vanilla-extract/recipes`, `@vanilla-extract/sprinkles` and packages in
+`node_modules`, is bundled into the layer: it is watched, aliased and gets the file scope of its
+own files.
+
+Externals of your configuration (`output.externals`, `tools.rspack`, Rslib's autoExternal,
+Rstest's `node_modules` externals, `new rspack.ExternalsPlugin(...)` in the plugins) apply to
+the output only, never inside the layer. The exception: externals a plugin adds from its own
+`apply()`, after the configuration is final, are not seen and apply inside the layer too.
+
+## Debug names from exports {#debug-names}
+
+In development, vanilla-extract identifiers look like `<file>_<debug id>__<hash><counter>`. The
+official plugins get the debug id by running a Babel transform that passes each variable name
+to `style()`. This plugin has no parser. Instead:
+
+1. In the layer, each style file registers its exports after it has run (development only).
+2. The hash part of an identifier tells which file scope created it, so the main loader can
+   map every identifier to an export of the file that defined it: a string export takes the
+   export name (`root`), an object takes the path (`tone_info`), a recipe names its base class
+   and its variants (`button`, `button_size_sm`).
+3. The renaming applies to vanilla-extract's structured CSS (selectors, values, keys) and to
+   the exported values, before `transformCss` turns the CSS into text. CSS and JS cannot
+   disagree.
+
+The mapping depends only on the file's own exports, so the same file gives the same CSS from
+every importer and in every environment. A value no export holds (a local
+`const internal = style(...)`) keeps the file name only (`button__<hash>`). The full list of
+differences with the official plugins is on the [Differences](/guide/differences#debug-names)
+page. Production (`'short'`) does no renaming at all.
+
+## Virtual CSS modules {#virtual-css}
+
+The main loader replaces a style file with its exports (class names, recipe functions,
+theme contracts, serialized as JavaScript) and one import per file scope that has CSS:
+
+```
+<scope file>.vanilla.css!=!<plugin>/css-loader.js?key=<environment>&hash=<CSS hash>!<scope file>
+```
+
+- `!=!` gives the module a name ending in `.vanilla.css`, so Rsbuild's CSS rule matches it:
+  Lightning CSS, CSS extraction, minification and HMR treat it as any `.css` file.
+- The resource is the source file of the file scope. Every style file that imports
+  `theme.css.ts` generates the same request, so the theme's CSS is one module, emitted once;
+  `splitChunks` cache groups and `url()` resolution see your file, not a plugin file.
+- The request names the CSS by a 96-bit content hash. The CSS text itself stays in an
+  in-memory CSS store, written by the main loader before it returns and read back by the
+  virtual module's loader. Each compiler has one store, pruned after each successful compilation to the entries that
+  compilation uses, so a long dev session holds one CSS text per file scope.
+
+The official plugins put the whole CSS (base64) in the request instead. Development builds
+name modules after their request, so the CSS is then repeated in every reference to it. During
+development of this plugin, a version that did the same was measured on a design-system fixture
+of 7 style files: development JS went from 115.4 kB to 79.2 kB with the hash.
+
+### Assets {#assets}
+
+In the layer, `import logo from './logo.svg'` gives a placeholder string. The main loader turns a
+placeholder in CSS into a relative `url()` to the asset's source file, which css-loader resolves
+and emits like any other `url()` (inlined under `output.dataUriLimit`, a file above it). A
+placeholder in an export becomes a real `import` of the asset in the generated module, handled by
+Rsbuild's asset rules. This is why `tools.cssLoader.url: false` is not needed (and must not be
+set: the plugin warns when it is, see [Troubleshooting](/guide/troubleshooting#css-loader-url)).
+
+## Caching {#caching}
+
+- **Memory cache (dev, watch).** The style module depends on every module of its evaluation;
+  Rspack rebuilds it when one of them changes. Its virtual CSS request changes only when the
+  CSS changes.
+- **Persistent cache (`performance.buildCache`).** The plugin adds to the cache digest its own
+  version, the `@vanilla-extract/css` version, its options (functions by their source), the
+  environment's target, `output.emitCss`, `output.injectStyles` and whether it is an Rslib
+  bundleless build. If a new process restores a style module from the cache while its virtual
+  CSS module has to rebuild, that module evaluates the style file again instead of reading
+  the in-memory CSS store (empty in a new process). A cached virtual module is reused only for the CSS its hash names.
+
+## HMR {#hmr}
+
+A change to a style file's CSS changes the hash in its virtual CSS request, so the generated
+module changes too and the update goes through JavaScript HMR: React Fast Refresh handles it;
+plain DOM code needs `import.meta.webpackHot.accept()` in the importing module, or the page
+reloads. The browser tests of this repository cover both, with and without a `splitChunks`
+vendors group: the workaround Rsbuild documents for the webpack plugin is not needed.
+
+Since the request changes, every style edit replaces the virtual CSS module instead of
+updating it. With Rspack 2.3.4 this reloads every stylesheet of the page once per edit, and two
+updates within 50 ms can fail into a full reload; see
+[Troubleshooting](/guide/troubleshooting#hmr-race).
+
+## Environments and SSR {#environments}
+
+Each Rsbuild environment has its own compiler and its own evaluation. An environment emits CSS
+when Rsbuild's CSS pipeline does: `output.emitCss`, which defaults to `true` for
+`target: 'web'` and `false` for `node` and `web-worker`. Other environments get the exports
+without CSS imports. Identifiers are deterministic, so a node (SSR) bundle and the web bundle
+export the same class names.
+
+## Side effects {#side-effects}
+
+Style files are marked as side effects in the main compilation, like their virtual CSS modules.
+A file that holds only `globalStyle()` calls keeps its CSS even in a package that declares
+`"sideEffects": false`.

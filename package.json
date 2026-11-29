@@ -1,0 +1,22 @@
+{
+  "name": "rsbuild-plugin-vanilla-extract-monorepo",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "pnpm -r run build",
+    "test": "pnpm -r --workspace-concurrency=1 run test",
+    "test:conformance": "pnpm --filter @rsbuild-plugin-vanilla-extract/conformance test",
+    "lint": "biome check . && node scripts/ensure-plugin-dist.mjs && pnpm -r run typecheck",
+    "lint:package": "rm -rf .pack && pnpm --filter rsbuild-plugin-vanilla-extract pack --pack-destination .pack && publint run --strict .pack/*.tgz",
+    "format": "biome format --write ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "publint": "^0.3.25"
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "packageManager": "pnpm@12.21.0"
+}

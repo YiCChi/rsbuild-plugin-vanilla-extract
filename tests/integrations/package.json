@@ -1,0 +1,38 @@
+{
+  "name": "@rsbuild-plugin-vanilla-extract/integrations",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node ../../scripts/ensure-plugin-dist.mjs && rstest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@modern-js/app-tools": "3.13.0",
+    "@modern-js/runtime": "3.13.0",
+    "@rsbuild/core": "2.3.5",
+    "@rsbuild/plugin-react": "2.1.1",
+    "@rslib/core": "1.1.0",
+    "@rspress/core": "2.1.5",
+    "@rstest/core": "0.12.6",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@vanilla-extract/css": "1.21.3",
+    "@vanilla-extract/recipes": "0.5.7",
+    "@vanilla-extract/vite-plugin": "5.2.6",
+    "@vanilla-extract/webpack-plugin": "2.3.27",
+    "css-loader": "7.1.5",
+    "happy-dom": "20.14.6",
+    "jsdom": "28.1.0",
+    "mini-css-extract-plugin": "2.10.2",
+    "playwright": "catalog:",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "rsbuild-plugin-vanilla-extract": "workspace:*",
+    "storybook": "10.6.9",
+    "storybook-react-rsbuild": "3.6.4",
+    "typescript": "^6.0.3",
+    "vite": "8.4.0",
+    "webpack": "5.113.0"
+  }
+}

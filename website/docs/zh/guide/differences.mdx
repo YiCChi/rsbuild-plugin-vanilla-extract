@@ -1,0 +1,119 @@
+---
+title: 与官方插件的差异
+description: rsbuild-plugin-vanilla-extract 与 Rsbuild 上的 @vanilla-extract/webpack-plugin 有哪些不同，按类别说明，并附上生成的一致性测试结果。
+---
+
+import Deviations from '../../_conformance-deviations.md';
+import Results from '../../_conformance-results.md';
+
+# 与官方插件的差异
+
+本页把本插件和按 [Rsbuild 指南](https://rsbuild.rs/guide/styling/css-in-js)注册在 Rsbuild 2.3.5 上的
+`@vanilla-extract/webpack-plugin` 2.3.27 做对比。对比不是读代码得出的：仓库的一致性测试用两个插件分别构建
+vanilla-extract 自己的测试 fixture（上游提交 `995d1e8` 的 9 个 e2e fixture 和 10 个 compiler fixture）
+以及本仓库的 5 个 fixture，对比导出值、渲染出的 DOM、CSS、生产环境 JavaScript 和截图。
+[页尾的表格](#conformance)由这套测试生成。
+
+概括来说：**生产环境产物一致**，只有[副作用](#side-effects)和[导出的资源文件](#assets)两处有意为之的差异。
+**开发环境类名**在部分值的 debug 名上不同。另外，有几种用 webpack 插件构建失败的情况，用本插件可以构建。
+
+## debug 类名 {#debug-names}
+
+官方插件跑一次 Babel 转换，把每个变量名作为 debug id 传给 vanilla-extract。本插件在样式文件执行之后，
+按持有标识符的导出名命名（见[工作原理](/guide/how-it-works#debug-names)）。大多数导出值的结果相同。
+差异分为四类，即下文生成列表中的规则名：
+
+- **`not-exported`**：没有导出持有这个值，也就没有名字可用。标识符只保留文件名（`card__…`），
+  或 vanilla-extract 自己给的 id（recipe 变体：`card_size_sm__…`）。局部变量、`export default`、
+  组合内部嵌套的 `style()` 调用、局部的 `createVar()` 和 `layer()` 都属于这一类。
+- **`escaped-key`**：`styleVariants` 的 key 里 `[A-Za-z0-9_-]` 以外的字符换成 `_`（`card_width_1_2__…`），
+  而不是转义（`card_width_1\/2__…`）。
+- **`named-by-export`**：导出持有一个 vanilla-extract 创建时没有 id 的值（没有 `base` 的 recipe、
+  `sprinkles({...})`、CommonJS 的 `exports.x = style(...)`）。本插件按导出名命名（`card_button__…`）；
+  Babel 只命名声明。
+- **`array-index`**：导出数组里的值，名字里带上下标（`card_list_0__…`）。
+
+| 写法 | 官方 | 本插件 |
+| --- | --- | --- |
+| `export const root = style(...)` | `card_root__…` | `card_root__…` |
+| `export const tone = styleVariants({ info })` | `card_tone_info__…` | `card_tone_info__…` |
+| `styleVariants({ '1/2': …, '0.5': … })` | `card_width_1\/2__…`（转义） | `card_width_1_2__…`、`card_width_0_5__…` |
+| `export const [themeClass, vars] = createTheme(...)` | `theme_themeClass__…` | 相同；合约变量（`--color-brand__…`）保留 |
+| `export const accent = createVar()` | `--accent__…` | `--accent__…` |
+| `recipe` 基础类 / 变体 / 复合变体 | `card_card__…` / `…_size_sm__…` / `…_compound_0__…` | 相同 |
+| `style({}, 'custom')` | `card_custom__…` | `card_custom__…`（显式 id 保留） |
+| `const root = style(...); export { root as alias }` | `card_root__…` | `card_root__…` |
+| `const d = style(...); export { d as default }` | `card_d__…` | `card_d__…` |
+| `const internal = style(...)`（未导出） | `card_internal__…` | `card__…` |
+| `export default style(...)` | `card_default__…` | `card__…` |
+| `export const list = [style(...)]` | `card_list__…` | `card_list_0__…` |
+| `const color = createVar()`（未导出） | `--color__…` | `--…`（没有名字） |
+| `export const a = style([style(...), ...])` 里嵌套的调用 | `card_a__…` | `card__…` |
+| `export const reset = layer({ parent: 'lib' })` | `lib.card_reset__…` | `lib.card__…` |
+| `const local = recipe(...)`（未导出）的变体 | `card_local_size_sm__…` | `card_size_sm__…` |
+| `recipe({ variants: { tone: { calm } } })`，`calm` 是局部的类或主题 | `card_calm__…` | `card__…` |
+| `export const button = recipe({ variants })`（没有 `base`） | `card__…` | `card_button__…` |
+| 在选择器里使用的 `export const box = sprinkles({ ... })` | `card__…` | `card_box__…` |
+
+这些名字是给 devtools 里阅读用的。生产构建（`identifiers: 'short'`）和自定义 `identifiers` 函数不受影响。
+如果你的测试或代码匹配开发环境类名，请按导出名来匹配。
+
+## 带模板占位符的路径 {#template-paths}
+
+位于 `[id]`、`[[id]]` 这类目录（动态路由目录）里的样式文件可以构建。Rsbuild 上的 webpack 插件会失败
+（"Didn't get a result from child compiler"）：它用文件路径给子编译的产物命名，并把 `[id]` 转义成 `[\id\]`
+（webpack 表示字面量 `[id]` 的语法），而 Rspack 2.3.4 在产物文件名里保留了反斜杠，插件随后按文件路径查找时找不到这个产物。
+
+## `"sideEffects": false` 包里的全局样式 {#side-effects}
+
+样式文件被标记为有副作用，所以声明了 `"sideEffects": false` 的包里只有 `globalStyle()` 调用的文件仍保留 CSS。
+webpack 插件只把它的虚拟 CSS 模块标记为有副作用；Rspack 会丢掉这样的文件，连同它的全局样式。这是生产环境两处差异之一
+（下表中的 `supplemental/packages`）。
+
+## 样式文件导入的资源文件 {#assets}
+
+样式文件在 CSS 里用到的资源文件，以指向源码中资源文件的相对 URL 进入 CSS，css-loader 像处理其他 `url()` 一样解析并产出它。
+Rsbuild 的指南让 webpack 插件的用户设置 `tools.cssLoader.url: false`，不设置时 webpack 插件在超过内联上限的资源文件上会失败；
+使用本插件时，不要加这个设置。
+
+导出的资源文件（`export const logo = logoUrl`）在编译后的模块里变成对资源文件的 import，URL 跟随运行时的 public path。
+webpack 插件导出的是子编译产生的字符串。URL 相同，生产环境 JavaScript 不同：这是记录在案的第二处生产环境差异
+（下表中的 `supplemental/assets`）。
+
+## 隔离的求值管线 {#isolated}
+
+`.css.ts` 文件导入的模块由插件自己的规则编译（TypeScript/JavaScript 用最小配置的 SWC，JSON，其他文件作为资源文件 URL），
+不经过你的 loader 或其他插件的规则。因此：
+
+- 需要自定义 loader 的 import（作为 React 组件的 `.svg`、YAML 等）被当作资源文件，得到它的 URL；
+- `.css.ts` 文件里的普通 CSS 副作用导入（`import './reset.css'`）不会进入产物。官方插件也是如此：请在应用代码里导入普通 CSS；
+- `.css.ts` 文件不支持 top-level `await`（会给出明确的报错）；
+- 你配置的 externals 只作用于产物；样式文件的依赖在求值时会被打包，插件 [`externals`](/guide/options#externals)
+  配置项里列出的包除外；
+- 样式文件不能导入 Module Federation 的 `shared` 包（会给出明确的报错，见[常见问题](/guide/troubleshooting#module-federation)）。
+
+## 上游自身期望不同的地方 {#upstream}
+
+有两个 compiler fixture 的 inline snapshot 来自 vanilla-extract 的 Vite 编译器，`@vanilla-extract/integration`
+（webpack 插件使用）和本插件都与它不一致：Vite 编译器会在导出字符串里保留未使用组合的类，并省略空 file scope 的 CSS import。
+两个 webpack 侧的实现行为相同，测试断言了这一点（下文脚注 ²）。
+
+## 不支持 {#unsupported}
+
+- webpack 4/5 和 Next.js：这是一个 Rsbuild 插件。
+- `@vanilla-extract/webpack-plugin` 的 `test` 和 `outputCss` 配置项没有对应项，它的 `externals` 在这里只接受字符串和
+  RegExp：见[配置项对照](/guide/migration#option-mapping)。
+
+## 一致性测试结果 {#conformance}
+
+由仓库的 `tests/conformance` 生成（由网站的 `sync` 脚本复制到这里；副本过期时网站测试会失败）。表格由测试生成，保持英文。
+
+图例：✅ 一致，≈ 等价（规范化后相同），⚠️ 只有文档记录的 debug 名差异（见下文，逐条断言），⚠️ ² / ⚠️ ³
+记录在案的差异（见脚注），— ¹ 官方插件无法构建，— 无可对比。"Dev" 列是开发模式 `rsbuild build` 的产物；
+"Raw CSS" 是每个插件交给 Rsbuild 的 CSS，未经 Lightning CSS 和压缩。
+
+<Results />
+
+### 全部开发环境命名差异 {#deviations}
+
+<Deviations />

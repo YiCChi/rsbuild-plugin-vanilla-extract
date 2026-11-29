@@ -1,0 +1,5 @@
+[
+  { "text": "Guide", "link": "/guide/introduction", "activeMatch": "^/guide/(?!integrations/|migration)" },
+  { "text": "Integrations", "link": "/guide/integrations/rslib", "activeMatch": "^/guide/integrations/" },
+  { "text": "Migration", "link": "/guide/migration", "activeMatch": "^/guide/migration" }
+]

@@ -1,0 +1,41 @@
+{
+  "locale": {
+    "label": "简体中文",
+    "description": "面向 Rsbuild 的 vanilla-extract 插件，在 Rspack 编译内求值，不依赖 Babel 和 esbuild。"
+  },
+  "footer": "本站用 Rspress 构建，样式用 vanilla-extract 编写，由 rsbuild-plugin-vanilla-extract 编译。",
+  "pipeline": {
+    "title": "一个样式文件的编译过程",
+    "caption": "主编译中的一个样式文件。虚线框是求值 layer：同一个编译，使用自己的模块规则。",
+    "steps": [
+      {
+        "label": "1 · 主编译",
+        "note": "你的代码导入样式文件，插件的主 loader（enforce: \"pre\"）拿到它的源码。"
+      },
+      {
+        "label": "2 · importModule，layer 'vanilla-extract'",
+        "note": "Rspack 在同一个编译里构建并执行这张依赖图，每次执行使用新的模块缓存。",
+        "inner": [
+          "setAdapter(collector)：style() 调用在这里登记 CSS",
+          "加上 setFileScope(...)；开发模式下登记自己的导出",
+          "由 layer 自己的规则编译（SWC、JSON）",
+          "资源文件的占位字符串，之后换成真实的 import 或 url()",
+          "external：插件自己也使用的那一个 Node 实例",
+          "removeAdapter()"
+        ]
+      },
+      {
+        "label": "3 · 主 loader",
+        "note": "debug 名取自导出名，在序列化之前作用于结构化的 CSS。"
+      },
+      {
+        "label": "4 · 模块代码",
+        "note": "导出值，以及每个 file scope 一条虚拟 CSS import，以 CSS 的 hash 命名。"
+      },
+      {
+        "label": "5 · Rsbuild 的 CSS 管线",
+        "note": "虚拟 CSS 模块和普通 .css 文件走同一条管线：转换、抽取、HMR、压缩。"
+      }
+    ]
+  }
+}

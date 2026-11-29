@@ -1,0 +1,41 @@
+---
+title: Storybook
+description: Use vanilla-extract in Storybook with storybook-rsbuild.
+---
+
+# Storybook
+
+[storybook-rsbuild](https://storybook.rsbuild.rs) (`storybook-builder-rsbuild`, and the
+framework packages such as `storybook-react-rsbuild` on top of it) loads the project's
+`rsbuild.config.*`, so registering the plugin there is enough. Tested with
+storybook-react-rsbuild 3.6.4 and Storybook 10.6.9, in `storybook build` and `storybook dev`,
+with the default `react-docgen`.
+
+```ts title="rsbuild.config.ts" fixture="storybook/rsbuild.config.ts"
+import { defineConfig } from '@rsbuild/core';
+import { pluginReact } from '@rsbuild/plugin-react';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+export default defineConfig({
+  plugins: [pluginReact(), pluginVanillaExtract()],
+});
+```
+
+Without such a file, add the plugin in `.storybook/main.ts`:
+
+```ts title=".storybook/main.ts" fixture="storybook/.storybook/main.ts"
+import { mergeRsbuildConfig } from '@rsbuild/core';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+import type { StorybookConfig } from 'storybook-react-rsbuild';
+
+const config: StorybookConfig = {
+  stories: ['../src/**/*.stories.tsx'],
+  framework: 'storybook-react-rsbuild',
+  rsbuildFinal: (config) => mergeRsbuildConfig(config, { plugins: [pluginVanillaExtract()] }),
+};
+
+export default config;
+```
+
+Use one or the other: registering the plugin in both places is an error ("registered more
+than once").

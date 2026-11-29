@@ -1,0 +1,23 @@
+{
+  "name": "ve-rsbuild-spike",
+  "private": true,
+  "type": "module",
+  "description": "M0 spike v2: evaluate .css.ts via Rspack importModule + layer, no babel/esbuild/parser",
+  "scripts": {
+    "verify": "node verify.mjs"
+  },
+  "dependencies": {
+    "@emotion/hash": "^0.9.0"
+  },
+  "devDependencies": {
+    "@rsbuild/core": "2.3.5",
+    "@rsbuild/plugin-react": "^2.1.1",
+    "@vanilla-extract/css": "1.21.3",
+    "@vanilla-extract/recipes": "0.5.7",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "peerDependencies": {
+    "@vanilla-extract/css": "^1.21.0"
+  }
+}

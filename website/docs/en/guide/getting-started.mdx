@@ -1,0 +1,76 @@
+---
+title: Getting started
+description: Install rsbuild-plugin-vanilla-extract, register it in rsbuild.config.ts and write a first .css.ts file.
+---
+
+import { PackageManagerTabs } from '@rspress/core/theme';
+
+# Getting started
+
+## Install {#install}
+
+Install the plugin and `@vanilla-extract/css` in an Rsbuild 2 project:
+
+<PackageManagerTabs command="install -D rsbuild-plugin-vanilla-extract @vanilla-extract/css" />
+
+Starting from scratch? Create an Rsbuild project first with
+[`create-rsbuild`](https://rsbuild.rs/guide/start/quick-start).
+
+## Register the plugin {#register}
+
+```ts title="rsbuild.config.ts" file="<root>/../tests/integrations/fixtures/getting-started/rsbuild.config.ts"
+```
+
+That is the whole configuration. There is no loader to add, no `splitChunks` group and no
+React Refresh exclude. With `@rsbuild/plugin-react`, list both plugins in any order:
+`plugins: [pluginReact(), pluginVanillaExtract()]`.
+
+## Write a style file {#style-file}
+
+Any file whose name ends in `.css.ts` (or `.css.js`, `.css.tsx`, `.css.mts`, ...) is a style
+file. It runs at build time; its exports become the module's exports.
+
+```ts title="src/button.css.ts" file="<root>/../tests/integrations/fixtures/getting-started/src/button.css.ts"
+```
+
+Import it like any module:
+
+```ts title="src/index.ts" file="<root>/../tests/integrations/fixtures/getting-started/src/index.ts"
+```
+
+The three files above are a fixture of this repository's tests, built with the plugin on
+every run.
+
+## Run it {#run}
+
+```sh
+npx rsbuild dev     # dev server with HMR
+npx rsbuild build   # production build in dist/
+```
+
+- In development, class names carry the file and export name: `button_button__<hash>`.
+- In production, they are the hash alone, the same as those of the official vanilla-extract
+  plugins. See [`identifiers`](/guide/options#identifiers) to change this.
+- The CSS goes through Rsbuild's CSS pipeline and is extracted into `dist/static/css/`.
+
+## Recipes, sprinkles and the rest {#packages}
+
+`@vanilla-extract/recipes`, `@vanilla-extract/sprinkles` and `@vanilla-extract/dynamic` need
+no setting: install them and import them from style files (or, for `dynamic`, from your app).
+
+<PackageManagerTabs command="install @vanilla-extract/recipes" />
+
+## TypeScript {#typescript}
+
+Style files are plain TypeScript modules; their types come from `@vanilla-extract/css`. If a
+style file imports an image, the usual Rsbuild declaration covers it:
+
+```ts title="src/env.d.ts"
+/// <reference types="@rsbuild/core/types" />
+```
+
+## Next steps {#next}
+
+- [Options](/guide/options): the `identifiers` option.
+- [Integrations](/guide/integrations/rslib): Rslib, Rstest, Rspress, Storybook, Modern.js.
+- [Troubleshooting](/guide/troubleshooting): known limits and their workarounds.
