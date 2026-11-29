@@ -4,7 +4,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
 import { describe, expect, test } from '@rstest/core';
+
 import { CSS_LOADER } from '../src/constants';
 import { autoWithout, guardCssModules } from '../src/css-modules';
 import type { ExternalData } from '../src/externals';

@@ -5,6 +5,7 @@
 // builds use for these fixtures, so the hashes are the same.
 import fs from 'node:fs';
 import path from 'node:path';
+
 import { type Mode, UPSTREAM_DIR } from './helpers/project';
 
 const SOURCE = path.join(UPSTREAM_DIR, 'tests/compiler/compiler.test.ts');

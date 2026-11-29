@@ -1,7 +1,9 @@
 // Persistent cache (performance.buildCache) across separate rsbuild processes.
 import fs from 'node:fs';
 import path from 'node:path';
+
 import { afterAll, describe, expect, test } from '@rstest/core';
+
 import { APP } from './helpers/app';
 import { build, CONFIG, cleanup, css, js, makeFixture } from './helpers/fixture';
 

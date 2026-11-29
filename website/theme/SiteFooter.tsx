@@ -1,5 +1,7 @@
 import { useLang } from '@rspress/core/runtime';
+
 import zh from '../i18n/zh.json' with { type: 'json' };
+
 import { footer, mark } from './footer.css';
 
 const TEXT: Record<string, string> = {

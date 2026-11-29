@@ -3,7 +3,9 @@
 // and builds the client (web): the class names in the HTML must be the client's, and
 // the CSS must hold their rules.
 import path from 'node:path';
+
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
+
 import { closeBrowser, launchError, probe, serveStatic } from './helpers/browser';
 import {
   BIN,

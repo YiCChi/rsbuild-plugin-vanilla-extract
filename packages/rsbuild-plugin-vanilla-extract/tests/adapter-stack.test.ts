@@ -6,9 +6,11 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+
 import { createRsbuild, type ModifyRspackConfigUtils, type RsbuildPlugin, type Rspack } from '@rsbuild/core';
 import { afterAll, describe, expect, rs, test } from '@rstest/core';
 import type { Adapter } from '@vanilla-extract/css';
+
 import {
   build,
   loadPlugin,

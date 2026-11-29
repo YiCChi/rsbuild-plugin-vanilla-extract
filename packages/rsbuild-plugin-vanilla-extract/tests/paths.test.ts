@@ -1,6 +1,8 @@
 // Path handling on POSIX and Windows. The Windows cases run everywhere through path.win32.
 import path from 'node:path';
+
 import { describe, expect, test } from '@rstest/core';
+
 import { CSS_LOADER, CSS_LOADER_QUERY_RE, ENTRY, ENTRY_RE, RUNTIME_DIR, RUNTIME_DIR_RE } from '../src/constants';
 import { cssUrl, pathKey, pathPattern, relativePosix, toPosix } from '../src/paths';
 

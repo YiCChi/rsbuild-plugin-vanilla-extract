@@ -3,8 +3,10 @@
 // (the CSS of one scope), so both see the same result for the same sources.
 import fs from 'node:fs';
 import path from 'node:path';
+
 import type { Rspack } from '@rsbuild/core';
 import type { FileScope } from '@vanilla-extract/css';
+
 import { ENTRY, LAYER } from './constants';
 import { type LibScopeContext, libEntries, linkedStyleFile } from './lib-css';
 import { cssUrl } from './paths';

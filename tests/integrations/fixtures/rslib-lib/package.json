@@ -2,13 +2,13 @@
   "name": "ve-ui",
   "private": true,
   "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
   "exports": {
     ".": "./dist/index.js",
     "./index.css": "./dist/index.css"
   },
-  "sideEffects": [
-    "*.css"
-  ],
   "dependencies": {
     "@vanilla-extract/recipes": "^0.5.7"
   },

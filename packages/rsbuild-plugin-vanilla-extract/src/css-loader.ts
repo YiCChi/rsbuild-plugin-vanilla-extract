@@ -19,8 +19,10 @@
 // keeps the entries such a rebuild needs.
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+
 import type { Rspack } from '@rsbuild/core';
 import type { FileScope } from '@vanilla-extract/css';
+
 import { CSS_LOADER } from './constants';
 import { cssStore } from './css-store';
 import { cssResource, evaluateStyleFile, scopeKey } from './evaluate';

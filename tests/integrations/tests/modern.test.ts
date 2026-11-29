@@ -2,7 +2,9 @@
 // server bundle (node, no CSS) and the client bundle must agree on the class names; the
 // server-rendered HTML carries them and links the CSS that holds their rules.
 import path from 'node:path';
+
 import { afterAll, beforeAll, expect, test } from '@rstest/core';
+
 import { closeBrowser, launchError, probe } from './helpers/browser';
 import {
   BIN,
@@ -78,7 +80,7 @@ test.skipIf(Boolean(launchError))('modern serve: SSR HTML with the classes, hydr
   server = startServer(BIN.modern(), ['serve'], dir, { PORT: String(port) });
   const url = `http://127.0.0.1:${port}/`;
   let html = '';
-  for (const t = Date.now(); Date.now() - t < 60_000 && !html; ) {
+  for (const t = Date.now(); Date.now() - t < 60_000 && !html;) {
     html = await fetch(url).then(
       (res) => (res.ok ? res.text() : ''),
       () => '',

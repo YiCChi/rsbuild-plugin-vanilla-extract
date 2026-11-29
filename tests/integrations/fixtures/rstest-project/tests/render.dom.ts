@@ -1,7 +1,9 @@
 // DOM projects only (jsdom, happy-dom): what reaches the document.
 import fs from 'node:fs';
 import path from 'node:path';
+
 import { expect, test } from '@rstest/core';
+
 import { render } from '../src/render';
 
 test('rendered markup carries the class names', () => {

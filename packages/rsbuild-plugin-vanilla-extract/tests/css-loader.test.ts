@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
+
 import { PLUGIN_NAME as CONSTANT_NAME, CSS_LOADER, ENTRY, REGISTRY, RUNTIME_DIR } from '../src/constants';
 import vanillaCssLoader, { cssHash, cssRequest, parseCssQuery } from '../src/css-loader';
 import { cssStore } from '../src/css-store';

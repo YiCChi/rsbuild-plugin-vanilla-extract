@@ -1,4 +1,5 @@
 import { globalStyle, style, styleVariants } from '@vanilla-extract/css';
+
 import { tokens } from '../theme/tokens.css';
 
 export const figure = style({

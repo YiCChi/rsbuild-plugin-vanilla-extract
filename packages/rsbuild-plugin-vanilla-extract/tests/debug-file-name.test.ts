@@ -9,6 +9,7 @@ import { describe, expect, test } from '@rstest/core';
 import { generateIdentifier } from '@vanilla-extract/css';
 import { removeAdapter, setAdapter } from '@vanilla-extract/css/adapter';
 import { endFileScope, setFileScope } from '@vanilla-extract/css/fileScope';
+
 import { debugFileName } from '../src/rename';
 
 /** The debug file name VE itself derives for `filePath` (identifier prefix before `__`). */

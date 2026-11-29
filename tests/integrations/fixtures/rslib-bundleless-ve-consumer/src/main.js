@@ -1,4 +1,5 @@
 import * as kit from 'ui-kit';
+
 import { app } from './app.css.js';
 
 document.body.className = app;

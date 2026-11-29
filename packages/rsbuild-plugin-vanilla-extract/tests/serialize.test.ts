@@ -12,6 +12,7 @@
 // Where our output differs in substance, the test says so.
 import { describe, expect, test } from '@rstest/core';
 import { addFunctionSerializer } from '@vanilla-extract/css/functionSerializer';
+
 import { serializeVanillaModule } from '../src/serialize';
 
 const lines = (...l: string[]) => l.join('\n');
