@@ -29,6 +29,7 @@ import {
   RSLIB_ASSET_PLUGIN,
   RSLIB_DTS_PLUGIN,
   RSLIB_LIB_CSS_PLUGIN,
+  unmatchedDtsShim,
 } from './lib-css';
 import type { LoaderOptions } from './loader';
 import { findPackageName, relativePosix } from './paths';
@@ -74,7 +75,15 @@ export interface PluginVanillaExtractOptions {
   exclude?: Rspack.RuleSetCondition;
 }
 
-const KNOWN_OPTIONS = new Set(['identifiers', 'externals', 'include', 'exclude']);
+// Every option of PluginVanillaExtractOptions, in the order the warning lists them: the
+// type makes `tsc` fail when this and the interface differ.
+const KNOWN: Record<keyof PluginVanillaExtractOptions, true> = {
+  identifiers: true,
+  externals: true,
+  include: true,
+  exclude: true,
+};
+const KNOWN_OPTIONS: ReadonlySet<string> = new Set(Object.keys(KNOWN));
 
 // The official plugins' default style file filter (@vanilla-extract/integration's
 // `cssFileFilter`), and this plugin's: a `test` with either changes nothing.
@@ -135,29 +144,6 @@ function checkOptions(options: object): string[] {
  * was spelled. JavaScript's realpath, not the native one: on Windows the native one
  * also expands 8.3 short names, which Rspack's resolver keeps.
  */
-/**
- * A declaration shim under `dist` (`x_css.d.cts`) whose source declarations Rslib wrote as
- * `x.css.d.ts` instead of `x.css.d.cts`, if any.
- */
-function unmatchedDtsShim(dist: string): { shim: string; module: string; written: string; js: string } | undefined {
-  for (const e of fs.readdirSync(dist, { recursive: true, withFileTypes: true })) {
-    const m = /^(.*)_css\.d\.([cm])ts$/.exec(e.name);
-    if (!e.isFile() || !m) continue;
-    const [, stem, kind] = m;
-    const dir = e.parentPath;
-    if (fs.existsSync(path.join(dir, `${stem}.css.d.${kind}ts`))) continue;
-    if (!fs.existsSync(path.join(dir, `${stem}.css.d.ts`))) continue;
-    const rel = (f: string) => relativePosix(dist, path.join(dir, f));
-    return {
-      shim: rel(e.name),
-      module: `./${stem}.css.${kind}js`,
-      written: rel(`${stem}.css.d.ts`),
-      js: rel(`${stem}_css.${kind}js`),
-    };
-  }
-  return undefined;
-}
-
 function realRoot(root: string): string {
   try {
     return fs.realpathSync(root);

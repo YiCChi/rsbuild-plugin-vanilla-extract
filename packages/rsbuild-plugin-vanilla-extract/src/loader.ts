@@ -162,7 +162,7 @@ function compiledInLayer(ctx: Context, source: string): string {
  * A CommonJS module compiled from ESM (`__esModule`) is its own namespace, `default`
  * included, as upstream sees it too.
  */
-export function moduleExports(ns: Record<string, unknown>, esm: boolean): Record<string, unknown> {
+function moduleExports(ns: Record<string, unknown>, esm: boolean): Record<string, unknown> {
   if (esm || Object.getPrototypeOf(ns) !== null) return ns;
   const cjs = ns.default;
   if (cjs === null || (typeof cjs !== 'object' && typeof cjs !== 'function')) return ns;
