@@ -495,3 +495,103 @@ describe('Module Federation shared modules in style files (M2b review)', () => {
     );
   });
 });
+
+// Milestone M3 (design §6.1): Rslib bundleless output, detected from Rslib's CSS rules.
+describe('Rslib', () => {
+  const files = {
+    'src/theme.css.ts': `import { createTheme } from '@vanilla-extract/css';\nexport const [themeClass, vars] = createTheme({ brand: 'plum' });\n`,
+    // An asset in CSS: Rslib gives JS-issued assets \`importMode: 'preserve'\`, which the
+    // extracted CSS module must not get (it runs at build time).
+    'src/ui/box.css.ts': `import { style } from '@vanilla-extract/css';\nimport { vars } from '../theme.css';\nimport dot from './dot.png';\nexport const box = style({ color: vars.brand, background: \`url(\${dot})\` });\n`,
+    'src/ui/dot.png': 'not really a png',
+    'src/index.ts': `export { box } from './ui/box.css';\nexport { themeClass } from './theme.css';\n`,
+  };
+  const rslib = async (dir: string, bundle: boolean) => {
+    const { createRslib } = await import('@rslib/core');
+    const pluginVanillaExtract = await loadPlugin();
+    const instance = await createRslib({
+      cwd: dir,
+      config: {
+        lib: [{ format: 'esm', bundle, dts: false, ...(bundle ? {} : { source: { entry: { index: ['./src/**'] } } }) }],
+        output: { target: 'web', minify: false },
+        performance: { buildCache: false },
+        logLevel: 'error',
+        plugins: [pluginVanillaExtract()],
+      },
+    });
+    await (await instance.build()).close();
+    const out = path.join(dir, 'dist');
+    const list = fs
+      .readdirSync(out, { recursive: true, withFileTypes: true })
+      .filter((e) => e.isFile())
+      .map((e) => path.relative(out, path.join(e.parentPath, e.name)).split(path.sep).join('/'))
+      .sort();
+    return { list, read: (f: string) => fs.readFileSync(path.join(out, f), 'utf8') };
+  };
+  const imports = (js: string) => js.match(/^import "[^"]+";$/gm);
+
+  test('bundleless: a CSS file next to each style module, dependencies linked, no extra chunk', async () => {
+    const out = await rslib(makeFixture('lib-bundleless', files, veLinks()), false);
+    expect(out.list).toEqual([
+      'index.js',
+      'static/image/dot.png',
+      'theme_css.css',
+      'theme_css.js',
+      'ui/box_css.css',
+      'ui/box_css.js',
+      'ui/dot.js',
+    ]);
+    expect(imports(out.read('ui/box_css.js'))).toEqual(['import "../theme_css.css";', 'import "./box_css.css";']);
+    expect(imports(out.read('theme_css.js'))).toEqual(['import "./theme_css.css";']);
+    // Each scope's CSS once, in the file of the entry that defines it.
+    expect(out.read('theme_css.css')).toMatch(/--\w+: plum/);
+    expect(out.read('ui/box_css.css')).toMatch(
+      /color: var\(--\w+\);\s*background: url\(\.\.\/static\/image\/dot\.png\)/,
+    );
+    expect(out.read('ui/box_css.css')).not.toContain('plum');
+    // `<name>.css.js` would be compiled again by a consumer's vanilla-extract integration.
+    expect(out.read('index.js')).toContain('from "./ui/box_css.js"');
+    expect(out.read('index.js')).toContain('from "./theme_css.js"');
+  });
+
+  test('output.cssModules.auto matching every .css file leaves vanilla-extract CSS alone', async () => {
+    const dir = makeFixture('lib-css-modules', files, veLinks());
+    const { createRslib } = await import('@rslib/core');
+    const pluginVanillaExtract = await loadPlugin();
+    for (const bundle of [true, false]) {
+      const instance = await createRslib({
+        cwd: dir,
+        config: {
+          lib: [
+            { format: 'esm', bundle, dts: false, ...(bundle ? {} : { source: { entry: { index: ['./src/**'] } } }) },
+          ],
+          output: {
+            target: 'web',
+            minify: false,
+            cssModules: { auto: /\.css$/ },
+            distPath: { root: bundle ? 'dist-bundle' : 'dist' },
+          },
+          performance: { buildCache: false },
+          logLevel: 'error',
+          plugins: [pluginVanillaExtract()],
+        },
+      });
+      await (await instance.build()).close();
+      const out = path.join(dir, bundle ? 'dist-bundle' : 'dist');
+      const css = readAll(out, '.css');
+      const js = readAll(out, '.js');
+      const themeClass = /themeClass = "(\w+)"/.exec(js)?.[1] as string;
+      expect(themeClass).toBeTruthy();
+      // Not hashed again by css-loader (`._abc-XyZ123`), not redirected to `.js` (Rslib's CSS Modules).
+      expect(css).toContain(`.${themeClass} {`);
+      if (!bundle)
+        expect(fs.readFileSync(path.join(out, 'ui/box_css.js'), 'utf8')).toContain('import "../theme_css.css";');
+    }
+  });
+
+  test('bundle mode keeps one CSS file, with the asset', async () => {
+    const out = await rslib(makeFixture('lib-bundle', files, veLinks()), true);
+    expect(out.list).toEqual(['index.css', 'index.js', 'static/image/dot.png']);
+    expect(out.read('index.css')).toMatch(/--\w+: plum[\s\S]*background: url\(\.\/static\/image\/dot\.png\)/);
+  });
+});

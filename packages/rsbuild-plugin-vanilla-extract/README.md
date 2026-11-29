@@ -100,10 +100,109 @@ export default defineConfig({
   `output.emitCss` to the cache digest: Rspack 2.3.4 panics ("index out of bounds")
   when it restores a cache written with more module rules than the current config has,
   which switching the target through an environment variable did.
-- Bundleless mode (`bundle: false`) builds, with one `<file>.css.js` per style file,
-  but its CSS is named `<file>.css.css` and the CSS of a style file that others import
-  goes through an extra generated chunk. A layout like
-  `@vanilla-extract/rollup-plugin`'s is planned.
+- An asset a style file uses in CSS (`url(${logo})`) is emitted by Rslib like one in a
+  plain `.css` file, in bundle and bundleless mode.
+
+#### Bundleless mode
+
+With `bundle: false`, each style file becomes a module that exports its values and imports
+its CSS, and each file scope with CSS gets one CSS file. The plugin detects the mode from
+Rslib's configuration; there is no option to set.
+
+```ts
+// rslib.config.ts
+export default defineConfig({
+  lib: [
+    { format: 'esm', bundle: false, dts: true, output: { distPath: { root: './dist/esm' } } },
+    { format: 'cjs', bundle: false, output: { distPath: { root: './dist/cjs' } } },
+  ],
+  output: { target: 'web' },
+  plugins: [pluginVanillaExtract()],
+});
+```
+
+```
+src/theme/theme.css.ts    ->  dist/esm/theme/theme_css.js     import "./theme_css.css"; exports
+                              dist/esm/theme/theme_css.css    the theme's CSS
+                              dist/esm/theme/theme.css.d.ts   types
+src/button/button.css.ts  ->  dist/esm/button/button_css.js   import "../theme/theme_css.css";
+                                                              import "./button_css.css"; exports
+                              dist/esm/button/button_css.css  the button's CSS only
+```
+
+- **`<name>_css.js`, not `<name>.css.js`.** Every vanilla-extract integration (this plugin,
+  `@vanilla-extract/vite-plugin`, `@vanilla-extract/webpack-plugin`, ...) compiles files
+  matching `.css.(js|ts|…)`, in `node_modules` too. A consumer running one would compile
+  `.css.js` output again: a recipe fails ("Invalid export"), plain styles lose their CSS
+  without an error. Imports of style files are rewritten to the new names (with or
+  without `redirect.js.extension`); declaration files keep the source names
+  (`button.css.d.ts`, which TypeScript resolves `./button.css.js` to). Consumers running
+  any of these integrations need no setting (tested with this plugin, Vite 8 with
+  `@vanilla-extract/vite-plugin` 5.2 and webpack 5 with `@vanilla-extract/webpack-plugin`
+  2.3).
+- **Deep imports.** Declarations keep the source names, so expose style modules under them
+  in `exports`; consumers then import `ui-kit/theme/theme.css` and get the source's types and
+  `theme_css.js` (works with TypeScript's `bundler`, `node16` and `nodenext` resolutions and
+  with bundlers):
+
+  ```json
+  "exports": {
+    ".": { "types": "./dist/esm/index.d.ts", "import": "./dist/esm/index.js", "require": "./dist/cjs/index.cjs" },
+    "./*.css": { "types": "./dist/esm/*.css.d.ts", "import": "./dist/esm/*_css.js", "require": "./dist/cjs/*_css.cjs" }
+  }
+  ```
+
+  With `dts` on, each `<name>_css.js` also gets a `<name>_css.d.ts` next to it that
+  re-exports `<name>.css.d.ts`, for imports of the JS names (`"./*"` patterns, deep `dist/`
+  paths). It assumes the declarations are next to the JS (no `dts.distPath`,
+  `declarationDir` or `dts.autoExtension`).
+- The renaming applies to the final Rspack config (after `tools.rspack`, also when it sets
+  `output.filename`) and to imports that user externals keep (a RegExp such as `/\.css$/`).
+  Every import of a style module and of a CSS file that the output cannot satisfy fails the
+  build.
+- A style file in a symlinked directory under the root is output where the link puts it.
+  Rslib keeps imports of modules whose real path is outside its root as written
+  (extensionless), as for any module.
+- **One CSS file per file scope**, at a path that depends on the scope alone: `<name>_css.css`
+  next to the style file that defines it when that file is an entry of the library;
+  otherwise (a style file outside Rslib's root `outBase`, or left out of its entries)
+  `_vanilla-extract/<name>-<hash>_css.css`, emitted by every style file that uses it with
+  the same content (and source map). A style file imports the CSS file of every scope its evaluation
+  produced, in that order: a consumer gets each rule once, in the cascade order of a bundle
+  build.
+- CSS files are named `<name>_css.css`, after Rslib's naming of CSS Modules
+  (`button.module.css` gives `button_module.css`). Not `*.vanilla.css`:
+  `@vanilla-extract/vite-plugin` treats every such import as one of its virtual modules.
+  A source file that would get one of these names (`button_css.css`, `button_css.ts`
+  next to `button.css.ts`) is a build error.
+- The CSS goes through Rsbuild's CSS pipeline (Lightning CSS, `url()` assets, minification,
+  `banner.css` / `footer.css`, source maps). `dts`, ESM and CJS, `identifiers` and
+  `output.target` work as for other files; class names are the same as in bundle mode. For
+  `target: 'node'`, no CSS unless `output.emitCss: true`. The output does not depend on the
+  checkout path.
+- `output.cssModules.auto` never applies to vanilla-extract CSS (this plugin's virtual CSS
+  and `*_css.css` files), in bundle and bundleless mode. A consumer that uses CSS Modules
+  without this plugin must keep `*_css.css` out of its `auto` pattern.
+- Consumers need only CSS imports from JavaScript (tested: an Rsbuild app, and a bare Rspack
+  build with `experiments.css` requiring the CJS output). Node (SSR, tests) cannot `import`
+  or `require` the `.css` files: a server or test setup must bundle the library (so that
+  its bundler handles the CSS imports as for any CSS) or stub `.css` (a Node loader hook,
+  Jest's `moduleNameMapper`). For Rslib's CJS output in browsers, turn off its `import.meta.url`
+  shim (`shims: { cjs: { 'import.meta.url': false } }`), which requires `url`.
+- `package.json` `sideEffects`: list the CSS files, the style modules, and every module
+  that imports a style file only for its side effect (usually the entry, for a file with
+  only `globalStyle` calls). A consumer drops a module marked side-effect free when none of
+  its exports are used, together with its own side-effect imports:
+
+  ```json
+  "sideEffects": ["*.css", "*_css.js", "*_css.cjs", "./dist/esm/index.js", "./dist/cjs/index.cjs"]
+  ```
+
+  The cost: an unused style module is kept with its CSS (as CSS imports are anyway).
+- Watch mode (`rslib build --watch`) leaves the files of a deleted or renamed style file in
+  the output, as Rslib does for other files; clean the output before publishing.
+- `output.injectStyles` is not supported in bundleless mode: it builds, but the CSS of
+  shared style files is injected from generated chunks.
 
 ### Rstest
 

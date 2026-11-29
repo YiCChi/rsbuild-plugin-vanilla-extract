@@ -9,6 +9,7 @@
   "devDependencies": {
     "@emotion/hash": "^0.9.2",
     "@rsbuild/core": "2.3.5",
+    "@rslib/core": "1.1.0",
     "@rstest/core": "^0.12.6",
     "@types/node": "^24.0.0",
     "@types/pngjs": "^6.0.5",

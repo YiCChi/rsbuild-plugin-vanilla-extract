@@ -18,15 +18,14 @@
 // extracted module ahead of it in watch mode ("Module executor stopped"); css-store.ts
 // keeps the entries such a rebuild needs.
 import { createHash } from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
 import type { Rspack } from '@rsbuild/core';
 import type { FileScope } from '@vanilla-extract/css';
 import { CSS_LOADER } from './constants';
 import { cssStore } from './css-store';
-import { evaluateStyleFile, scopeKey } from './evaluate';
+import { cssResource, evaluateStyleFile, scopeKey } from './evaluate';
 import { relativePosix } from './paths';
-import { getEnvironmentStore } from './store';
+import { type EnvironmentStore, getEnvironmentStore } from './store';
 
 /** 96-bit content hash of a scope's CSS. */
 export const cssHash = (css: string): string => createHash('sha256').update(css).digest('base64url').slice(0, 16);
@@ -37,26 +36,39 @@ export interface CssRequestOptions {
   root: string;
   /** Package name the plugin gives to the project's own style files. */
   packageName: string;
-  fileScope: FileScope;
   /** The style file whose evaluation produced this scope. */
   file: string;
   hash: string;
 }
 
 /** The import request of a scope's virtual CSS module. */
-export function cssRequest({ key, root, packageName, fileScope, file, hash }: CssRequestOptions): string {
+export function cssRequest({
+  key,
+  root,
+  packageName,
+  fileScope,
+  file,
+  hash,
+  resource = cssResource(fileScope, file, root, packageName),
+  out,
+}: CssRequestOptions & {
+  /** Rslib bundleless output: where the CSS file goes, relative to Rslib's root (lib-css.ts). */
+  out?: string;
+  fileScope: FileScope;
+  /**
+   * The module's resource, when it must not be the default: Rslib bundleless output gives
+   * every style file its own modules (a module shared by two entries goes into a chunk).
+   */
+  resource?: string;
+}): string {
   const scopeFile = path.resolve(root, fileScope.filePath);
-  // Real resource = the scope's own source file when the scope is one of the project's
-  // style files: every importer then produces the same request (dedupe), and chunking /
-  // cacheGroups / url() see that file, not a plugin file (review M5, M6). A scope set by
-  // hand (a library calling setFileScope) is evaluated through the file that reached it.
-  const own = (fileScope.packageName ?? '') === packageName && fs.existsSync(scopeFile);
   const query = new URLSearchParams({ key, hash });
-  if (!own) {
+  if (resource !== scopeFile) {
     query.set('scope', fileScope.filePath);
     if (fileScope.packageName) query.set('pkg', fileScope.packageName);
   }
-  return `${scopeFile}.vanilla.css!=!${CSS_LOADER}?${query}!${own ? scopeFile : file}`;
+  if (out) query.set('out', out);
+  return `${scopeFile}.vanilla.css!=!${CSS_LOADER}?${query}!${resource}`;
 }
 
 export interface CssQuery {
@@ -91,10 +103,23 @@ async function run(ctx: Rspack.LoaderContext): Promise<string> {
   if (stored !== undefined) return stored;
 
   const file = ctx.resourcePath;
-  const wantedScope = query.fileScope ?? {
-    filePath: relativePosix(store.root, file),
-    packageName: store.packageName,
-  };
+  const text = await scopeCss(ctx, file, store, query.fileScope);
+  const hash = cssHash(text);
+  css.set(hash, text);
+  // The sources changed since the importing module was built: this module is about to
+  // be dropped (the importer's new request names the new hash). Do not cache it under
+  // a hash it does not match.
+  if (hash !== query.hash) ctx.cacheable(false);
+  return text;
+}
+
+async function scopeCss(
+  ctx: Rspack.LoaderContext,
+  file: string,
+  store: EnvironmentStore,
+  fileScope: FileScope | undefined,
+): Promise<string> {
+  const wantedScope = fileScope ?? { filePath: relativePosix(store.root, file), packageName: store.packageName };
   const wanted = scopeKey(wantedScope);
   const { scopes } = await evaluateStyleFile(ctx, file, store);
   const scope = scopes.find((s) => scopeKey(s.fileScope) === wanted);
@@ -105,12 +130,5 @@ async function run(ctx: Rspack.LoaderContext): Promise<string> {
       ),
     );
   }
-  const text = scope?.css ?? '';
-  const hash = cssHash(text);
-  css.set(hash, text);
-  // The sources changed since the importing module was built: this module is about to
-  // be dropped (the importer's new request names the new hash). Do not cache it under
-  // a hash it does not match.
-  if (hash !== query.hash) ctx.cacheable(false);
-  return text;
+  return scope?.css ?? '';
 }

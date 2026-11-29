@@ -19,6 +19,8 @@ export interface EnvironmentStore {
    * layer and for the loader's own transformCss: one VE instance per environment.
    */
   require: VeRequire;
+  /** Rslib bundleless output with CSS (lib-css.ts): Rslib's root of the output tree. */
+  lib?: { rootDir: string };
 }
 
 type GlobalWithStore = typeof globalThis & { [STORE_NAME]?: Record<string, EnvironmentStore> };

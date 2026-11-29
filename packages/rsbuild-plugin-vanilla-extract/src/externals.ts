@@ -19,6 +19,8 @@ type ExternalCallback = Parameters<ExternalsFunction>[1];
 type ExternalValue = Parameters<ExternalCallback>[1];
 type ExternalType = Parameters<ExternalCallback>[2];
 
+export type { ExternalData, ExternalsFunction, ExternalValue };
+
 const isRequestMap = (item: ExternalItem): item is Record<string, ExternalValue> =>
   typeof item === 'object' && item !== null && !(item instanceof RegExp) && !('byLayer' in item);
 
@@ -64,7 +66,16 @@ const fencedMap = (map: Record<string, ExternalValue>): ExternalItem => ({
  * promise or, with one parameter, return value) ends the run unless it is undefined
  * (`false` too: Rspack then bundles the request). Nothing in the eval layer.
  */
-export function joinedExternal(items: (RegExp | ExternalsFunction)[]): ExternalsFunction {
+/** Rewrites what a function external returned (see `fenceExternals`). */
+export type ExternalResultMapper = (
+  data: ExternalData,
+  result: ExternalValue,
+) => ExternalValue | Promise<ExternalValue>;
+
+export function joinedExternal(
+  items: (RegExp | ExternalsFunction)[],
+  mapResult?: ExternalResultMapper,
+): ExternalsFunction {
   return (data: ExternalData, callback: ExternalCallback) => {
     if (data.contextInfo?.issuerLayer === LAYER) return callback();
     const request = data.request;
@@ -77,7 +88,12 @@ export function joinedExternal(items: (RegExp | ExternalsFunction)[]): Externals
           const hit = request !== undefined && item.test(request);
           item.lastIndex = 0;
           if (hit) {
-            callback(undefined, request);
+            if (!mapResult || request === undefined) callback(undefined, request);
+            else
+              Promise.resolve(mapResult(data, request)).then(
+                (r) => callback(undefined, r),
+                (e: Error) => callback(e),
+              );
             return;
           }
           continue;
@@ -88,7 +104,12 @@ export function joinedExternal(items: (RegExp | ExternalsFunction)[]): Externals
           settled = true;
           if (err) callback(err);
           else if (result === undefined) next();
-          else callback(undefined, result, type);
+          else if (!mapResult) callback(undefined, result, type);
+          else
+            Promise.resolve(mapResult(data, result)).then(
+              (r) => callback(undefined, r, type),
+              (e: Error) => callback(e),
+            );
         };
         const ret = (item as (d: ExternalData, cb: ExternalCallback) => unknown)(data, done);
         if (ret && typeof (ret as Promise<unknown>).then === 'function') {
@@ -110,10 +131,10 @@ export function joinedExternal(items: (RegExp | ExternalsFunction)[]): Externals
  * Strings and request maps become native lookups; RegExps and functions a function;
  * an item with its own `byLayer` a `byLayer` function.
  */
-export function fenceExternal(item: ExternalItem): ExternalItem {
+export function fenceExternal(item: ExternalItem, mapResult?: ExternalResultMapper): ExternalItem {
   if (typeof item === 'string') return fencedMap({ [item]: item });
   if (isRequestMap(item)) return fencedMap(item);
-  if (item instanceof RegExp || typeof item === 'function') return joinedExternal([item]);
+  if (item instanceof RegExp || typeof item === 'function') return joinedExternal([item], mapResult);
   return { byLayer: (layer) => (layer === LAYER ? undefined : item) };
 }
 
@@ -124,7 +145,11 @@ export function fenceExternal(item: ExternalItem): ExternalItem {
  * request map, the RegExps (and the function items after them, up to the next string)
  * into one function.
  */
-export function fenceExternals(externals: Rspack.Externals | undefined): ExternalItem[] {
+export function fenceExternals(
+  externals: Rspack.Externals | undefined,
+  /** Applied to the results of function externals (Rslib bundleless: renamed style modules). */
+  mapResult?: ExternalResultMapper,
+): ExternalItem[] {
   const items: ExternalItem[] = externals === undefined ? [] : ([] as ExternalItem[]).concat(externals);
   const out: ExternalItem[] = [];
   let strings: Record<string, string> | undefined;
@@ -132,7 +157,7 @@ export function fenceExternals(externals: Rspack.Externals | undefined): Externa
   let runHasFunction = false;
   const flush = () => {
     if (strings) out.push(fencedMap(strings));
-    if (run.length) out.push(joinedExternal(run));
+    if (run.length) out.push(joinedExternal(run, mapResult));
     strings = undefined;
     run = [];
     runHasFunction = false;
@@ -149,7 +174,7 @@ export function fenceExternals(externals: Rspack.Externals | undefined): Externa
       runHasFunction = true;
     } else {
       flush();
-      out.push(fenceExternal(item));
+      out.push(fenceExternal(item, mapResult));
     }
   }
   flush();
@@ -157,8 +182,12 @@ export function fenceExternals(externals: Rspack.Externals | undefined): Externa
 }
 
 /** The externals of an environment: the plugin's own first, then `externals`, fenced. */
-export function layerExternals(own: ExternalItem, externals: Rspack.Externals | undefined): ExternalItem[] {
-  return [own, ...fenceExternals(externals)];
+export function layerExternals(
+  own: ExternalItem,
+  externals: Rspack.Externals | undefined,
+  mapResult?: ExternalResultMapper,
+): ExternalItem[] {
+  return [own, ...fenceExternals(externals, mapResult)];
 }
 
 /** Rspack's ExternalsPlugin (`new rspack.ExternalsPlugin(type, externals)`), by shape. */

@@ -1,0 +1,35 @@
+{
+  "name": "ve-kit",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.cjs"
+    },
+    "./*.css": {
+      "types": "./dist/esm/*.css.d.ts",
+      "import": "./dist/esm/*_css.js",
+      "require": "./dist/cjs/*_css.cjs"
+    },
+    "./*": {
+      "types": "./dist/esm/*.d.ts",
+      "import": "./dist/esm/*.js",
+      "require": "./dist/cjs/*.cjs"
+    }
+  },
+  "sideEffects": [
+    "*.css",
+    "*_css.js",
+    "*_css.cjs",
+    "./dist/esm/index.js",
+    "./dist/cjs/index.cjs"
+  ],
+  "dependencies": {
+    "@vanilla-extract/recipes": "^0.5.7"
+  },
+  "peerDependencies": {
+    "@vanilla-extract/css": "^1.21.0"
+  }
+}

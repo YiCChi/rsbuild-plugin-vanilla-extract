@@ -1,0 +1,16 @@
+{
+  "name": "ve-plain",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "sideEffects": [
+    "*.css",
+    "*_css.js",
+    "./dist/index.js"
+  ],
+  "peerDependencies": {
+    "@vanilla-extract/css": "^1.21.0"
+  }
+}
