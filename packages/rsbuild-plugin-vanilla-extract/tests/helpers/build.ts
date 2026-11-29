@@ -9,6 +9,10 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRsbuild, type RsbuildConfig, type RsbuildPlugin } from '@rsbuild/core';
 
+// The long, real path of the temp directory. GitHub's Windows runners report an 8.3 TEMP
+// (C:\Users\RUNNER~1\...): the same directory in two spellings does not compare equal.
+const TMP = fs.realpathSync.native(os.tmpdir());
+
 // pnpm runs scripts with NODE_PATH pointing at its virtual store, which makes every
 // package resolvable from anywhere and hides resolution bugs. Fixtures must resolve
 // like a user's project does.
@@ -44,11 +48,12 @@ const created: string[] = [];
 
 /** Remove every fixture directory created so far. */
 export function removeFixtures(): void {
-  for (const dir of created.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  for (const dir of created.splice(0))
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
 export function makeFixture(name: string, files: Files, links: Record<string, string> = {}): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `ve-${name}-`));
+  const dir = fs.mkdtempSync(path.join(TMP, `ve-${name}-`));
   created.push(dir);
   for (const [rel, content] of Object.entries({
     'package.json': JSON.stringify({ name, private: true, type: 'module' }),
@@ -61,15 +66,15 @@ export function makeFixture(name: string, files: Files, links: Record<string, st
   for (const [rel, target] of Object.entries(links)) {
     const p = path.join(dir, rel);
     fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.symlinkSync(target, p, 'dir');
+    fs.symlinkSync(target, p, 'junction');
   }
   return dir;
 }
 
-/** Symlink `target` at `at` (absolute paths). */
+/** Symlink the directory `target` at `at` (absolute paths): a junction on Windows, which needs no privilege. */
 makeFixture.link = (at: string, target: string): void => {
   fs.mkdirSync(path.dirname(at), { recursive: true });
-  fs.symlinkSync(target, at, 'dir');
+  fs.symlinkSync(target, at, 'junction');
 };
 
 /** The usual links: @vanilla-extract/css and recipes at the fixture root. */
@@ -78,7 +83,7 @@ export const veLinks = (): Record<string, string> => ({
   'node_modules/@vanilla-extract/recipes': installed('@vanilla-extract/recipes'),
 });
 
-function readAll(dir: string, ext: string): string {
+export function readAll(dir: string, ext: string): string {
   if (!fs.existsSync(dir)) return '';
   const out: string[] = [];
   for (const entry of fs.readdirSync(dir, { recursive: true, withFileTypes: true })) {
@@ -100,6 +105,8 @@ export async function build(
   dir: string,
   config: RsbuildConfig,
   pluginOptions?: Parameters<PluginFactory>[0],
+  /** Plugins registered after this plugin. */
+  after: RsbuildPlugin[] = [],
 ): Promise<BuildOutput> {
   const pluginVanillaExtract = await loadPlugin();
   const rsbuild = await createRsbuild({
@@ -108,7 +115,7 @@ export async function build(
       ...config,
       output: { minify: false, ...config.output },
       logLevel: 'error',
-      plugins: [...(config.plugins ?? []), pluginVanillaExtract(pluginOptions)],
+      plugins: [...(config.plugins ?? []), pluginVanillaExtract(pluginOptions), ...after],
     } as RsbuildConfig,
   });
   const result = await rsbuild.build();

@@ -42,13 +42,13 @@ export function getEnvironmentStore(key: string): EnvironmentStore {
 export function resolveVanillaExtract(
   root: string,
   fallbackFrom: string,
-): { require: NodeJS.Require; version: string } {
+): { require: NodeJS.Require; version: string; exports: unknown } {
   const tried: string[] = [];
   for (const from of [path.join(root, 'package.json'), fallbackFrom]) {
     const req = createRequire(from);
     try {
-      const { version } = req('@vanilla-extract/css/package.json') as { version: string };
-      return { require: req, version };
+      const { version, exports } = req('@vanilla-extract/css/package.json') as { version: string; exports?: unknown };
+      return { require: req, version, exports };
     } catch {
       tried.push(path.dirname(from));
     }

@@ -5,10 +5,9 @@ import path from 'node:path';
 import type { Rspack } from '@rsbuild/core';
 import type { FileScope } from '@vanilla-extract/css';
 import { ENTRY, LAYER } from './constants';
+import { cssUrl } from './paths';
 import { type EvalResult, type Processed, processEvalResult, type VanillaCssApi } from './process';
 import type { EnvironmentStore } from './store';
-
-export const toPosix = (p: string): string => p.split(path.sep).join('/');
 
 export const ASSET_RE: RegExp = /__ve_asset_([0-9a-f]+)_/g;
 export const assetMarker = (abs: string): string => `__ve_asset_${Buffer.from(abs).toString('hex')}_`;
@@ -67,10 +66,7 @@ export async function evaluateStyleFile(
     ve: loadVanillaCss(store),
     rewriteCss: (s, fileScope) => {
       const dir = path.dirname(path.resolve(store.root, fileScope.filePath));
-      return s.replace(ASSET_RE, (_, h: string) => {
-        const rel = toPosix(path.relative(dir, fromHex(h)));
-        return rel.startsWith('.') ? rel : `./${rel}`;
-      });
+      return s.replace(ASSET_RE, (_, h: string) => cssUrl(dir, fromHex(h)));
     },
   });
   return { result, ...processed };

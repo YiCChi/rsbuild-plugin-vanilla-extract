@@ -3,5 +3,12 @@ packages:
   - tests/*
 allowBuilds:
   esbuild: false
+  # Modern.js (tests/integrations): the build runs without their postinstall scripts.
+  "@swc/core": false
+  core-js: false
 catalog:
   playwright: 1.65.1
+# @rspress/core ships agent skills; the tests do not install them (pnpm asked on every install).
+permissions:
+  "@rspress/core":
+    skills: false

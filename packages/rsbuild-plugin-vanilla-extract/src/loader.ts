@@ -1,10 +1,10 @@
-import path from 'node:path';
 import type { Rspack } from '@rsbuild/core';
-import { COLLECTOR, ENTRY, REGISTRY, STORE } from './constants';
+import { COLLECTOR, ENTRY, ENTRY_RE, REGISTRY, STORE } from './constants';
 import { cssHash, cssRequest } from './css-loader';
 import { cssStore } from './css-store';
-import { ASSET_RE, assetMarker, type Evaluated, evaluateStyleFile, fromHex, toPosix } from './evaluate';
+import { ASSET_RE, assetMarker, type Evaluated, evaluateStyleFile, fromHex } from './evaluate';
 import { addFileScope, declaredExportNames, detectSyntax } from './file-scope';
+import { relativePosix } from './paths';
 import { type StringMapper, serializeVanillaModule } from './serialize';
 import { getEnvironmentStore } from './store';
 
@@ -46,7 +46,7 @@ async function run(ctx: Context, source: string, opts: LoaderOptions): Promise<s
 }
 
 function runtime(ctx: Context, source: string, key: string): string {
-  if (ctx.resourcePath !== ENTRY) return source; // registry.js, collector.js
+  if (!ENTRY_RE.test(ctx.resourcePath)) return source; // registry.js, collector.js
   const q = new URLSearchParams(ctx.resourceQuery.slice(1));
   if (q.has('ve-setup')) {
     return `
@@ -72,7 +72,7 @@ export { exportsNs };`;
 }
 
 function scoped(ctx: Context, source: string, { root, packageName, debug }: ScopedOptions): string {
-  const filePath = toPosix(path.relative(root, ctx.resourcePath));
+  const filePath = relativePosix(root, ctx.resourcePath);
   if (!debug) return addFileScope({ source, filePath, packageName });
   const args = `${JSON.stringify(filePath)}, ${JSON.stringify(declaredExportNames(source))}`;
   return addFileScope({
@@ -117,7 +117,7 @@ async function main(ctx: Context, source: string, { key, root, packageName, outp
     // if it ever runs, and rebuild next time: importModule recorded no dependencies.
     if ((err as Error | undefined)?.name !== 'ModuleBuildError') throw err;
     ctx.cacheable(false);
-    const rel = toPosix(path.relative(root, file));
+    const rel = relativePosix(root, file);
     return `throw new Error(${JSON.stringify(`[vanilla-extract] ${rel} was not evaluated: a module it imports failed to build.`)});`;
   }
   const { result, rename, scopes, unusedCompositionRegex } = evaluated;

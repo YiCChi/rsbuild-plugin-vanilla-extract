@@ -1,7 +1,16 @@
 // End-to-end through Rsbuild's JS API with the built plugin (dist/). Each case
 // reproduces a defect found in review; see the comments for the item numbers.
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  createRsbuild,
+  type ModifyRspackConfigUtils,
+  type RsbuildConfig,
+  type RsbuildPlugin,
+  type Rspack,
+} from '@rsbuild/core';
 import { afterAll, describe, expect, test } from '@rstest/core';
-import { build, installed, makeFixture, removeFixtures, veLinks } from './helpers/build';
+import { build, installed, loadPlugin, makeFixture, readAll, removeFixtures, veLinks } from './helpers/build';
 
 afterAll(removeFixtures);
 
@@ -271,6 +280,218 @@ describe('resolving @vanilla-extract/css (review item 2)', () => {
     const dir = makeFixture('nowhere', {});
     expect(() => resolveVanillaExtract(dir, `${dir}/fake-plugin/index.js`)).toThrow(
       /Cannot resolve "@vanilla-extract\/css" from .*Install it in your project/,
+    );
+  });
+});
+
+describe('externals of the output stay out of the eval layer (M2b: Rslib autoExternal)', () => {
+  // Rslib externalizes the package's dependencies, Rstest externalizes node_modules.
+  // Applied in the eval layer, such an external leaves a reference that nothing defines
+  // ("__rspack_external__... is not defined", "require is not defined").
+  const files = {
+    'src/button.css.ts': `import { recipe } from '@vanilla-extract/recipes';
+export const button = recipe({ base: { color: 'teal' }, variants: { size: { sm: { fontSize: 12 } } } });
+`,
+    'src/index.ts': `import { button } from './button.css';\nexport const cls = button({ size: 'sm' });\n`,
+  };
+  const recipes = '@vanilla-extract/recipes';
+  const promised = async ({ request }: { request?: string }) =>
+    request?.startsWith(recipes) ? `module ${request}` : undefined;
+  const callback = ({ request }: { request?: string }, cb: (err?: Error, value?: string) => void) =>
+    request?.startsWith(recipes) ? cb(undefined, `module ${request}`) : cb();
+
+  test.each([
+    ['string', [recipes, `${recipes}/createRuntimeFn`]],
+    ['RegExp', /^@vanilla-extract\/recipes/],
+    ['object', { [recipes]: `module ${recipes}`, [`${recipes}/createRuntimeFn`]: `module ${recipes}/createRuntimeFn` }],
+    ['function (callback)', callback],
+    ['function (promise)', promised],
+    [
+      'object with byLayer',
+      {
+        byLayer: {
+          default: {
+            [recipes]: `module ${recipes}`,
+            [`${recipes}/createRuntimeFn`]: `module ${recipes}/createRuntimeFn`,
+          },
+        },
+      },
+    ],
+  ] as const)('%s', async (_label, externals) => {
+    const dir = makeFixture('externals', files, veLinks());
+    const out = await build(dir, {
+      mode: 'production',
+      source: { entry: { index: './src/index.ts' } },
+      output: { target: 'node', module: true, externals: externals as never },
+    });
+    // The output keeps the external; the layer bundled recipes to evaluate the style file.
+    expect(out.js()).toMatch(/from ["']@vanilla-extract\/recipes\/createRuntimeFn["']/);
+    expect(out.js()).toMatch(/defaultClassName":"\w+"/);
+  });
+});
+
+describe('one plugin instance per environment (M2b: Rstest projects)', () => {
+  // `environments.<name>.plugins` (Rstest registers each project's plugins that way):
+  // every instance sees the rules of all environments' compilers, and used to fence the
+  // other instance's rules off, its runtime rule included ("registry is not iterable").
+  test('both environments evaluate their style files', async () => {
+    const pluginVanillaExtract = await loadPlugin();
+    const dir = makeFixture(
+      'per-env',
+      {
+        'src/a.css.ts': `import { style } from '@vanilla-extract/css';\nexport const a = style({ color: 'plum' });\n`,
+        'src/index.ts': `import { a } from './a.css';\nconsole.log(a);\n`,
+      },
+      veLinks(),
+    );
+    const rsbuild = await createRsbuild({
+      cwd: dir,
+      config: {
+        mode: 'production',
+        logLevel: 'error',
+        output: { minify: false },
+        environments: {
+          one: { output: { distPath: { root: 'dist/one' } }, plugins: [pluginVanillaExtract()] },
+          two: { output: { distPath: { root: 'dist/two' } }, plugins: [pluginVanillaExtract()] },
+        },
+      },
+    });
+    const result = await rsbuild.build();
+    await result.close();
+    for (const env of ['one', 'two']) {
+      expect(readAll(path.join(dir, 'dist', env), '.css')).toMatch(/color: plum/);
+      expect(readAll(path.join(dir, 'dist', env), '.js')).toMatch(/var a = "\w+";/);
+    }
+  });
+});
+
+describe('externals added after the plugin are fenced too (M2b review)', () => {
+  // Rsbuild applies `tools.rspack` and later plugin hooks after the plugin's own
+  // modifyRspackConfig; the plugin fences the final config (onBeforeCreateCompiler).
+  const files = {
+    'src/button.css.ts': `import { recipe } from '@vanilla-extract/recipes';
+export const button = recipe({ base: { color: 'teal' } });
+`,
+    'src/index.ts': `import { button } from './button.css';\nexport const cls = button();\n`,
+  };
+  const late: RsbuildPlugin = {
+    name: 'late-externals',
+    setup(api) {
+      api.modifyRspackConfig({
+        order: 'post',
+        handler: (config) => {
+          config.externals = [/^@vanilla-extract\/recipes/];
+        },
+      });
+    },
+  };
+  test.each([
+    ['tools.rspack object', { tools: { rspack: { externals: [/^@vanilla-extract\/recipes/] } } }],
+    [
+      'tools.rspack function',
+      {
+        tools: {
+          rspack: (c: Rspack.Configuration) => {
+            c.externals = [{ '@vanilla-extract/recipes': '@vanilla-extract/recipes' }, /^@vanilla-extract\/recipes/];
+          },
+        },
+      },
+    ],
+    ['a plugin after this one (modifyRspackConfig, order post)', { after: [late] }],
+    [
+      'new rspack.ExternalsPlugin in tools.rspack',
+      {
+        tools: {
+          rspack: (c: Rspack.Configuration, { rspack }: ModifyRspackConfigUtils) => {
+            c.plugins?.push(new rspack.ExternalsPlugin('module', [/^@vanilla-extract\/recipes/]));
+          },
+        },
+      },
+    ],
+  ] as const)('%s', async (_label, extra) => {
+    const dir = makeFixture('late-externals', files, veLinks());
+    const { after, ...config } = extra as RsbuildConfig & { after?: RsbuildPlugin[] };
+    const out = await build(
+      dir,
+      {
+        mode: 'production',
+        source: { entry: { index: './src/index.ts' } },
+        output: { target: 'node', module: true },
+        ...config,
+      },
+      undefined,
+      after,
+    );
+    expect(out.js()).toMatch(/from ["']@vanilla-extract\/recipes\/createRuntimeFn["']/);
+    expect(out.js()).toMatch(/defaultClassName":"\w+"/);
+  });
+});
+
+describe('registration', () => {
+  test('registering the plugin twice for one environment is an error', async () => {
+    const pluginVanillaExtract = await loadPlugin();
+    const dir = makeFixture('twice', { 'src/index.ts': 'export {};\n' }, veLinks());
+    await expect(build(dir, { plugins: [pluginVanillaExtract({ identifiers: 'debug' })] })).rejects.toThrow(
+      /registered more than once for environment "web"/,
+    );
+  });
+
+  test('a symlinked project root gives the same class names (file scopes are real paths)', async () => {
+    const files = {
+      'src/a.css.ts': `import { style } from '@vanilla-extract/css';\nexport const a = style({ color: 'plum' });\n`,
+      'src/index.ts': `import { a } from './a.css';\nconsole.log(a);\n`,
+    };
+    const real = makeFixture('root-real', files, veLinks());
+    const viaLink = `${real}-link`;
+    makeFixture.link(viaLink, real);
+    try {
+      const a = (await build(real, { mode: 'production' })).js();
+      const b = (await build(viaLink, { mode: 'production' })).js();
+      const cls = (js: string) => /var a = "(\w+)"/.exec(js)?.[1];
+      expect(cls(a)).toBeTruthy();
+      expect(cls(b)).toBe(cls(a));
+    } finally {
+      fs.rmSync(viaLink, { force: true });
+    }
+  });
+});
+
+describe('Module Federation shared modules in style files (M2b review)', () => {
+  test('a shared package imported by a style file fails with the reason', async () => {
+    const dir = makeFixture(
+      'mf-shared',
+      {
+        'src/button.css.ts': `import { recipe } from '@vanilla-extract/recipes';\nexport const button = recipe({ base: { color: 'teal' } });\n`,
+        'src/index.ts': `import { button } from './button.css';\nconsole.log(button());\n`,
+      },
+      veLinks(),
+    );
+    const errors: string[] = [];
+    const capture: RsbuildPlugin = {
+      name: 'capture',
+      setup(api) {
+        api.onAfterBuild(({ stats }) => {
+          for (const e of stats?.toJson({ errors: true }).errors ?? []) errors.push(e.message);
+        });
+      },
+    };
+    await expect(
+      build(dir, {
+        mode: 'production',
+        plugins: [capture],
+        tools: {
+          rspack: (c: Rspack.Configuration, { rspack }: ModifyRspackConfigUtils) => {
+            c.plugins?.push(
+              new rspack.sharing.ConsumeSharedPlugin({
+                consumes: { '@vanilla-extract/recipes': { singleton: true, requiredVersion: false } },
+              }),
+            );
+          },
+        },
+      }),
+    ).rejects.toThrow();
+    expect(errors.join('\n')).toMatch(
+      /imports "@vanilla-extract\/recipes", which Module Federation shares \(shareScope "default"\)/,
     );
   });
 });

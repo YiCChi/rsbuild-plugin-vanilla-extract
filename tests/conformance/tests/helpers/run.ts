@@ -498,7 +498,7 @@ export async function runAll(fixtures: FixtureSpec[] = FIXTURES): Promise<RunRes
       timings: { buildMs: t1 - t0, browserMs: t2 - t1, totalMs: t2 - t0, builds: tasks.length },
     };
   } catch (err) {
-    for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+    for (const d of dirs) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     throw err;
   }
 }
