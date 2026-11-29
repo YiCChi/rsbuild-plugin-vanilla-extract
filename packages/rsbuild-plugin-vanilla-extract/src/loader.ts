@@ -5,7 +5,7 @@ import { COLLECTOR, ENTRY, ENTRY_RE, REGISTRY, STORE } from './constants';
 import { cssHash, cssRequest } from './css-loader';
 import { cssStore } from './css-store';
 import { ASSET_RE, assetMarker, type Evaluated, evaluateStyleFile, fromHex } from './evaluate';
-import { addFileScope, declaredExportNames, detectSyntax } from './file-scope';
+import { addFileScope, declaredExportNames, detectSyntax, exportLocalNames } from './file-scope';
 import {
   collidingFiles,
   collisionCandidates,
@@ -98,7 +98,9 @@ export { exportsNs };`;
 function scoped(ctx: Context, source: string, { root, packageName, debug }: ScopedOptions): string {
   const filePath = relativePosix(root, ctx.resourcePath);
   if (!debug) return addFileScope({ source, filePath, packageName });
-  const args = `${JSON.stringify(filePath)}, ${JSON.stringify(declaredExportNames(source))}`;
+  const args = [filePath, declaredExportNames(source), exportLocalNames(source)]
+    .map((v) => JSON.stringify(v))
+    .join(', ');
   return addFileScope({
     source,
     filePath,

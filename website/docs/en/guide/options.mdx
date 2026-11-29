@@ -1,0 +1,179 @@
+---
+title: Options
+description: The options of pluginVanillaExtract(), what it exports, and which settings of the official plugins have no counterpart.
+---
+
+# Options
+
+```ts
+import { pluginVanillaExtract, type PluginVanillaExtractOptions } from 'rsbuild-plugin-vanilla-extract';
+
+pluginVanillaExtract(options?: PluginVanillaExtractOptions);
+```
+
+The plugin has two options. Everything else follows Rsbuild's own configuration:
+which environments emit CSS, minification, source maps, `url()` handling and caching.
+
+## `identifiers` {#identifiers}
+
+- **Type:** `'short' | 'debug' | ((args: IdentifierFunctionArgs) => string)`
+- **Default:** `'debug'` in development, `'short'` in production (Rsbuild's `mode`, per
+  environment)
+
+How vanilla-extract generates class names, CSS variable names, keyframes and other
+identifiers. The values mean what they mean for vanilla-extract's own `identifiers` option.
+
+### `'short'` {#identifiers-short}
+
+The file scope hash and a counter, e.g. `_1n0fr0s0`. These are the class names the official
+plugins give in production: a style file has the same `'short'` class names with this plugin
+and with `@vanilla-extract/webpack-plugin` in the same project. The file scope hash is computed
+from the package name and the path of the style file relative to the project root; the package
+name is that of the closest `package.json` with a `name` at or above the root, found the way the
+official plugins find it.
+
+```ts title="rsbuild.config.ts"
+pluginVanillaExtract({ identifiers: 'short' });
+```
+
+### `'debug'` {#identifiers-debug}
+
+The short identifier prefixed with the file name and the export that holds the value:
+`button_root__1n0fr0s0` for `export const root = style(...)` in `button.css.ts`. The plugin
+names identifiers after exports once the style file has run, without parsing it; the official
+plugins name them after variables with a Babel transform. Most names are the same; the
+[differences](/guide/differences#debug-names) are listed and tested.
+
+```ts title="rsbuild.config.ts"
+// Debug names in production too, e.g. for a staging build.
+pluginVanillaExtract({ identifiers: 'debug' });
+```
+
+### A function {#identifiers-function}
+
+```ts
+interface IdentifierFunctionArgs {
+  /** The short identifier: file scope hash and counter. */
+  hash: string;
+  /** The debug id vanilla-extract has for the value, if any. */
+  debugId?: string;
+  /** Path of the style file that set the file scope, relative to the project root, posix. */
+  filePath: string;
+  /** `name` of the closest package.json at or above the project root that has one ('' if none). */
+  packageName?: string;
+}
+```
+
+The return value is used as it is. vanilla-extract requires it to match
+`/^[A-Z_][0-9A-Z_-]+$/i` and throws otherwise.
+
+```ts title="rsbuild.config.ts"
+pluginVanillaExtract({
+  identifiers: ({ hash, debugId }) => (debugId ? `${debugId.replace(/[^\w-]/g, '_')}-${hash}` : `x${hash}`),
+});
+```
+
+With a function, `debugId` is only an id vanilla-extract has itself: an explicit
+`style({}, 'name')`, a `styleVariants` key, a recipe variant. Export names (this plugin) and
+variable names (the official plugins' Babel transform) are added for `'debug'` only, so a
+function gets the same arguments with both plugins (the conformance suite builds a fixture with
+a custom function and finds identical output in production and development).
+
+The function is part of the persistent cache digest by its source text (see
+[caching](/guide/how-it-works#caching)): a function that reads outside state should not be
+used with `performance.buildCache`.
+
+## `externals` {#externals}
+
+- **Type:** `string | RegExp | Array<string | RegExp>`
+- **Default:** none
+
+Packages that style files load with Node's `require` when they run, instead of having them
+bundled for evaluation. For packages that cannot be bundled: ones that read files next to their
+own code (`fs.readFileSync(path.join(__dirname, 'tokens.json'))`), load a native addon, or find
+code by a path computed at run time.
+
+```ts title="rsbuild.config.ts"
+pluginVanillaExtract({ externals: ['tokens-pkg', /^@acme\/native-/] });
+```
+
+- A string matches a request exactly (`'tokens-pkg'` does not match `'tokens-pkg/sub'`); a
+  RegExp is tested against the request.
+- The package is resolved from the project root, like `@vanilla-extract/css`. An external is one
+  module per request, shared by every style file that imports it, so it cannot be resolved from
+  each importer; the root is also where the app resolves it. A package that only a workspace
+  library depends on must be resolvable from the root.
+- Evaluation only: the output does not change. To keep a package out of the output, use
+  Rsbuild's `output.externals`.
+- Node keeps the package in its module cache: edits to it are not picked up until the process
+  restarts, and the persistent cache does not track it.
+- `@vanilla-extract/webpack-plugin` has an `externals` option with the same purpose (applied to
+  its child compiler). Strings and RegExps cover its common uses; functions and request maps are
+  not accepted here.
+
+## Registration {#registration}
+
+Register the plugin once per environment, either for all environments:
+
+```ts title="rsbuild.config.ts"
+import { defineConfig } from '@rsbuild/core';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+export default defineConfig({
+  plugins: [pluginVanillaExtract()],
+});
+```
+
+or for some of them:
+
+```ts title="rsbuild.config.ts"
+import { defineConfig } from '@rsbuild/core';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+export default defineConfig({
+  environments: {
+    web: { output: { distPath: { root: 'dist/web' } }, plugins: [pluginVanillaExtract()] },
+    ssr: {
+      source: { entry: { index: './src/server.ts' } },
+      output: { target: 'node', distPath: { root: 'dist/server' } },
+      plugins: [pluginVanillaExtract()],
+    },
+    // No style files in the worker.
+    worker: {
+      source: { entry: { index: './src/worker.ts' } },
+      output: { target: 'web-worker', distPath: { root: 'dist/worker' } },
+    },
+  },
+});
+```
+
+A second registration for the same environment (twice in `plugins`, or in `plugins` and in
+`environments.<name>.plugins`) is an error: each one would evaluate every style file. Give
+environments that render the same HTML the same `identifiers`, or their class names differ.
+
+## What follows Rsbuild's configuration {#rsbuild-config}
+
+| Behavior | Controlled by |
+| --- | --- |
+| Whether an environment emits CSS | `output.emitCss`; default `true` for `target: 'web'`, `false` for `node` and `web-worker`. Without CSS, style files export their class names only. |
+| CSS transforms, minification, source maps | Rsbuild's CSS pipeline: `tools.lightningcssLoader`, `output.minify`, `output.sourceMap` |
+| `url()` of assets used in style files | Rsbuild's asset rules and `tools.cssLoader.url` (leave it on) |
+| Injecting CSS with `<style>` | `output.injectStyles` |
+| Persistent cache | `performance.buildCache`; the plugin adds its version, the vanilla-extract version, its options, the target and the CSS settings to the cache digest |
+| Which files are style files | the file name: `/\.css\.(ts\|tsx\|js\|jsx\|mjs\|cjs\|mts\|cts)$/` |
+
+## What the package exports {#exports}
+
+| Export | Kind | |
+| --- | --- | --- |
+| `pluginVanillaExtract` | function | the plugin factory |
+| `PluginVanillaExtractOptions` | type | `{ identifiers?: IdentifierOption; externals?: LayerExternalsOption }` |
+| `LayerExternalsOption` | type | `string \| RegExp \| Array<string \| RegExp>` |
+| `IdentifierOption` | type | `'short' \| 'debug' \| ((args: IdentifierFunctionArgs) => string)` |
+| `IdentifierFunctionArgs` | type | the argument of an `identifiers` function |
+| `PLUGIN_NAME` | string | `'rsbuild:vanilla-extract'`, e.g. for `api.isPluginExists(PLUGIN_NAME)` in another plugin |
+
+## Options of the official plugins {#official-options}
+
+The [migration guide](/guide/migration#option-mapping) maps every option of
+`@vanilla-extract/webpack-plugin` and `@vanilla-extract/vite-plugin` to this plugin.

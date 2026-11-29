@@ -7,7 +7,7 @@ import type { FileScope } from '@vanilla-extract/css';
 import * as adapter from '@vanilla-extract/css/adapter';
 import { endFileScope, setFileScope } from '@vanilla-extract/css/fileScope';
 import { transformCss } from '@vanilla-extract/css/transformCss';
-import { declaredExportNames } from '../../src/file-scope';
+import { declaredExportNames, exportLocalNames } from '../../src/file-scope';
 import { type Collector, processEvalResult } from '../../src/process';
 import type { RegistryEntry } from '../../src/rename';
 import { createCollector } from '../../src/runtime/collector.js';
@@ -65,7 +65,8 @@ export function evaluate(files: StyleFile[], packageName = '', options: Evaluate
         endFileScope();
       }
       const declared = file.declared ?? (file.source ? declaredExportNames(file.source) : []);
-      register(file.filePath, declared, ns[file.filePath] as Record<string, unknown>);
+      const locals = file.source ? exportLocalNames(file.source) : {};
+      register(file.filePath, declared, locals, ns[file.filePath] as Record<string, unknown>);
     }
   } finally {
     adapter.removeAdapter();

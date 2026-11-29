@@ -1,0 +1,188 @@
+---
+title: Migrate from the webpack plugin
+description: Replace @vanilla-extract/webpack-plugin (and @vanilla-extract/babel-plugin) in an Rsbuild project, with an option mapping and a checklist. Also for projects coming from Vite.
+---
+
+import { PackageManagerTabs } from '@rspress/core/theme';
+
+# Migrate from the webpack plugin
+
+This guide moves an Rsbuild project from `@vanilla-extract/webpack-plugin`, set up as
+[Rsbuild's CSS-in-JS guide](https://rsbuild.rs/guide/styling/css-in-js) describes, to
+`rsbuild-plugin-vanilla-extract`. Style files do not change. Production class names stay the
+same, so a server, a CDN cache or snapshot tests that hold them keep working.
+
+## Before and after {#example}
+
+The example is a React app with a theme, a recipe, a global style and an SVG used in CSS.
+Both configuration files are a fixture of this repository: the tests build the app with each
+and require the same CSS rules, the same rendered markup and the same computed styles in
+Chromium in production, and the same class names in development.
+
+Before, with the configuration from Rsbuild's guide (plus `tools.cssLoader.url: false`, which
+the guide adds when style files import assets):
+
+```ts title="rsbuild.config.ts (before)" file="<root>/../tests/integrations/fixtures/migration/rsbuild.webpack-plugin.config.ts"
+```
+
+After:
+
+```ts title="rsbuild.config.ts (after)" file="<root>/../tests/integrations/fixtures/migration/rsbuild.config.ts"
+```
+
+The style files of the example, unchanged by the migration:
+
+```ts title="src/app.css.ts" file="<root>/../tests/integrations/fixtures/migration/src/app.css.ts"
+```
+
+```ts title="src/theme.css.ts" file="<root>/../tests/integrations/fixtures/migration/src/theme.css.ts"
+```
+
+## Steps {#steps}
+
+### 1. Swap the packages {#packages}
+
+<PackageManagerTabs command="install -D rsbuild-plugin-vanilla-extract" />
+
+Then remove the webpack plugin, and `webpack` if it was installed only as the plugin's peer
+dependency:
+
+<PackageManagerTabs command={{ npm: 'npm uninstall @vanilla-extract/webpack-plugin webpack', yarn: 'yarn remove @vanilla-extract/webpack-plugin webpack', pnpm: 'pnpm remove @vanilla-extract/webpack-plugin webpack', bun: 'bun remove @vanilla-extract/webpack-plugin webpack' }} />
+
+`@vanilla-extract/css`, `recipes`, `sprinkles` and `dynamic` stay as they are.
+
+### 2. Remove Babel, if it was there for vanilla-extract {#babel}
+
+Some projects add vanilla-extract's Babel plugin themselves: `@vanilla-extract/babel-plugin-debug-ids`
+(the current package, which names debug identifiers after variables) or the older
+`@vanilla-extract/babel-plugin` (debug ids and file scopes). Neither is needed: this plugin sets
+file scopes itself and names debug identifiers after exports. If `@rsbuild/plugin-babel` was in
+the project only for it, remove both:
+
+```ts title="rsbuild.config.ts"
+// Remove:
+// import { pluginBabel } from '@rsbuild/plugin-babel';
+// pluginBabel({
+//   include: /\.css\.ts$/,
+//   babelLoaderOptions: (config, { addPlugins }) => {
+//     addPlugins(['@vanilla-extract/babel-plugin-debug-ids']);
+//   },
+// }),
+```
+
+<PackageManagerTabs command={{ npm: 'npm uninstall @vanilla-extract/babel-plugin-debug-ids @vanilla-extract/babel-plugin @rsbuild/plugin-babel', yarn: 'yarn remove @vanilla-extract/babel-plugin-debug-ids @vanilla-extract/babel-plugin @rsbuild/plugin-babel', pnpm: 'pnpm remove @vanilla-extract/babel-plugin-debug-ids @vanilla-extract/babel-plugin @rsbuild/plugin-babel', bun: 'bun remove @vanilla-extract/babel-plugin-debug-ids @vanilla-extract/babel-plugin @rsbuild/plugin-babel' }} />
+
+Keep `@rsbuild/plugin-babel` if other Babel plugins need it.
+
+### 3. Replace the configuration {#config}
+
+- Remove `new VanillaExtractPlugin()` from `tools.rspack.plugins` and add
+  `pluginVanillaExtract()` to `plugins`.
+- Remove the `splitChunks.cacheGroups.vanilla` group. It worked around an HMR issue of the
+  webpack plugin's child compilation chunks
+  ([rsbuild#6049](https://github.com/web-infra-dev/rsbuild/issues/6049)). This plugin has no
+  child compilation; its HMR is tested with and without a vendors `splitChunks` group.
+- Remove `reactRefreshOptions.exclude: [/\.css\.ts$/]`, unless you want it for another reason.
+  React Refresh never reaches the modules the plugin evaluates (see
+  [the layer](/guide/how-it-works#fence)), and the HMR tests run with React Refresh on style
+  files.
+- Remove `tools.cssLoader.url: false`. With this plugin it breaks assets used in style files:
+  their URLs are relative to the source file and need css-loader to resolve them (see
+  [Troubleshooting](/guide/troubleshooting#css-loader-url)); the plugin warns at build time
+  while it is set. If other CSS needs some URLs left alone, use `url.filter` for those.
+- Move the webpack plugin's `externals` to this plugin's [`externals`](/guide/options#externals)
+  option.
+
+### 4. Check development class names {#dev-names}
+
+Production class names do not change. Development class names come from exports instead of
+variable names, so a few differ: values no export holds keep the file name only
+(`card__…` instead of `card_internal__…`), `styleVariants` keys such as `'1/2'` become
+`1_2`, and some values without a variable name now get the export's. The
+[Differences](/guide/differences#debug-names) page lists every pattern. This matters only if
+something matches development class names (end-to-end selectors, snapshot tests in
+development mode).
+
+### 5. Build and compare {#compare}
+
+Run `rsbuild build` before and after; with the same project root and `package.json` `name`,
+the production CSS files hold the same rules. Run `rsbuild dev` and edit a style file to check
+HMR.
+
+## Option mapping {#option-mapping}
+
+`@vanilla-extract/webpack-plugin` options:
+
+| Webpack plugin | This plugin | Why |
+| --- | --- | --- |
+| `identifiers` | [`identifiers`](/guide/options#identifiers) | Same values and defaults (`'debug'` in development, `'short'` in production). |
+| `outputCss` | not needed | CSS follows Rsbuild's `output.emitCss` per environment (`true` for web, `false` for node and web-worker). Set `output.emitCss` instead. |
+| `externals` | [`externals`](/guide/options#externals) | Same purpose: packages loaded with Node's `require` when style files run, instead of bundled. Strings and RegExps; resolved from the project root. |
+| `test` | not supported | Style files are the files matching `/\.css\.(ts\|tsx\|js\|jsx\|mjs\|cjs\|mts\|cts)$/` (the webpack plugin's default, plus `.mts` and `.cts`). |
+| `allowRuntime` (deprecated) | not supported | Deprecated upstream. |
+
+`@vanilla-extract/vite-plugin` options (for projects moving from Vite):
+
+| Vite plugin | This plugin | Why |
+| --- | --- | --- |
+| `identifiers` | [`identifiers`](/guide/options#identifiers) | Same values. |
+| `unstable_mode: 'emitCss'` | default | CSS is emitted through Rsbuild's CSS pipeline wherever `output.emitCss` is on. |
+| `unstable_mode: 'transform'` | not supported | Style files are always evaluated at build time. |
+| `unstable_mode: 'inlineCssInDev'` | `output.injectStyles` with the dev server | `output.injectStyles: true` alone applies to production builds too; set it per command (below). |
+| `unstable_pluginFilter` | not needed | The plugin evaluates style files in an isolated pipeline; other plugins never apply there. |
+
+```ts title="rsbuild.config.ts" fixture="getting-started/rsbuild.config.ts"
+import { defineConfig } from '@rsbuild/core';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+// Like `unstable_mode: 'inlineCssInDev'`: <style> tags with the dev server only.
+export default defineConfig(({ command }) => ({
+  plugins: [pluginVanillaExtract()],
+  output: { injectStyles: command === 'dev' },
+}));
+```
+
+Rsbuild settings the official setup needed:
+
+| Setting | With this plugin |
+| --- | --- |
+| `splitChunks.cacheGroups.vanilla` | remove |
+| `pluginReact({ reactRefreshOptions: { exclude: [/\.css\.ts$/] } })` | remove the option |
+| `tools.cssLoader.url: false` | remove (it breaks assets in style files) |
+| `@rsbuild/plugin-babel` + `@vanilla-extract/babel-plugin-debug-ids` (or `@vanilla-extract/babel-plugin`) | remove |
+
+## Coming from Vite {#vite}
+
+A project moving from Vite to Rsbuild replaces `@vanilla-extract/vite-plugin` with this plugin;
+style files do not change. Both plugins derive file scopes from the `package.json` `name` and
+the path relative to the project root, so production class names should stay the same with the
+same root; this repository's tests compare with the webpack plugin, not with Vite. Things to
+know:
+
+- Vite serves virtual `*.vanilla.css` modules; here the CSS goes through Rsbuild's CSS
+  pipeline, so the CSS settings of the Rsbuild config (`tools.lightningcssLoader`,
+  `output.minify`, ...) apply to it.
+- Vite aliases in `resolve.alias` move to Rsbuild's `resolve.alias`; tsconfig `paths` work
+  without a plugin.
+- A style file that imports a virtual module another Vite plugin serves cannot be evaluated:
+  the evaluation layer runs no foreign plugins or loaders.
+- vanilla-extract's Vite compiler keeps the class of an unused composition in exported strings
+  where this plugin (like the webpack plugin) strips it; see
+  [upstream differences](/guide/differences#upstream).
+
+## Checklist {#checklist}
+
+- [ ] `rsbuild-plugin-vanilla-extract` installed, `@vanilla-extract/webpack-plugin` removed
+  (and `webpack`, if it was only its peer)
+- [ ] `@vanilla-extract/babel-plugin-debug-ids` / `@vanilla-extract/babel-plugin` (and
+  `@rsbuild/plugin-babel`, if only for it) removed
+- [ ] `pluginVanillaExtract()` in `plugins`; `VanillaExtractPlugin` gone from
+  `tools.rspack.plugins`
+- [ ] the `vanilla` `splitChunks` group removed
+- [ ] the React Refresh exclude removed
+- [ ] `tools.cssLoader.url: false` removed (the build prints no `url: false` warning)
+- [ ] `externals` of the webpack plugin moved to this plugin's `externals`
+- [ ] `identifiers` carried over, if it was set
+- [ ] selectors or snapshots that match development class names checked against
+  [the differences](/guide/differences#debug-names)
+- [ ] production build compared; dev server and HMR checked

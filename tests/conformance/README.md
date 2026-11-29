@@ -200,7 +200,7 @@ prefixes that differ and requires them to equal the documented list.
 
 ## Documented deviations (development-mode build)
 
-The plugin README's "Debug class names come from exports" explains them. Rules:
+The docs site's "Differences" page (`website/docs/en/guide/differences.mdx`) explains them. Rules:
 `not-exported` (no export holds the value: file name only, or VE's own partial id),
 `escaped-key` (characters outside `[A-Za-z0-9_-]` become `_`), `named-by-export` (an export
 holds a value VE created without an id: named after the export), `array-index` (a value in

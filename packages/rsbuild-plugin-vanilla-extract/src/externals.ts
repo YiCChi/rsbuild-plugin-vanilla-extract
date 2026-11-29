@@ -55,6 +55,48 @@ export function ownExternals(key: string, requests: string[]): ExternalItem {
   return { byLayer: { [LAYER]: map } };
 }
 
+/** The `externals` option: requests the eval layer loads with Node's `require`. */
+export type LayerExternalsOption = string | RegExp | Array<string | RegExp>;
+
+const storeRequire = (key: string, request: string): string =>
+  `var ${STORE}[${JSON.stringify(key)}].requireExternal(${JSON.stringify(request)})`;
+
+/**
+ * The `externals` option, for the eval layer only: a matching request is not bundled but
+ * loaded by Node's `require` when the style file runs, through the environment store
+ * (like @vanilla-extract/css), resolved from the project root. (An external module is one module per
+ * request, shared by every importer, so it cannot resolve from each importer; the root
+ * is what the app resolves too.) Strings are an exact-request native lookup; RegExps one
+ * function that Rspack consults for requests of the eval layer only.
+ */
+export function optionExternals(key: string, option: LayerExternalsOption | undefined): ExternalItem[] {
+  const items = option === undefined ? [] : ([] as Array<string | RegExp>).concat(option);
+  const out: ExternalItem[] = [];
+  const strings = items.filter((i): i is string => typeof i === 'string');
+  const patterns = items.filter((i): i is RegExp => i instanceof RegExp);
+  if (items.length !== strings.length + patterns.length)
+    throw new Error('[vanilla-extract] `externals` takes strings and RegExps (or an array of them).');
+  if (strings.length)
+    out.push({ byLayer: { [LAYER]: Object.fromEntries(strings.map((r) => [r, storeRequire(key, r)])) } });
+  if (patterns.length) {
+    const fn: ExternalsFunction = (data, callback) => {
+      const request = data.request;
+      const hit =
+        request !== undefined &&
+        patterns.some((re) => {
+          re.lastIndex = 0;
+          const m = re.test(request);
+          re.lastIndex = 0;
+          return m;
+        });
+      if (hit) callback(undefined, storeRequire(key, request));
+      else callback();
+    };
+    out.push({ byLayer: { [LAYER]: fn } });
+  }
+  return out;
+}
+
 /** A request map or string list for every layer but the eval layer (native lookup). */
 const fencedMap = (map: Record<string, ExternalValue>): ExternalItem => ({
   byLayer: { [LAYER]: {}, default: map as ExternalItem },
@@ -181,13 +223,13 @@ export function fenceExternals(
   return out;
 }
 
-/** The externals of an environment: the plugin's own first, then `externals`, fenced. */
+/** The externals of an environment: the plugin's own first (eval layer), then `externals`, fenced. */
 export function layerExternals(
-  own: ExternalItem,
+  own: ExternalItem | ExternalItem[],
   externals: Rspack.Externals | undefined,
   mapResult?: ExternalResultMapper,
 ): ExternalItem[] {
-  return [own, ...fenceExternals(externals, mapResult)];
+  return [...([] as ExternalItem[]).concat(own), ...fenceExternals(externals, mapResult)];
 }
 
 /** Rspack's ExternalsPlugin (`new rspack.ExternalsPlugin(type, externals)`), by shape. */

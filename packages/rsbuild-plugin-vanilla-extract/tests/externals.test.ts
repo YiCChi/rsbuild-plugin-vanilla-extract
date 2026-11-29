@@ -9,6 +9,7 @@ import {
   isExternalsPlugin,
   joinedExternal,
   layerExternals,
+  optionExternals,
   ownExternals,
   vanillaCssRequests,
 } from '../src/externals';
@@ -68,6 +69,54 @@ describe('the plugin’s own externals', () => {
       ]),
     );
     expect(vanillaCssRequests(undefined)).toEqual(['@vanilla-extract/css']);
+  });
+});
+
+describe('the externals option (eval layer only, loaded with Node require)', () => {
+  test('strings: one native map for the eval layer, through requireExternal', () => {
+    const items = optionExternals('k', ['tokens-pkg', 'addon']);
+    expect(items).toHaveLength(1);
+    expect(jsCalls(items)).toBe(0);
+    const map = (items[0] as { byLayer: Record<string, Record<string, string>> }).byLayer;
+    expect(Object.keys(map)).toEqual([LAYER]);
+    expect(map[LAYER]).toEqual({
+      'tokens-pkg': `var ${STORE}["k"].requireExternal("tokens-pkg")`,
+      addon: `var ${STORE}["k"].requireExternal("addon")`,
+    });
+  });
+
+  test('a single string, a single RegExp', () => {
+    expect(optionExternals('k', 'tokens-pkg')).toHaveLength(1);
+    expect(optionExternals('k', /^tokens/)).toHaveLength(1);
+    expect(optionExternals('k', undefined)).toEqual([]);
+    expect(optionExternals('k', [])).toEqual([]);
+  });
+
+  test('RegExps: one function, in the eval layer only, the request loaded as written', async () => {
+    const items = optionExternals('k', ['a', /^tokens-pkg(\/|$)/g, /\.node$/]);
+    expect(items).toHaveLength(2);
+    const byLayer = (items[1] as { byLayer: Record<string, Item> }).byLayer;
+    expect(Object.keys(byLayer)).toEqual([LAYER]);
+    const fn = byLayer[LAYER] as Item;
+    for (let i = 0; i < 2; i++) {
+      expect(await call(fn, 'tokens-pkg/sub', LAYER)).toEqual({
+        value: `var ${STORE}["k"].requireExternal("tokens-pkg/sub")`,
+        type: undefined,
+      });
+    }
+    expect(await call(fn, './build/addon.node', LAYER)).toBeTruthy();
+    expect(await call(fn, 'other', LAYER)).toBeUndefined();
+  });
+
+  test('anything else is an error', () => {
+    expect(() => optionExternals('k', [{}] as never)).toThrow(/strings and RegExps/);
+  });
+
+  test('after the plugin’s own externals, before the fenced output externals', () => {
+    const own = [ownExternals('k', ['@vanilla-extract/css']), ...optionExternals('k', ['tokens-pkg'])];
+    const all = layerExternals(own, ['react']);
+    expect(all.slice(0, 2)).toEqual(own);
+    expect(all).toHaveLength(3);
   });
 });
 

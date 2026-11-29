@@ -1,15 +1,18 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import hash from '@emotion/hash';
 import type { RsbuildPlugin, Rspack } from '@rsbuild/core';
 import { CSS_TS, JS, LAYER, LIB_CSS_LOADER, LOADER, PLUGIN_NAME, RUNTIME_DIR_RE, VIRTUAL_CSS } from './constants';
-import { guardCssModules } from './css-modules';
+import { guardCssModules, hasCssLoaderUrlFalse } from './css-modules';
 import { cssStorePlugin } from './css-store';
 import {
   builtinRequests,
   fenceExternals,
   isExternalsPlugin,
+  type LayerExternalsOption,
   layerExternals,
+  optionExternals,
   ownExternals,
   vanillaCssRequests,
 } from './externals';
@@ -26,10 +29,12 @@ import {
   RSLIB_LIB_CSS_PLUGIN,
 } from './lib-css';
 import type { LoaderOptions } from './loader';
+import { findPackageName } from './paths';
 import { environmentStores, resolveVanillaExtract } from './store';
 import type { IdentifierOption } from './types';
 
 export { PLUGIN_NAME } from './constants';
+export type { LayerExternalsOption } from './externals';
 export type { IdentifierFunctionArgs, IdentifierOption } from './types';
 
 declare const __PLUGIN_VERSION__: string;
@@ -40,6 +45,14 @@ export interface PluginVanillaExtractOptions {
    * Defaults to `'debug'` in development and `'short'` in production.
    */
   identifiers?: IdentifierOption;
+  /**
+   * Packages that style files load with Node's `require` (resolved from the project
+   * root) instead of bundling them for evaluation: strings match a request exactly,
+   * RegExps test it. For packages that cannot be bundled, e.g. ones that read files
+   * next to their own code or load native addons. Applies to evaluation only, never to
+   * the output.
+   */
+  externals?: LayerExternalsOption;
 }
 
 /**
@@ -56,17 +69,9 @@ function realRoot(root: string): string {
   }
 }
 
-function readPackageName(root: string): string {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).name ?? '';
-  } catch {
-    return '';
-  }
-}
-
-/** Deterministic text of plugin options (functions by their source). */
+/** Deterministic text of plugin options (functions by their source, RegExps as literals). */
 const serializeOptions = (value: unknown): string =>
-  JSON.stringify(value, (_, v) => (typeof v === 'function' ? v.toString() : v)) ?? '';
+  JSON.stringify(value, (_, v) => (typeof v === 'function' || v instanceof RegExp ? v.toString() : v)) ?? '';
 
 type LoaderMode = LoaderOptions['mode'];
 
@@ -106,7 +111,7 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
     name: PLUGIN_NAME,
     setup(api) {
       const root = realRoot(api.context.rootPath);
-      const packageName = readPackageName(root);
+      const packageName = findPackageName(root);
       // One resolution root for @vanilla-extract/css, used by the eval layer and by the
       // loader's transformCss, so the adapter set by the runtime and the one used by
       // style() are the same instance.
@@ -122,6 +127,8 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
       const keys = new Map<string, string>();
       // Environments that are Rslib bundleless builds.
       const bundlelessEnvs = new Set<string>();
+      // Environments that emit CSS.
+      const cssEnvs = new Set<string>();
 
       // The persistent cache does not track plugin code and options (review: buildCache),
       // and Rsbuild's cache version does not include the target. Rspack 2.3.4 panics when
@@ -163,6 +170,7 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
         // node / web-worker targets unless output.emitCss says so.
         const { target, emitCss } = environment.config.output;
         const outputCss = emitCss ?? target === 'web';
+        if (outputCss) cssEnvs.add(environment.name);
         // Rslib bundleless output (lib-css.ts): `<name>_css.js`, and with CSS, one CSS file
         // per file scope.
         const bundleless = api.isPluginExists(RSLIB_LIB_CSS_PLUGIN, { environment: environment.name });
@@ -180,6 +188,7 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
           root,
           packageName,
           require: veRequire,
+          requireExternal: createRequire(path.join(root, 'package.json')),
           ...(rootDir === undefined ? {} : { lib: { rootDir } }),
         };
         config.plugins ??= [];
@@ -261,13 +270,19 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
           for (const config of bundlerConfigs) {
             const key = config.name === undefined ? undefined : keys.get(config.name);
             if (!key) continue;
+            if (cssEnvs.has(config.name as string) && hasCssLoaderUrlFalse(config.module?.rules)) {
+              api.logger.warn(
+                `[vanilla-extract] environment "${config.name}": css-loader has \`url: false\` (tools.cssLoader.url). The url() of assets that style files use stays a path relative to the style file and is not emitted. Remove it, or use \`url: { filter }\` to leave other URLs alone.`,
+              );
+            }
+            const own = [ownExternals(key, ownRequests), ...optionExternals(key, options.externals)];
             config.externals = bundlelessEnvs.has(config.name as string)
               ? layerExternals(
-                  ownExternals(key, ownRequests),
+                  own,
                   [libCssExternal, ...([] as Rspack.ExternalItem[]).concat(config.externals ?? [])],
                   libExternalResult,
                 )
-              : layerExternals(ownExternals(key, ownRequests), config.externals);
+              : layerExternals(own, config.externals);
             for (const plugin of config.plugins ?? []) {
               if (isExternalsPlugin(plugin)) plugin.externals = fenceExternals(plugin.externals);
             }

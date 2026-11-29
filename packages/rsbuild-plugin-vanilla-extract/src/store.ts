@@ -19,6 +19,8 @@ export interface EnvironmentStore {
    * layer and for the loader's own transformCss: one VE instance per environment.
    */
   require: VeRequire;
+  /** Loads the packages of the `externals` option, resolved from the project root. */
+  requireExternal: VeRequire;
   /** Rslib bundleless output with CSS (lib-css.ts): Rslib's root of the output tree. */
   lib?: { rootDir: string };
 }
