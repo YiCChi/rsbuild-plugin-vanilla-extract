@@ -28,6 +28,8 @@ if (!fs.existsSync(path.join(PKG, 'dist/index.js')) || oldestOutput < newestInpu
   const r = spawnSync('pnpm', ['--filter', 'rsbuild-plugin-vanilla-extract', 'run', 'build'], {
     cwd: path.join(PKG, '../..'),
     stdio: 'inherit',
+    // pnpm is pnpm.cmd on Windows, which only a shell runs.
+    shell: process.platform === 'win32',
   });
   process.exit(r.status ?? 1);
 }

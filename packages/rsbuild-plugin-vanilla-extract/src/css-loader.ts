@@ -24,7 +24,8 @@ import type { Rspack } from '@rsbuild/core';
 import type { FileScope } from '@vanilla-extract/css';
 import { CSS_LOADER } from './constants';
 import { cssStore } from './css-store';
-import { evaluateStyleFile, scopeKey, toPosix } from './evaluate';
+import { evaluateStyleFile, scopeKey } from './evaluate';
+import { relativePosix } from './paths';
 import { getEnvironmentStore } from './store';
 
 /** 96-bit content hash of a scope's CSS. */
@@ -91,7 +92,7 @@ async function run(ctx: Rspack.LoaderContext): Promise<string> {
 
   const file = ctx.resourcePath;
   const wantedScope = query.fileScope ?? {
-    filePath: toPosix(path.relative(store.root, file)),
+    filePath: relativePosix(store.root, file),
     packageName: store.packageName,
   };
   const wanted = scopeKey(wantedScope);
@@ -100,7 +101,7 @@ async function run(ctx: Rspack.LoaderContext): Promise<string> {
   if (!scope) {
     ctx.emitWarning(
       new Error(
-        `[vanilla-extract] evaluating ${toPosix(path.relative(store.root, file))} produced no CSS for file scope "${wantedScope.filePath}"${wantedScope.packageName ? ` (package "${wantedScope.packageName}")` : ''}; its virtual CSS module is empty.`,
+        `[vanilla-extract] evaluating ${relativePosix(store.root, file)} produced no CSS for file scope "${wantedScope.filePath}"${wantedScope.packageName ? ` (package "${wantedScope.packageName}")` : ''}; its virtual CSS module is empty.`,
       ),
     );
   }

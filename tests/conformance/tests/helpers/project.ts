@@ -31,6 +31,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// The long, real path of the temp directory. GitHub's Windows runners report an 8.3 TEMP
+// (C:\Users\RUNNER~1\...): the same directory in two spellings does not compare equal.
+const TMP = fs.realpathSync.native(os.tmpdir());
+
 export const CONFORMANCE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const UPSTREAM_DIR = path.join(CONFORMANCE_DIR, 'upstream');
 
@@ -340,7 +344,7 @@ export default defineConfig(mergeRsbuildConfig(${layers.join(', ')}, {
 
 /** Copy of a fixture in a fresh temp directory, ready to build with either plugin. */
 export function prepare(spec: FixtureSpec): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `ve-conformance-${spec.name.replace(/[/+]/g, '-')}-`));
+  const dir = fs.mkdtempSync(path.join(TMP, `ve-conformance-${spec.name.replace(/[/+]/g, '-')}-`));
   try {
     fs.writeFileSync(
       path.join(dir, 'package.json'),
@@ -368,14 +372,14 @@ export function prepare(spec: FixtureSpec): string {
     }
     return dir;
   } catch (err) {
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     throw err;
   }
 }
 
 function link(at: string, target: string): void {
   fs.mkdirSync(path.dirname(at), { recursive: true });
-  fs.symlinkSync(target, at, 'dir');
+  fs.symlinkSync(target, at, 'junction');
 }
 
 // pnpm runs scripts with NODE_PATH pointing at its virtual store and Rstest sets
@@ -404,7 +408,7 @@ export interface Output {
 /** `rsbuild build` of one variant of a fixture in one mode, in a child process. */
 export function build(dir: string, variant: Variant, mode: Mode): Promise<Output> {
   const out = path.join(dir, outDir(variant, mode));
-  fs.rmSync(out, { recursive: true, force: true });
+  fs.rmSync(out, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   const start = Date.now();
   return new Promise((resolve, reject) => {
     const p = spawn(process.execPath, [RSBUILD_BIN, 'build', '-c', configFile(variant, mode)], {

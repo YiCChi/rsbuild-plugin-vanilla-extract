@@ -10,6 +10,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// The long, real path of the temp directory. GitHub's Windows runners report an 8.3 TEMP
+// (C:\Users\RUNNER~1\...): the same directory in two spellings does not compare equal.
+const TMP = fs.realpathSync.native(os.tmpdir());
+
 const E2E_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 /** Real directory of a package installed for the e2e package (a direct dependency). */
@@ -71,7 +75,8 @@ const live = new Set<ChildProcess>();
 
 /** Remove every fixture directory created by this test file. */
 export function removeFixtures(): void {
-  for (const dir of created.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  for (const dir of created.splice(0))
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
 /** Kill every child process still running, then remove the fixtures. For afterAll(). */
@@ -105,7 +110,7 @@ export function writeFiles(dir: string, files: Files): void {
 }
 
 export function makeFixture(name: string, files: Files, { pkg = {}, config }: FixtureOptions = {}): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `ve-e2e-${name}-`));
+  const dir = fs.mkdtempSync(path.join(TMP, `ve-e2e-${name}-`));
   created.push(dir);
   writeFiles(dir, {
     'package.json': JSON.stringify({ name, private: true, type: 'module', ...pkg }, null, 2),
@@ -116,10 +121,10 @@ export function makeFixture(name: string, files: Files, { pkg = {}, config }: Fi
   return dir;
 }
 
-/** Symlink a directory at `at` (absolute paths). */
+/** Symlink a directory at `at` (absolute paths): a junction on Windows, which needs no privilege. */
 export function link(at: string, target: string): void {
   fs.mkdirSync(path.dirname(at), { recursive: true });
-  fs.symlinkSync(target, at, 'dir');
+  fs.symlinkSync(target, at, 'junction');
 }
 
 /**
@@ -164,7 +169,7 @@ export interface BuildResult {
 
 /** `rsbuild build` in a child process, after removing dist/. */
 export function build(dir: string, args: string[] = [], env: Record<string, string> = {}): Promise<BuildResult> {
-  fs.rmSync(path.join(dir, 'dist'), { recursive: true, force: true });
+  fs.rmSync(path.join(dir, 'dist'), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   return new Promise((resolve, reject) => {
     const p = track(spawn(process.execPath, [RSBUILD_BIN, 'build', ...args], { cwd: dir, env: childEnv(env) }));
     let log = '';

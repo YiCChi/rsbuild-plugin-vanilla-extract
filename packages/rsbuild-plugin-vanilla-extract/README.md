@@ -47,6 +47,10 @@ style file imports, `@vanilla-extract/recipes` and `@vanilla-extract/sprinkles`
 included, are resolved from the importing file, so workspace and library
 packages can depend on them without the app doing so.
 
+Register the plugin once per environment: in `plugins` (every environment) or in
+`environments.<name>.plugins`. A second registration for the same environment is an
+error, since each one would evaluate every style file.
+
 ## Options
 
 ### `identifiers`
@@ -60,6 +64,160 @@ are the same as those of the official plugins (same file scope hash).
 ```ts
 pluginVanillaExtract({ identifiers: 'short' });
 ```
+
+## Rstack tools
+
+Each setup below is built and checked by `tests/integrations` of this repository
+(class names in the output, CSS rules, and the rendered page in Chromium), with
+Rslib 1.1.0, Rstest 0.12.6, Rspress 2.1.5, storybook-react-rsbuild 3.6.4 (Storybook
+10.6.9) and Modern.js 3.13.0.
+
+### Rslib
+
+```ts
+// rslib.config.ts
+import { defineConfig } from '@rslib/core';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+export default defineConfig({
+  lib: [{ format: 'esm', bundle: true }],
+  output: { target: 'web' },
+  plugins: [pluginVanillaExtract()],
+});
+```
+
+- Bundle mode: the JS exports the class names; the CSS of all style files goes to
+  `dist/index.css`. As for any CSS in Rslib bundle mode, the JS does not import it:
+  expose it (`"exports": { "./index.css": "./dist/index.css" }`) and have consumers
+  import it. Consumers do not need this plugin.
+- Rslib's default `output.target` is `'node'`, where Rsbuild emits no CSS (for
+  vanilla-extract and plain CSS alike). A component library sets `target: 'web'`
+  (or `output.emitCss: true`).
+- Packages the library lists in `dependencies` stay external in the output (Rslib's
+  autoExternal), e.g. `@vanilla-extract/recipes/createRuntimeFn`; the plugin still
+  bundles them to evaluate the style files.
+- Rslib turns on Rspack's persistent cache. The plugin adds the target and
+  `output.emitCss` to the cache digest: Rspack 2.3.4 panics ("index out of bounds")
+  when it restores a cache written with more module rules than the current config has,
+  which switching the target through an environment variable did.
+- Bundleless mode (`bundle: false`) builds, with one `<file>.css.js` per style file,
+  but its CSS is named `<file>.css.css` and the CSS of a style file that others import
+  goes through an extra generated chunk. A layout like
+  `@vanilla-extract/rollup-plugin`'s is planned.
+
+### Rstest
+
+```ts
+// rstest.config.ts
+import { defineConfig } from '@rstest/core';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+export default defineConfig({
+  plugins: [pluginVanillaExtract()],
+});
+```
+
+Tests that import style files get the real class names (debug identifiers, since
+Rstest builds in development mode), in `node`, `jsdom` and `happy-dom` environments;
+`@vanilla-extract/jest-transform` is not needed. Registering the plugin per project
+(`projects: [{ plugins: [...] }]`) works too. Rstest externalizes `node_modules` in
+the output; style files still get their imports (`@vanilla-extract/recipes`, ...)
+bundled when they are evaluated.
+
+Rstest builds tests for target `node`, so no CSS reaches the document by default, the
+same as for `.css` files. For DOM tests that read computed styles, emit and inject the
+CSS with a small plugin:
+
+```ts
+const injectCss = {
+  name: 'inject-css',
+  setup(api) {
+    api.modifyEnvironmentConfig((config) => {
+      config.output.emitCss = true;
+      config.output.injectStyles = true;
+    });
+  },
+};
+
+export default defineConfig({ plugins: [pluginVanillaExtract(), injectCss] });
+```
+
+With it, theme, global and recipe CSS is in `<style>` elements and
+`getComputedStyle` returns the styled values (jsdom 28 returns `var(--…)` for values
+that come from a theme variable; happy-dom resolves them).
+
+### Rspress
+
+```ts
+// rspress.config.ts
+import { defineConfig } from '@rspress/core';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+export default defineConfig({
+  builderConfig: { plugins: [pluginVanillaExtract()] },
+});
+```
+
+Style files work in components used from MDX and in `theme/` (tested with a Layout
+slot).
+`rspress build` renders the pages in a node environment that emits no CSS; the HTML
+carries the same class names as the client bundle, whose CSS the pages link (route
+chunks bring the CSS of their components).
+
+### storybook-rsbuild
+
+`storybook-builder-rsbuild` (and `storybook-react-rsbuild` on top of it) loads the
+project's `rsbuild.config.*`, so registering the plugin there is enough:
+
+```ts
+// rsbuild.config.ts
+import { defineConfig } from '@rsbuild/core';
+import { pluginReact } from '@rsbuild/plugin-react';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+export default defineConfig({ plugins: [pluginReact(), pluginVanillaExtract()] });
+```
+
+Without such a file, add it in `.storybook/main.ts`:
+
+```ts
+import { mergeRsbuildConfig } from '@rsbuild/core';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+export default {
+  framework: 'storybook-react-rsbuild',
+  rsbuildFinal: (config) => mergeRsbuildConfig(config, { plugins: [pluginVanillaExtract()] }),
+};
+```
+
+`storybook build` and `storybook dev` both work, with the default `react-docgen`
+docgen.
+
+### Modern.js
+
+```ts
+// modern.config.ts
+import { appTools, defineConfig } from '@modern-js/app-tools';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+export default defineConfig({
+  plugins: [appTools()],
+  builderPlugins: [pluginVanillaExtract()],
+});
+```
+
+Works with SSR (`server: { ssr: true }`): the server bundle has the same class names
+as the client and no CSS; the server-rendered HTML links the CSS of its route.
+
+## Windows and project paths
+
+File scopes, and with them the class name hashes, are posix paths relative to the
+project root with symlinks resolved (a root reached through a symlink gives the same
+class names). The plugin compares paths the way Windows does (either separator, any
+drive letter or directory case). A project with the same layout and package name
+gets the same class names on Windows and POSIX; a style file on another drive than
+the root gets a hash of its absolute path. The CI workflow runs the unit, end-to-end,
+integration and conformance tests on `windows-latest` too.
 
 ## Differences from the official plugins
 
@@ -133,6 +291,16 @@ as an asset URL), not by your loaders or other plugins' rules. As a result:
   does not reach the output. The official plugins behave the same way.
 
 Top-level `await` is not supported in `.css.ts` files.
+
+Externals (`output.externals`, `tools.rspack`, other plugins, `new
+rspack.ExternalsPlugin(...)` in the config's plugins, Rslib's autoExternal) apply to
+the output only; the evaluation bundles those packages. Externals that a plugin adds
+from its `apply()` are not seen.
+
+Module Federation `shared` (and `consumes`) cannot be limited to the output in Rspack
+2.3.4. A style file that imports a shared package (directly or through a module it
+imports) fails the build with an error naming the package; keep such packages out of
+`shared`, or out of style files.
 
 ## How the CSS reaches Rsbuild
 

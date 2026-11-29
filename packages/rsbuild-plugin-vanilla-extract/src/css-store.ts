@@ -10,7 +10,7 @@
 // else goes. A failed compilation prunes nothing: its graph may be partial, and the
 // next build can still rebuild modules of the last successful one.
 import type { Rspack } from '@rsbuild/core';
-import { CSS_LOADER } from './constants';
+import { CSS_LOADER_QUERY_RE } from './constants';
 
 type Store = WeakMap<object, Map<string, string>>;
 const KEY = Symbol.for('rsbuild-plugin-vanilla-extract.css');
@@ -34,16 +34,14 @@ export function cssStore(compiler: object | undefined): Map<string, string> {
   return map;
 }
 
-const HASH_RE = /[?&]hash=([\w-]+)/;
+const HASH_RE = /(?:^|&)hash=([\w-]+)/;
 
 /** Hashes named by the virtual CSS modules of a compilation. */
 export function referencedHashes(compilation: Rspack.Compilation): Set<string> {
   const out = new Set<string>();
   for (const m of compilation.modules) {
-    const id = m.identifier();
-    const at = id.indexOf(`${CSS_LOADER}?`);
-    if (at === -1) continue;
-    const hash = HASH_RE.exec(id.slice(at + CSS_LOADER.length))?.[1];
+    const query = CSS_LOADER_QUERY_RE.exec(m.identifier())?.[1];
+    const hash = query === undefined ? undefined : HASH_RE.exec(query)?.[1];
     if (hash) out.add(hash);
   }
   return out;

@@ -57,7 +57,8 @@ describe.skipIf(Boolean(launchError))('conformance', () => {
   });
 
   afterAll(() => {
-    for (const dir of run?.dirs ?? []) fs.rmSync(dir, { recursive: true, force: true });
+    for (const dir of run?.dirs ?? [])
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
 
   describe.each(FIXTURES.map((f) => f.name))('%s', (name) => {

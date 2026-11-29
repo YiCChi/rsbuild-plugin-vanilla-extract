@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, test } from '@rstest/core';
+import { afterAll, describe, expect, test } from '@rstest/core';
 import { PLUGIN_NAME as CONSTANT_NAME, CSS_LOADER, ENTRY, REGISTRY, RUNTIME_DIR } from '../src/constants';
 import vanillaCssLoader, { cssHash, cssRequest, parseCssQuery } from '../src/css-loader';
 import { cssStore } from '../src/css-store';
@@ -12,6 +12,7 @@ import { environmentStores } from '../src/store';
 
 describe('virtual CSS request', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 've-css-request-'));
+  afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(path.join(root, 'src'));
   fs.writeFileSync(path.join(root, 'src/button.css.ts'), '');
   const file = path.join(root, 'src/app.css.ts');
@@ -95,6 +96,7 @@ describe('package surface', () => {
 
 describe('virtual CSS loader', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 've-css-loader-'));
+  afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
   const key = 'unit-css-loader';
   environmentStores()[key] = {
     identifiers: 'short',
