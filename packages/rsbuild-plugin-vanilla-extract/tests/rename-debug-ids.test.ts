@@ -360,6 +360,28 @@ describe('babel-plugin-debug-ids cases we do not match (documented)', () => {
     expect(b.strings.reset).toMatch(re(`^papa\\.mockFilename_reset__${ID}$`));
   });
 
+  // Both found by tests/conformance (fixtures/recipes, tests/compiler/fixtures/recipes).
+  test('recipe variant given an existing local class: the class keeps the bare file prefix (Babel: "calm")', () => {
+    const a = ours('const calm = style({});\nexport const button = recipe({ variants: { tone: { calm } } });', () => {
+      const calm = style({ color: 'red' });
+      return { button: recipe({ variants: { tone: { calm } } }) };
+    });
+    // VE wraps the class in a composition, which the rename names after the export. No
+    // selector uses that composition, so the serializer strips it (as the official
+    // plugin does) and the export ends up holding the local class with its bare name.
+    expect(a.strings['button().0.variantClassNames.tone.calm']).toMatch(
+      re(`^mockFilename_button_tone_calm__${ID} mockFilename__${ID}$`),
+    );
+  });
+
+  test('variants of a local recipe: VE\'s own variant id, no recipe name (Babel: "basic_size_sm")', () => {
+    const a = ours('const basic = recipe({ variants: { size: { sm: {} } } });', () => {
+      const basic = recipe({ variants: { size: { sm: { color: 'red' } } } });
+      return { internal: basic.classNames.variants.size.sm } as Ns;
+    });
+    expect(a.css).toMatch(re(`\\.mockFilename_size_sm__${ID} \\{`));
+  });
+
   test('recipe without base: base class named after the export (Babel/VE: bare file prefix)', () => {
     const a = ours('export const button = recipe({});', () => ({ button: recipe({}) }));
     const b = official('', () => ({ button: recipe({}, 'button') }));

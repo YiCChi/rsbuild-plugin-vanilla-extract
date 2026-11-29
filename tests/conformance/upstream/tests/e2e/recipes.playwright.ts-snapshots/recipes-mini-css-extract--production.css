@@ -1,0 +1,58 @@
+.spi1fr2 {
+  --spi1fr0: powderblue;
+  --spi1fr1: white;
+}
+.spi1fr3 {
+  --spi1fr0: crimson;
+  --spi1fr1: black;
+}
+.spi1fr4 {
+  border: 0;
+}
+.spi1fr5 {
+  border-radius: 6px;
+  background: var(--spi1fr0);
+  color: var(--spi1fr1);
+  transition: all 0.2s ease;
+}
+.spi1fr5:hover {
+  transform: translateY(-3px);
+}
+.spi1fr6 {
+  font-size: 16px;
+  line-height: 24px;
+}
+.spi1fr7 {
+  font-size: 24px;
+  line-height: 40px;
+}
+.spi1fr9:hover {
+  box-shadow: 0 10px 6px -6px #777;
+}
+.spi1fra {
+  font-weight: bold;
+}
+.spi1frc {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.spi1frd {
+  gap: 20px;
+}
+.spi1frg {
+  font-size: 24px;
+  line-height: 40px;
+  background-color: red;
+}
+.spi1frf .spi1frg {
+  background-color: blue;
+}
+@media only screen and (min-width: 600px) {
+  .spi1frb {
+    border: 2px green solid;
+  }
+  .spi1frd {
+    gap: 30px;
+  }
+}

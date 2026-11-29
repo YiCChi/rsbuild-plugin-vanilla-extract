@@ -136,6 +136,59 @@ export const box = style({ color: 'red' });
   });
 });
 
+describe('CommonJS style files (conformance: supplemental/cjs)', () => {
+  // Upstream evaluates the file and serializes `module.exports`. `import * as ns` of a
+  // CommonJS module also has `default` (= module.exports): it must not become an
+  // `export default` of the compiled style module.
+  test.each(['production', 'development'] as const)('%s: named exports only, as module.exports has', async (mode) => {
+    const dir = makeFixture(
+      `cjs-${mode}`,
+      {
+        'src/styles.css.js': `const { style } = require('@vanilla-extract/css');
+exports.box = style({ color: 'red' });
+exports.label = style({ color: 'blue' });
+`,
+        'src/index.ts': `import * as m from './styles.css.js';
+(globalThis as any).CJS = { keys: Object.keys(m).sort(), box: m.box, label: (m as any).label };
+`,
+      },
+      veLinks(),
+    );
+    const out = await build(dir, {
+      mode,
+      environments: { node: { output: { target: 'node', distPath: { root: 'dist/server' } } } },
+    });
+    const r = (await out.run('dist/server/index.js', 'CJS')) as { keys: string[]; box: string; label: string };
+    expect(r.keys).toEqual(['box', 'label']);
+    expect(r.box).toMatch(mode === 'development' ? /^styles_box__\w+$/ : /^_?\w+$/);
+    expect(out.js('dist/server')).not.toContain('__default__');
+  });
+
+  test('a CommonJS module compiled from ESM keeps its `default`, as upstream serializes it', async () => {
+    const dir = makeFixture(
+      'cjs-esmodule',
+      {
+        'src/styles.css.js': `Object.defineProperty(exports, '__esModule', { value: true });
+const { style } = require('@vanilla-extract/css');
+exports.box = style({ color: 'red' });
+exports.default = style({ color: 'blue' });
+`,
+        'src/index.ts': `import * as m from './styles.css.js';
+(globalThis as any).CJS_ESM = { keys: Object.keys(m).sort(), def: (m as any).default };
+`,
+      },
+      veLinks(),
+    );
+    const out = await build(dir, {
+      mode: 'production',
+      environments: { node: { output: { target: 'node', distPath: { root: 'dist/server' } } } },
+    });
+    const r = (await out.run('dist/server/index.js', 'CJS_ESM')) as { keys: string[]; def: string };
+    expect(r.keys).toEqual(['box', 'default']);
+    expect(typeof r.def).toBe('string');
+  });
+});
+
 describe('exported values (review items 6, 7, 8)', () => {
   const KEYS = `import { style, createVar, createThemeContract, createGlobalTheme, assignVars } from '@vanilla-extract/css';
 export const accent = createVar();

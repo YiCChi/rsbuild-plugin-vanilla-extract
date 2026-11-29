@@ -67,24 +67,59 @@ pluginVanillaExtract({ identifiers: 'short' });
 
 The official plugins run a Babel transform to pass each variable name as a
 debug id. This plugin names identifiers after the export that holds them, once
-the style file has run. For exported values the result is the same;
+the style file has run. For most exported values the result is the same;
 the differences are:
 
-| Code                                                 | Official                                            | This plugin                                               |
-| ---------------------------------------------------- | --------------------------------------------------- | --------------------------------------------------------- |
-| `export const root = style(...)`                     | `card_root__…`                                      | `card_root__…`                                            |
-| `export const tone = styleVariants({ info })`        | `card_tone_info__…`                                 | `card_tone_info__…`                                       |
-| `styleVariants({ '1/2': …, '0.5': … })`              | `card_width_1\/2__…` (escaped)                      | `card_width_1_2__…`, `card_width_0_5__…`                  |
-| `export const [themeClass, vars] = createTheme(...)` | `theme_themeClass__…`                               | same; contract vars (`--color-brand__…`, `--foo__…`) kept |
-| `export const accent = createVar()`                  | `--accent__…`                                       | `--accent__…`                                             |
-| `recipe` base / variant / compound                   | `card_card__…` / `…_size_sm__…` / `…_compound_0__…` | same                                                      |
-| `style({}, 'custom')`                                | `card_custom__…`                                    | `card_custom__…` (explicit ids are kept)                  |
-| `export { root as alias }`                           | `card_root__…`                                      | `card_root__…`                                            |
-| `const internal = style(...)` (not exported)         | `card_internal__…`                                  | `card__…` (file name, no variable name)                   |
-| `export default style(...)`                          | `card_default__…`                                   | `card__…` (file name, no variable name)                   |
-| `export const list = [style(...)]`                   | `card_list__…`                                      | `card_list_0__…`                                          |
+| Code                                                                          | Official                                            | This plugin                                               |
+| ----------------------------------------------------------------------------- | --------------------------------------------------- | --------------------------------------------------------- |
+| `export const root = style(...)`                                              | `card_root__…`                                      | `card_root__…`                                            |
+| `export const tone = styleVariants({ info })`                                 | `card_tone_info__…`                                 | `card_tone_info__…`                                       |
+| `styleVariants({ '1/2': …, '0.5': … })`                                       | `card_width_1\/2__…` (escaped)                      | `card_width_1_2__…`, `card_width_0_5__…`                  |
+| `export const [themeClass, vars] = createTheme(...)`                          | `theme_themeClass__…`                               | same; contract vars (`--color-brand__…`, `--foo__…`) kept |
+| `export const accent = createVar()`                                           | `--accent__…`                                       | `--accent__…`                                             |
+| `recipe` base / variant / compound                                            | `card_card__…` / `…_size_sm__…` / `…_compound_0__…` | same                                                      |
+| `style({}, 'custom')`                                                         | `card_custom__…`                                    | `card_custom__…` (explicit ids are kept)                  |
+| `export { root as alias }`                                                    | `card_root__…`                                      | `card_root__…`                                            |
+| `const internal = style(...)` (not exported)                                  | `card_internal__…`                                  | `card__…` (file name, no variable name)                   |
+| `export default style(...)`                                                   | `card_default__…`                                   | `card__…` (file name, no variable name)                   |
+| `export const list = [style(...)]`                                            | `card_list__…`                                      | `card_list_0__…`                                          |
+| `const color = createVar()` (not exported)                                    | `--color__…`                                        | `--…` (no name)                                           |
+| `export const a = style([style(...), ...])`: the nested call                  | `card_a__…`                                         | `card__…` (file name)                                     |
+| `export const reset = layer({ parent: 'lib' })`                               | `lib.card_reset__…`                                 | `lib.card__…` (file name)                                 |
+| Variants of `const local = recipe(...)` (not exported)                        | `card_local_size_sm__…`                             | `card_size_sm__…` (VE's own variant id)                   |
+| `recipe({ variants: { tone: { calm } } })` with `calm` a local class or theme | `card_calm__…`                                      | `card__…` (file name)                                     |
+| `export const button = recipe({ variants })` (no `base`)                      | `card__…` (VE gives the base no id)                 | `card_button__…`                                          |
+| `export const box = sprinkles({ ... })` used in a selector                    | `card__…`                                           | `card_box__…`                                             |
 
-Production builds (`'short'`) are not affected.
+Production builds (`'short'`) are not affected. `tests/conformance` builds vanilla-extract's
+own fixtures with this plugin and with `@vanilla-extract/webpack-plugin` on Rsbuild and
+asserts that these rows are the only differences in development and that production
+output is identical.
+
+### Paths with template placeholders
+
+Style files in directories such as `[id]` or `[[id]]` (Next.js dynamic routes) build.
+`@vanilla-extract/webpack-plugin` 2.3.27 on Rsbuild 2.3.5 fails on them ("Didn't get a
+result from child compiler"). It names its child compiler's output after the file path with
+`[id]` escaped as `[\id\]`, webpack's syntax for a literal `[id]`. Rspack 2.3.4 keeps the
+backslashes in the asset name, so the asset the plugin then looks up under the file path
+is not there.
+
+### Global styles in `"sideEffects": false` packages
+
+Style files are marked as side effects, so a file that holds only `globalStyle` calls
+keeps its CSS when it sits in a package that declares `"sideEffects": false`.
+`@vanilla-extract/webpack-plugin` marks only its virtual CSS modules; Rspack drops such a
+file and its global styles with it.
+
+### Assets imported by style files
+
+An asset a style file uses in CSS reaches the CSS as a relative URL to the asset's source
+file, which css-loader resolves and emits like any other `url()`. Rsbuild's guide tells
+users of `@vanilla-extract/webpack-plugin` to set `tools.cssLoader.url: false`; with this
+plugin, leave it out (or limit it with `url.filter`): with URL handling off, those
+relative URLs are not resolved. An exported asset (`export const logo = logoUrl`) becomes
+an import of the asset in the compiled module.
 
 ### Style files are evaluated in an isolated pipeline
 
