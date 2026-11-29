@@ -1,4 +1,4 @@
-// Library output for Rslib's bundleless mode (`bundle: false`), design §6.1:
+// Library output for Rslib's bundleless mode (`bundle: false`), design §5:
 //
 //   src/theme/theme.css.ts   -> dist/theme/theme_css.js    (import "./theme_css.css"; exports)
 //                               dist/theme/theme_css.css   (the theme's CSS)
@@ -32,9 +32,11 @@
 // output tree (`outBase`) is the `rootDir` option of libCssExtractLoader in the CSS rules.
 import fs from 'node:fs';
 import path from 'node:path';
+
 import hash from '@emotion/hash';
 import type { Rspack } from '@rsbuild/core';
 import type { FileScope } from '@vanilla-extract/css';
+
 import { CSS_LOADER, CSS_TS } from './constants';
 import type { ExternalData, ExternalsFunction, ExternalValue } from './externals';
 import { hasDefaultExport } from './file-scope';

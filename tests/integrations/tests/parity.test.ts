@@ -1,10 +1,12 @@
-// Setups where this plugin must give what @vanilla-extract/webpack-plugin gives on Rsbuild
-// (found in the M3b review): a package that only loads through Node (`externals`), a
+// Setups where this plugin must give what @vanilla-extract/webpack-plugin gives on Rsbuild:
+// a package that only loads through Node (`externals`), a
 // project root without a named package.json (the package name file scopes carry), and
 // values exported through `export { local as exported }` lists (development names).
 import fs from 'node:fs';
 import path from 'node:path';
+
 import { afterAll, describe, expect, test } from '@rstest/core';
+
 import { BIN, cleanup, makeFixture, readAll, run } from './helpers/fixture';
 
 afterAll(cleanup);

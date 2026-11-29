@@ -1,4 +1,4 @@
-# LF everywhere, also in Windows checkouts: Biome checks line endings, and fixtures and
+# LF everywhere, also in Windows checkouts: oxfmt checks line endings, and fixtures and
 # snapshots are compared byte for byte.
 * text=auto eol=lf
 *.png binary

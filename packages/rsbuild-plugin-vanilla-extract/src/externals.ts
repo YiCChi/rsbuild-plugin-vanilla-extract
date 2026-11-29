@@ -9,7 +9,9 @@
 // keeps native items native and joins each run of RegExp / function items into one
 // function: at most one JavaScript call per request and run.
 import { builtinModules, isBuiltin } from 'node:module';
+
 import type { Rspack } from '@rsbuild/core';
+
 import { LAYER, STORE } from './constants';
 
 type ExternalItem = Rspack.ExternalItem;

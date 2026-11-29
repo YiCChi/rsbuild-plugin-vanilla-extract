@@ -4,7 +4,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
 import type { Browser } from 'playwright';
+
 import { EXCEPTIONS } from '../expected';
 import {
   ASSERTIONS,
@@ -432,8 +434,8 @@ async function summarizeMode(
   }
   for (const a of ASSERTIONS.filter((x) => x.fixture === spec.name && x.mode === mode)) {
     const what = `compiler.test.ts:${a.line} ${a.check.kind}`;
-    let ok = false;
-    let detail = '';
+    let ok: boolean;
+    let detail: string;
     if (a.check.kind === 'imports') {
       const actual = cssImportsOf(oursProbeJs, a.check.file);
       ok = JSON.stringify(actual) === JSON.stringify(a.check.imports);

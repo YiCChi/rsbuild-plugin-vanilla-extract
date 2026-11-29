@@ -8,6 +8,7 @@
 // `2xl`). The hash half tells which file created the identifier, so the map depends
 // only on that file's own exports and is the same no matter which entry evaluated it.
 import hash from '@emotion/hash';
+
 import { getFunctionSerializer } from './serialize';
 
 /**

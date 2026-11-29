@@ -1,4 +1,5 @@
 // Supplemental fixture (this repository, not upstream): a CommonJS style file.
+// rslint-disable-next-line @typescript-eslint/no-require-imports -- the point of this fixture is a CommonJS style file.
 const { createVar, style } = require('@vanilla-extract/css');
 
 const color = createVar();

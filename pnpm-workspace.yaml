@@ -1,17 +1,44 @@
 packages:
   - packages/*
   - tests/*
-  - website
+saveExact: true
+
+# Release management (CONTRIBUTING.md): `pnpm change` records intents in .changeset/,
+# `pnpm version -r` applies them. The changelogs are committed (CHANGELOG.md of each
+# package; the GitHub Releases take their notes from it). The private packages have no
+# version, so pnpm does not release them.
+versioning:
+  changelog:
+    storage: repository
+
+# Versions shared by more than one workspace package.
+catalog:
+  '@rsbuild/core': 2.3.5
+  '@rsbuild/plugin-react': 2.1.1
+  '@rslib/core': 1.1.0
+  '@rstest/core': 0.12.6
+  # The types of the lowest Node release in `engines` (dependabot skips its majors).
+  '@types/node': 22.20.7
+  '@vanilla-extract/css': 1.21.3
+  '@vanilla-extract/recipes': 0.5.7
+  '@vanilla-extract/webpack-plugin': 2.3.27
+  playwright: 1.65.1
+  react: 19.3.1
+  react-dom: 19.3.1
+  typescript: 7.0.2
+  webpack: 5.113.0
+
+minimumReleaseAge: 1440
+
 allowBuilds:
   esbuild: false
   # Modern.js (tests/integrations): the build runs without their postinstall scripts.
-  "@swc/core": false
+  '@swc/core': false
   core-js: false
   # Vite (tests/integrations, consumer builds): no watcher needed for `vite build`.
-  "@parcel/watcher": false
-catalog:
-  playwright: 1.65.1
-# @rspress/core ships agent skills; the tests do not install them (pnpm asked on every install).
+  '@parcel/watcher': false
+# @rspress/core (tests/integrations) ships agent skills; the tests do not install them (pnpm
+# asked on every install).
 permissions:
-  "@rspress/core":
+  '@rspress/core':
     skills: false

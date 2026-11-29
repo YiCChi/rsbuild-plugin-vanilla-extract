@@ -1,5 +1,6 @@
 // Supplemental fixture (this repository, not upstream): renders every style.
 import { assignInlineVars } from '@vanilla-extract/dynamic';
+
 import { section, sectionTitle } from './at-rules.css';
 import { spinner } from './motion.css';
 import { accented, alias, card, inlineVars, list } from './recipes.css';

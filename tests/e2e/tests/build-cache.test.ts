@@ -1,7 +1,9 @@
 // Persistent cache (performance.buildCache) across separate rsbuild processes.
 import fs from 'node:fs';
 import path from 'node:path';
+
 import { afterAll, describe, expect, test } from '@rstest/core';
+
 import { APP } from './helpers/app';
 import { build, CONFIG, cleanup, css, js, makeFixture } from './helpers/fixture';
 
@@ -40,7 +42,7 @@ describe('build-cache', () => {
 });
 
 // The eval layer's SWC options inherit Rsbuild's (decorators, parser settings) on the final
-// config, which Rspack does not hash into the style module's cache (review of PR #2, 2.3):
+// config, which Rspack does not hash into the style module's cache:
 // switching `source.decorators` through an environment variable, same config file, must
 // not reuse what the other semantics evaluated.
 describe('build-cache: inherited SWC options', () => {
@@ -79,7 +81,7 @@ export const a = style({ color: seen[0] === 'legacy' ? 'rgb(1, 2, 3)' : 'rgb(4, 
   });
 });
 
-// The virtual CSS request names the CSS by hash and the CSS lives in memory (design §7.2).
+// The virtual CSS request names the CSS by hash and the CSS lives in memory (design §4).
 // Across processes, either side may come from the persistent cache while the other one
 // rebuilds. A pass-through loader on the virtual CSS with its own file dependency lets
 // the test invalidate the CSS modules alone.

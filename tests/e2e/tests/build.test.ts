@@ -1,8 +1,10 @@
 // Production / development builds through the rsbuild CLI. One describe per scenario
-// of the M0 spike (`git show f718207:docs/spike/verify.mjs`); test names keep its check names.
+// of the first prototype (`git show f718207:docs/spike/verify.mjs`); test names keep its check names.
 import fs from 'node:fs';
 import path from 'node:path';
+
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
+
 import { APP } from './helpers/app';
 import {
   type BuildResult,
@@ -96,7 +98,7 @@ describe('side-effects-false', () => {
 });
 
 // Rules added by other plugins (config time or from apply(), like ReactRefreshRspackPlugin)
-// must never run on modules evaluated in the eval layer (review B3).
+// must never run on modules evaluated in the eval layer.
 describe('layer-fence', () => {
   test('config-time and apply()-time foreign rules stay out of the eval layer', async () => {
     const dir = makeFixture(
@@ -145,7 +147,7 @@ describe('alias', () => {
 });
 
 describe('vendors-cachegroup', () => {
-  test('VE CSS stays out of vendors.css (review M6)', async () => {
+  test('VE CSS stays out of vendors.css', async () => {
     const dir = makeFixture('vendors-cachegroup', APP, {
       config: CONFIG(
         `{ tools: { rspack: { optimization: { splitChunks: { chunks: 'all', cacheGroups: { vendors: { test: /[\\\\/]node_modules[\\\\/]/, name: 'vendors', enforce: true } } } } } } }`,
@@ -186,7 +188,7 @@ export const label = \`img:\${big}\`;
     r = await build(dir);
   });
 
-  test('asset above inline limit builds (review M5)', () => {
+  test('asset above inline limit builds', () => {
     expect(r.ok, r.log).toBe(true);
   });
 
@@ -233,7 +235,7 @@ describe('circular', () => {
     expect(r.ok, r.log).toBe(true);
   });
 
-  test('no duplicated rules (review M4)', () => {
+  test('no duplicated rules', () => {
     expect(count(css(dir), 'z-index: 3')).toBe(1);
     expect(count(css(dir), 'hotpink')).toBe(1);
   });
@@ -268,7 +270,7 @@ describe('ssr-environments', () => {
 });
 
 // A composition without own rules that is used in a selector keeps its class in the export,
-// in web and node builds alike (review M1a #1).
+// in web and node builds alike.
 describe('selector-composition', () => {
   let dir: string;
   let prod: BuildResult;
@@ -321,7 +323,7 @@ export const neverUsed = style([a]);
 });
 
 // A workspace package (outside node_modules) whose style files use recipes and a
-// @vanilla-extract/* package the app itself cannot resolve (review M1a #2).
+// @vanilla-extract/* package the app itself cannot resolve.
 describe('workspace-package', () => {
   let dir: string;
   let r: BuildResult;
@@ -368,7 +370,7 @@ export const button = recipe({ base: { padding: pad }, variants: { size: { sm: {
   });
 });
 
-// An ES module that mentions require( in a comment is still treated as ESM (review M1a #4).
+// An ES module that mentions require( in a comment is still treated as ESM.
 describe('mixed-syntax', () => {
   test('debug names survive (ESM footer)', async () => {
     const dir = makeFixture('mixed-syntax', {

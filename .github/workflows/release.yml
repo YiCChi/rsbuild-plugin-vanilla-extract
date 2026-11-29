@@ -1,0 +1,177 @@
+name: Release
+
+# Every push to main: publish the versions that are not on npm yet (the merged release
+# pull request) and create their tags and GitHub Releases, then turn the pending change
+# intents into the release pull request. The logic is in scripts/release.mjs; the flow and
+# the settings it needs are described in CONTRIBUTING.md.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+# One run at a time, and none cancelled halfway through a publish.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  status:
+    name: Status
+    # Only main of this repository: a fork, or a dispatch on another branch, does nothing.
+    # Every other job needs this one.
+    if: github.repository == 'YiCChi/rsbuild-plugin-vanilla-extract' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # Whether a release pull request is open (`stale`).
+      pull-requests: read
+    outputs:
+      publish: ${{ steps.status.outputs.publish }}
+      tag: ${{ steps.status.outputs.tag }}
+      prepare: ${{ steps.status.outputs.prepare }}
+      stale: ${{ steps.status.outputs.stale }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # pnpm from "packageManager", Node from "devEngines.runtime". Nothing to install:
+      # the script needs pnpm (workspace, release plan), npm and gh.
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+
+      # Before the first release (published by hand) every output is false, with a notice.
+      - id: status
+        run: node scripts/release.mjs status
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # Builds and packs the versions to publish, without an OIDC token: install and build
+  # scripts never run where a publish token can be minted.
+  pack:
+    name: Pack
+    needs: status
+    if: github.repository == 'YiCChi/rsbuild-plugin-vanilla-extract' && needs.status.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      # The full history: the run must be for the commit that introduced the version.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # No dependency cache in the release jobs.
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+
+      - run: pnpm install --frozen-lockfile
+
+      # `prepack` builds each package.
+      - run: node scripts/release.mjs pack --out "$RUNNER_TEMP/packed"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packed
+          path: ${{ runner.temp }}/packed
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish
+    needs: [status, pack]
+    if: github.repository == 'YiCChi/rsbuild-plugin-vanilla-extract' && needs.status.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The npm trusted publisher names this environment; it only deploys from main.
+    environment: npm
+    permissions:
+      contents: read
+      # npm trusted publishing (OIDC): no npm token, provenance from this job.
+      id-token: write
+    steps:
+      # For the script and the pnpm version; nothing is installed or built here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packed
+          path: ${{ runner.temp }}/packed
+
+      # The tarballs, without lifecycle scripts, with `--provenance` (fails without one).
+      - run: node scripts/release.mjs publish --dir "$RUNNER_TEMP/packed"
+
+  tag:
+    name: Tag and GitHub Release
+    needs: [status, pack, publish]
+    if: >-
+      github.repository == 'YiCChi/rsbuild-plugin-vanilla-extract' && !cancelled() &&
+      needs.pack.result != 'failure' && needs.publish.result != 'failure' &&
+      (needs.status.outputs.publish == 'true' || needs.status.outputs.tag == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # Tags and releases.
+      contents: write
+    steps:
+      # The full history and the tags: the tag goes on the commit that introduced the version.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+
+      # After a publish, wait until npm lists the new versions.
+      - run: node scripts/release.mjs tag ${WAIT:+--wait}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WAIT: ${{ needs.publish.result == 'success' && '1' || '' }}
+
+  prepare:
+    name: Release pull request
+    needs: [status, pack, publish]
+    # After a publish: pnpm folds intents into a version that is not on npm yet. Without
+    # pending intents (`stale`) it closes the open release pull request.
+    if: >-
+      github.repository == 'YiCChi/rsbuild-plugin-vanilla-extract' && !cancelled() &&
+      needs.pack.result != 'failure' && needs.publish.result != 'failure' &&
+      (needs.status.outputs.prepare == 'true' || needs.status.outputs.stale == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # Push (or delete) the release branch.
+      contents: write
+      # Open, update or close the release pull request.
+      pull-requests: write
+      # Start ci.yml on the release branch (workflow_dispatch).
+      actions: write
+    steps:
+      # The token stays in the git config for the push of the release branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+
+      # For `pnpm fmt` on the changelogs that `pnpm version -r` writes.
+      - run: pnpm install --frozen-lockfile
+
+      - run: node scripts/release.mjs prepare
+        env:
+          GH_TOKEN: ${{ github.token }}

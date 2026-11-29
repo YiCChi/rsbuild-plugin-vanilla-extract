@@ -6,6 +6,7 @@
 // RSBUILD_VANILLA_EXTRACT_DEBUG=store makes the plugin log the store size after each
 // compilation; it is a test hook, not an API.
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
+
 import { APP } from './helpers/app';
 import {
   BUILD_DONE,

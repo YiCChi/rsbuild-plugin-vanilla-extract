@@ -1,7 +1,8 @@
 // End-to-end through Rsbuild's JS API with the built plugin (dist/). Each case
-// reproduces a defect found in review; see the comments for the item numbers.
+// reproduces a defect that an earlier version had.
 import fs from 'node:fs';
 import path from 'node:path';
+
 import hash from '@emotion/hash';
 import {
   createLogger,
@@ -12,6 +13,7 @@ import {
   type Rspack,
 } from '@rsbuild/core';
 import { afterAll, describe, expect, rs, test } from '@rstest/core';
+
 import { build, installed, loadPlugin, makeFixture, readAll, removeFixtures, veLinks } from './helpers/build';
 
 afterAll(removeFixtures);
@@ -32,7 +34,7 @@ export const parent = style({ selectors: { [\`\${usedInSelector} &\`]: { color: 
 const expose = (key: string, mod: string) =>
   `import * as m from '${mod}';\n(globalThis as any)[${JSON.stringify(key)}] = JSON.parse(JSON.stringify(m));\n`;
 
-describe('compositions used in selectors (review item 1, 5)', () => {
+describe('compositions used in selectors', () => {
   test('prod: the export keeps the composition class that the CSS selector uses', async () => {
     const dir = makeFixture(
       'comp-prod',
@@ -89,7 +91,7 @@ describe('compositions used in selectors (review item 1, 5)', () => {
   });
 });
 
-describe('workspace packages (review item 2)', () => {
+describe('workspace packages', () => {
   test('a workspace package using recipes builds when the app cannot resolve @vanilla-extract/recipes', async () => {
     const dir = makeFixture(
       'mono',
@@ -132,7 +134,7 @@ export const button = recipe({ base: { padding: 4 }, variants: { size: { sm: { f
   });
 });
 
-describe('module syntax detection (review item 4)', () => {
+describe('module syntax detection', () => {
   test('an ES module that mentions require() in a comment keeps its debug names', async () => {
     const dir = makeFixture(
       'mixed',
@@ -203,7 +205,7 @@ exports.default = style({ color: 'blue' });
     expect(typeof r.def).toBe('string');
   });
 
-  // PR review 2.5: upstream serializes `Object.entries(module.exports)` of a function
+  // Upstream serializes `Object.entries(module.exports)` of a function
   // export too (checked against @vanilla-extract/integration 8.0.11 processVanillaFile):
   // its own enumerable properties are the exports, the function itself is not exported,
   // and a recipe() (whose `variants` is a plain function) is an invalid export.
@@ -254,7 +256,7 @@ module.exports = recipe({ base: { color: 'red' } });
   });
 });
 
-describe('exported values (review items 6, 7, 8)', () => {
+describe('exported values', () => {
   const KEYS = `import { style, createVar, createThemeContract, createGlobalTheme, assignVars } from '@vanilla-extract/css';
 export const accent = createVar();
 export const vars = createThemeContract({ color: null });
@@ -289,7 +291,14 @@ export const nested = { shared };
     });
     const css = out.css('dist/static');
     const r = (await out.run('dist/server/index.js', 'KEYS')) as {
-      ns: Record<string, any>;
+      ns: {
+        accent: string;
+        cls: string;
+        inlineVars: Record<string, string>;
+        byClass: Record<string, unknown>;
+        vars: { color: string };
+        flat: { foo: string };
+      };
       same: boolean;
       nested: boolean;
     };
@@ -309,7 +318,7 @@ export const nested = { shared };
   });
 });
 
-describe('when CSS is emitted (review item 9: same rule as Rsbuild, emitCss ?? target === "web")', () => {
+describe('when CSS is emitted (same rule as Rsbuild, emitCss ?? target === "web")', () => {
   const files = {
     'src/a.css.ts': `import { style } from '@vanilla-extract/css';\nexport const a = style({ color: 'olive' });\n`,
     'src/index.ts': `import { a } from './a.css';\nconsole.log(a);\n`,
@@ -330,7 +339,7 @@ describe('when CSS is emitted (review item 9: same rule as Rsbuild, emitCss ?? t
   });
 });
 
-describe('resolving @vanilla-extract/css (review item 2)', () => {
+describe('resolving @vanilla-extract/css', () => {
   test('a readable error when neither the project nor the plugin can resolve it', async () => {
     const { resolveVanillaExtract } = await import('../src/store');
     const dir = makeFixture('nowhere', {});
@@ -340,7 +349,7 @@ describe('resolving @vanilla-extract/css (review item 2)', () => {
   });
 });
 
-describe('externals of the output stay out of the eval layer (M2b: Rslib autoExternal)', () => {
+describe('externals of the output stay out of the eval layer (Rslib autoExternal)', () => {
   // Rslib externalizes the package's dependencies, Rstest externalizes node_modules.
   // Applied in the eval layer, such an external leaves a reference that nothing defines
   // ("__rspack_external__... is not defined", "require is not defined").
@@ -386,7 +395,7 @@ export const button = recipe({ base: { color: 'teal' }, variants: { size: { sm: 
   });
 });
 
-describe('one plugin instance per environment (M2b: Rstest projects)', () => {
+describe('one plugin instance per environment (Rstest projects)', () => {
   // `environments.<name>.plugins` (Rstest registers each project's plugins that way):
   // every instance sees the rules of all environments' compilers, and used to fence the
   // other instance's rules off, its runtime rule included ("registry is not iterable").
@@ -421,7 +430,7 @@ describe('one plugin instance per environment (M2b: Rstest projects)', () => {
   });
 });
 
-describe('externals added after the plugin are fenced too (M2b review)', () => {
+describe('externals added after the plugin are fenced too', () => {
   // Rsbuild applies `tools.rspack` and later plugin hooks after the plugin's own
   // modifyRspackConfig; the plugin fences the final config (onBeforeCreateCompiler).
   const files = {
@@ -512,7 +521,7 @@ describe('registration', () => {
   });
 });
 
-describe('Module Federation shared modules in style files (M2b review)', () => {
+describe('Module Federation shared modules in style files', () => {
   test('a shared package imported by a style file fails with the reason', async () => {
     const dir = makeFixture(
       'mf-shared',
@@ -552,7 +561,7 @@ describe('Module Federation shared modules in style files (M2b review)', () => {
   });
 });
 
-// Milestone M3 (design §6.1): Rslib bundleless output, detected from Rslib's CSS rules.
+// Rslib bundleless output, detected from Rslib's CSS rules.
 describe('Rslib', () => {
   const files = {
     'src/theme.css.ts': `import { createTheme } from '@vanilla-extract/css';\nexport const [themeClass, vars] = createTheme({ brand: 'plum' });\n`,
@@ -652,7 +661,7 @@ describe('Rslib', () => {
   });
 });
 
-describe('the externals option (M3b review: packages that cannot be bundled)', () => {
+describe('the externals option (packages that cannot be bundled)', () => {
   // A package that reads a file next to its own code: bundled into the eval layer, its
   // __dirname is not its directory.
   const tokensPkg = {
@@ -697,7 +706,7 @@ export const a = style({ color: tokens.brand, padding: size });
   });
 });
 
-describe('package name of the file scopes (M3b review: as getPackageInfo finds it)', () => {
+describe('package name of the file scopes (as getPackageInfo finds it)', () => {
   const files = {
     'app/src/a.css.ts': `import { style } from '@vanilla-extract/css';\nexport const a = style({ color: 'plum' });\n`,
     'app/src/index.ts': `import { a } from './a.css';\n(globalThis as any).PKG_A = a;\n`,
@@ -715,7 +724,7 @@ describe('package name of the file scopes (M3b review: as getPackageInfo finds i
   });
 });
 
-describe('tools.cssLoader.url: false (M3b review)', () => {
+describe('tools.cssLoader.url: false', () => {
   const files = {
     'src/a.css.ts': `import { style } from '@vanilla-extract/css';\nexport const a = style({ color: 'plum' });\n`,
     'src/index.ts': `import { a } from './a.css';\nconsole.log(a);\n`,
@@ -747,7 +756,7 @@ describe('tools.cssLoader.url: false (M3b review)', () => {
   });
 });
 
-// PR review 2.7.1: the guard on css-loader's `modules.auto` runs on the final config, so it
+// The guard on css-loader's `modules.auto` runs on the final config, so it
 // also covers css-loader options that `tools.rspack` (or a later plugin) sets.
 describe('output.cssModules.auto set through tools.rspack', () => {
   /** Every css-loader of `rules` treats each file under `src/` as a CSS Module. */
@@ -800,7 +809,7 @@ describe('output.cssModules.auto set through tools.rspack', () => {
   });
 });
 
-// PR review 2.7.2: the environment store (globalThis) is keyed by package, environment,
+// The environment store (globalThis) is keyed by package, environment,
 // identifiers, and what else changes evaluation: two builds of one project in one process
 // must not share an entry when they differ, and a closed compiler releases its own.
 describe('the environment store', () => {
@@ -853,7 +862,7 @@ describe('the environment store', () => {
   });
 });
 
-// PR review 5.2.1: style files run through the main compilation's module pipeline, so
+// Style files run through the main compilation's module pipeline, so
 // `source.define` applies to them and to what they import.
 describe('source.define', () => {
   test.each(['production', 'development'] as const)('%s: a style file gets the defined values', async (mode) => {
@@ -877,7 +886,7 @@ export const a = style({ color: brand, padding: process.env.VE_PAD });
   });
 });
 
-// PR review 6.2.1 / 6.2.2: which style files are compiled, and options of other integrations.
+// Which style files are compiled, and options of other integrations.
 describe('include / exclude', () => {
   const files = {
     'src/in/a.css.ts': `export const where = typeof window === 'undefined' ? 'build' : 'runtime';\n`,
@@ -918,7 +927,7 @@ describe('include / exclude', () => {
     expect(out.js()).toContain('kit_button__abc0');
   });
 
-  // Fix review 3: the app's JS imports only its own style file, which composes a class of
+  // The app's JS imports only its own style file, which composes a class of
   // the compiled library; the library's CSS comes with it, before the app's own.
   test.each(['production', 'development'] as const)(
     '%s: a style file composing a class of compiled output brings that CSS along',
@@ -942,7 +951,7 @@ describe('include / exclude', () => {
     },
   );
 
-  // Review of PR #2, 2.1: `include` / `exclude` decide what the main compilation compiles;
+  // `include` / `exclude` decide what the main compilation compiles;
   // in the eval layer every style file is still run with its file scope, and the ones
   // `exclude` names are compiled output, whose CSS comes along.
   const composing = (lib: Record<string, string>) => ({
@@ -1022,7 +1031,7 @@ describe('options of the official plugins', () => {
     return seen.filter((w) => w.includes('[vanilla-extract]'));
   };
 
-  // Fix review 6: an error only for a value that asks for another build than this one.
+  // An error only for a value that asks for another build than this one.
   test.each([
     ['outputCss: false', { outputCss: false }, /`outputCss`.*`output\.emitCss`/],
     ['test', { test: /\.css\.ts$/ }, /`test`.*`include` \/ `exclude`.*narrow that set.*cannot add/],
@@ -1053,14 +1062,14 @@ describe('options of the official plugins', () => {
     expect(await warningsOf({ identifiers: 'short', externals: [], include: /x/, exclude: /y/ })).toEqual([]);
   });
 
-  test('options set to undefined: nothing (fix review 6)', async () => {
+  test('options set to undefined: nothing', async () => {
     expect(
       await warningsOf({ outputCss: undefined, test: undefined, esbuildOptions: undefined, foo: undefined }),
     ).toEqual([]);
   });
 });
 
-// PR review 1.2: the eval layer parses and transforms modules with the parser-relevant
+// The eval layer parses and transforms modules with the parser-relevant
 // settings of Rsbuild's own SWC options (decorators, import attributes), not with its
 // plugins or client transforms.
 describe('decorators in modules that style files import', () => {

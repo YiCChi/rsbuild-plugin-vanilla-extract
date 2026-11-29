@@ -2,6 +2,6 @@
   "name": "side-effect-free-lib",
   "version": "1.0.0",
   "type": "module",
-  "main": "index.js",
-  "sideEffects": false
+  "sideEffects": false,
+  "main": "index.js"
 }

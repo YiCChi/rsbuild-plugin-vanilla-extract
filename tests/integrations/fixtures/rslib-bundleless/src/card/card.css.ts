@@ -1,7 +1,9 @@
 import { style } from '@vanilla-extract/css';
+
+import logo from './logo.svg';
+
 import { focusRing } from '../shared.css';
 import { vars } from '../theme/theme.css';
-import logo from './logo.svg';
 
 export const card = style([
   focusRing,

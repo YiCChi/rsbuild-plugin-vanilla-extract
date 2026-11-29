@@ -1,11 +1,13 @@
 // Several Rsbuild instances of one project in one process share an environment store
 // entry (same package, environment and options: same key). It lives while any of their
 // compilers does: closing one must not take it from another that is still building or
-// watching (review of the fix branch, item 1). A single instance that builds again
+// watching. A single instance that builds again
 // registers it again.
 import path from 'node:path';
+
 import { createRsbuild, type RsbuildPlugin, type Rspack } from '@rsbuild/core';
 import { afterAll, describe, expect, rs, test } from '@rstest/core';
+
 import { loadPlugin, makeFixture, readAll, removeFixtures, veLinks, waitUntil, writeFileAtomic } from './helpers/build';
 
 afterAll(removeFixtures);
@@ -40,7 +42,7 @@ const onDone = (fn: (hasErrors: boolean) => void): RsbuildPlugin => ({
   },
 });
 
-describe('one store entry, several instances (fix review 1)', () => {
+describe('one store entry, several instances', () => {
   test('two builds of one root at once: the small one finishing does not break the big one', async () => {
     const pluginVanillaExtract = await loadPlugin();
     const dir = makeFixture('store-concurrent', files(), veLinks());
@@ -121,7 +123,7 @@ describe('one store entry, several instances (fix review 1)', () => {
     }
   });
 
-  // Review of PR #2, 2.3: an entry goes into the store when a compiler takes it, not when
+  // An entry goes into the store when a compiler takes it, not when
   // the config is made (inspectConfig makes no compiler, so nothing would release it).
   test('inspectConfig alone leaves nothing in the store', async () => {
     const pluginVanillaExtract = await loadPlugin();

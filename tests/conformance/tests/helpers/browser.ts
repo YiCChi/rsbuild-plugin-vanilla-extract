@@ -2,6 +2,7 @@
 // answered from the output directory on disk.
 import fs from 'node:fs';
 import path from 'node:path';
+
 import pixelmatch from 'pixelmatch';
 import { type Browser, type BrowserContext, chromium } from 'playwright';
 import { PNG } from 'pngjs';
