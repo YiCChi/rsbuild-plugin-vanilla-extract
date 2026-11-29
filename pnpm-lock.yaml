@@ -466,6 +466,8 @@ importers:
         specifier: 'catalog:'
         version: 5.113.0(@swc/core@1.16.22(@swc/helpers@0.5.24))(clean-css@5.3.3)(cssnano@5.1.15(postcss@8.5.34))(csso@4.2.0)(esbuild@0.28.2)(html-minifier-terser@7.2.0)(lightningcss@1.33.0)(postcss@8.5.34)(svgo@2.8.4)
 
+  tests/release: {}
+
   website:
     devDependencies:
       '@rspress/core':

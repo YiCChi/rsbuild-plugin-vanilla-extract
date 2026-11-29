@@ -1,5 +1,5 @@
-// Runs pnpm from a script (scripts/lint-package.mjs, scripts/check-compat.mjs), on
-// POSIX and on Windows.
+// Runs pnpm from a script (scripts/lint-package.mjs, scripts/check-compat.mjs,
+// scripts/release.mjs), on POSIX and on Windows.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,7 +12,7 @@ const WIN = process.platform === 'win32';
  * `npm_execpath` may name it without the extension); older ones are a JS file run by Node.
  * A `pnpm.cmd` shim (or pnpm from PATH on Windows) only runs through cmd.exe.
  */
-function pnpmCommand() {
+export function pnpmCommand() {
   const exec = process.env.npm_execpath;
   if (exec && /\.[cm]?js$/i.test(exec) && fs.existsSync(exec)) return { file: process.execPath, args: [exec] };
   if (exec && /^pnpm(?:\.exe|\.cmd)?$/i.test(path.basename(exec))) {
@@ -24,7 +24,7 @@ function pnpmCommand() {
 }
 
 /** One argument for cmd.exe: quoted when it has anything but plain path characters. */
-const quote = (arg) => (/^[\w@.,/:\\=+-]+$/.test(arg) ? arg : `"${arg.replace(/"/g, '""')}"`);
+export const quote = (arg) => (/^[\w@.,/:\\=+-]+$/.test(arg) ? arg : `"${arg.replace(/"/g, '""')}"`);
 
 /** Run pnpm with `args` in `cwd`; throws when pnpm fails. */
 export function pnpm(args, cwd) {
