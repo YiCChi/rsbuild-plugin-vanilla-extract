@@ -13,6 +13,7 @@ dependency (`@emotion/hash`). Production class names are the same as those of
 - Design notes: [`docs/design.md`](./docs/design.md)
 - Repository: <https://github.com/YiCChi/rsbuild-plugin-vanilla-extract> (issues: [GitHub issues](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/issues))
 - Changelog: [`packages/rsbuild-plugin-vanilla-extract/CHANGELOG.md`](./packages/rsbuild-plugin-vanilla-extract/CHANGELOG.md)
+- Change intents and releases: [`CONTRIBUTING.md`](./CONTRIBUTING.md)
 
 ## Workspace
 
@@ -22,9 +23,10 @@ dependency (`@emotion/hash`). Production class names are the same as those of
 | `tests/e2e`                               | `@rsbuild-plugin-vanilla-extract/e2e`          | Rsbuild builds, dev server, watch mode, persistent cache, browser HMR (Playwright)                                                                                 |
 | `tests/conformance`                       | `@rsbuild-plugin-vanilla-extract/conformance`  | vanilla-extract's own fixtures built with this plugin and with `@vanilla-extract/webpack-plugin`, compared; results in its [README](./tests/conformance/README.md) |
 | `tests/integrations`                      | `@rsbuild-plugin-vanilla-extract/integrations` | Rslib (bundle and bundleless), Rstest, Rspress, storybook-rsbuild and Modern.js through their CLIs; the docs' configuration snippets and the migration example     |
+| `tests/release`                           | `@rsbuild-plugin-vanilla-extract/release`      | tests of `scripts/release.mjs` (node:test)                                                                                                                         |
 | `website`                                 | `@rsbuild-plugin-vanilla-extract/website`      | the documentation site, styled with the plugin itself                                                                                                              |
 | `docs`                                    |                                                | design notes and drafts of upstream issues (`docs/upstream`, not filed); the M0 spike is in git history (`f718207`)                                                |
-| `scripts`                                 |                                                | `ensure-plugin-dist.mjs`: builds the plugin before a suite or a typecheck when `dist/` is stale; `lint-package.mjs`: `pnpm lint:package`                           |
+| `scripts`                                 |                                                | `ensure-plugin-dist.mjs`: builds the plugin before a suite or a typecheck when `dist/` is stale; `lint-package.mjs`: `pnpm lint:package`; `release.mjs`: releases  |
 
 ## Development
 

@@ -8,6 +8,8 @@ on:
   # Node patch releases via the test matrix) are caught without a push.
   schedule:
     - cron: '0 3 * * 1'
+  # Also the release workflow's way to run CI on the release pull request
+  # (scripts/release.mjs prepare): its token cannot trigger `pull_request` runs.
   workflow_dispatch:
 
 permissions:
@@ -18,6 +20,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A pull request that changes a public package (its `src/`, dependencies, peer
+  # dependencies, engines or entry points) adds a change intent (`pnpm change`, see
+  # CONTRIBUTING.md); the release pull request and Dependabot's devDependency updates
+  # change none of these. On the other events the job is skipped, which counts as passed
+  # for a required check (the release pull request gets its checks from a dispatch).
+  intents:
+    name: Change intents
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The full history: the check diffs the pull request from its merge base.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+
+      # The intents name workspace packages and are valid for `pnpm version -r`.
+      - run: pnpm change check
+
+      - if: github.head_ref != 'release' || github.event.pull_request.head.repo.full_name != github.repository
+        run: node scripts/release.mjs check-intents --base "$BASE_SHA" --head "$HEAD_SHA"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
   test:
     name: Test (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
@@ -28,10 +60,10 @@ jobs:
         # engines (plugin): >=22.22.0. Every Node release line that is not end-of-life.
         node-version: [22, 24, 26]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # pnpm from "packageManager" in package.json.
-      - uses: pnpm/setup@v3
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           runtime: node@${{ matrix.node-version }}
           cache: true
@@ -47,7 +79,7 @@ jobs:
       - id: playwright
         run: echo "version=$(pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
       - id: playwright-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
@@ -81,9 +113,9 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: pnpm/setup@v3
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           runtime: node@lts
           cache: true
@@ -103,7 +135,7 @@ jobs:
       - id: playwright
         run: echo "version=$(pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
       - id: playwright-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/AppData/Local/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
@@ -143,9 +175,9 @@ jobs:
         rsbuild: ['2.3.0', 'latest']
         vanilla-extract: ['1.21.0', 'latest']
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: pnpm/setup@v3
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           runtime: node@lts
           cache: true

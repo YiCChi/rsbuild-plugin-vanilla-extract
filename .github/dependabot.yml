@@ -18,6 +18,8 @@ updates:
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
 
+  # The workflows pin actions to commit SHAs with the version as a comment
+  # (`uses: owner/action@<sha> # v1.2.3`): Dependabot updates both.
   - package-ecosystem: 'github-actions'
     directory: '/'
     schedule:
