@@ -244,6 +244,7 @@ describe('the loader ahead of the CSS extraction loader (Rslib builds)', () => {
     options = { rootDir: path.join('/p', 'src') } as { rootDir?: string },
     cssQuery = '?key=k&hash=h',
     stub = STUB,
+    virtual = true,
   } = {}) => {
     const emitted: Array<[string, unknown]> = [];
     const requested: string[] = [];
@@ -253,7 +254,7 @@ describe('the loader ahead of the CSS extraction loader (Rslib builds)', () => {
       data: {},
       loaders: [
         { path: '/x/lib-css.js', query: '' },
-        { path: CSS_LOADER, query: cssQuery },
+        virtual ? { path: CSS_LOADER, query: cssQuery } : { path: '/x/css-loader/index.js', query: '' },
       ],
       getOptions: () => options,
       emitFile: (name: string, content: unknown) => emitted.push([name, content]),
@@ -329,6 +330,14 @@ describe('the loader ahead of the CSS extraction loader (Rslib builds)', () => {
     expect(r.emitted).toEqual([]);
   });
 
+  test('a real .vanilla.css file (a library built by another integration): left to the extraction loader', () => {
+    const rspack = `${resource}.rspack[javascript/auto]!=!!!/x/css-loader.js!${resource}`;
+    const r = run({ request: rspack, virtual: false, emits: [['./card/card.css.css', '.a{}']] });
+    expect(r.requested).toEqual([rspack]);
+    expect(r.emitted).toEqual([['./card/card.css.css', '.a{}']]);
+    expect(r.stub).toBe(STUB);
+  });
+
   test('bundle mode (no rootDir): only the extraction module is renamed; files and stub as they are', () => {
     const rspack = `${resource}.rspack[javascript/auto]!=!!!/x/css-loader.js!${resource}`;
     const r = run({ request: rspack, options: {}, emits: [['static/css/index.css', '.a{}']] });
@@ -375,6 +384,23 @@ describe('output checks', () => {
     expect(stripVirtualRequests(js)).toBe(';// CONCATENATED MODULE: ./src/a.css.ts.vanilla.css\nconst a = 1;');
   });
 
+  test('… also when paths have spaces, and with CRLF line ends (PR review 2.6)', () => {
+    const js = [
+      ';// CONCATENATED MODULE: ./src/my button.css.ts.vanilla.css!=!/Users/Jane Doe/my lib/node_modules/x/css-loader.js?key=abc&file=%2FUsers%2FJane Doe!./src/my button.css.ts',
+      'const a = 1;',
+      '// CONCATENATED MODULE: ./b.css.ts.vanilla.css!=!C:\\Users\\Jane Doe\\x\\css-loader.js?key=k!./b.css.ts\r',
+      'const b = 2;',
+    ].join('\n');
+    expect(stripVirtualRequests(js)).toBe(
+      [
+        ';// CONCATENATED MODULE: ./src/my button.css.ts.vanilla.css',
+        'const a = 1;',
+        '// CONCATENATED MODULE: ./b.css.ts.vanilla.css\r',
+        'const b = 2;',
+      ].join('\n'),
+    );
+  });
+
   test('declaration shims for `<name>_css.js`: what the source’s declarations declare', () => {
     expect(dtsShim('button/button_css.js', false)).toBe('export * from "./button.css.js";\n');
     expect(dtsShim('a_css.cjs', true)).toBe('export * from "./a.css.cjs";\nexport { default } from "./a.css.cjs";\n');
@@ -387,12 +413,18 @@ describe('output checks', () => {
       '/p/outside/base.css.ts',
     );
     const b = sharedCssMap(
-      JSON.stringify({ version: 3, sources: ['webpack://kit/./src/b/b.css.ts'], mappings: 'AAAA' }),
+      JSON.stringify({
+        version: 3,
+        file: 'b/b_css.css',
+        sources: ['webpack://kit/./src/b/b.css.ts'],
+        mappings: 'AAAA',
+      }),
       '/p/dist/_vanilla-extract/base-x_css.css.map',
       '/p/outside/base.css.ts',
     );
     expect(a).toBe(b);
     expect(JSON.parse(a as string).sources).toEqual(['../../outside/base.css.ts']);
+    expect(JSON.parse(a as string).file).toBe(undefined);
     expect(sharedCssMap('not json', '/p/x.map', '/p/x.css.ts')).toBe(undefined);
   });
 
@@ -454,6 +486,10 @@ describe('vanilla-extract CSS is never a CSS Module', () => {
     expect(re('/p/a.css.ts.vanilla.css')).toBe(false);
     expect(re('/p/a.css.ts.vanilla.css?x')).toBe(false);
     expect(re('/p/dist/a_css.css')).toBe(false);
+    // What css-loader sees of a virtual CSS module in an Rsbuild app: its resource.
+    const all = autoWithout(/[\\/]src[\\/]/) as (p: string) => boolean;
+    expect(all('/p/src/a.module.css')).toBe(true);
+    for (const ext of ['ts', 'tsx', 'js', 'mjs', 'cts']) expect(all(`/p/src/a.css.${ext}`)).toBe(false);
     const fn = autoWithout((p: string) => p.endsWith('.css')) as (p: string, q: string, f: string) => boolean;
     expect(fn('/p/a.css', '', '')).toBe(true);
     expect(fn('/p/a.css.ts.vanilla.css', '', '')).toBe(false);

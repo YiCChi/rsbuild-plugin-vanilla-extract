@@ -2,6 +2,7 @@
 import hash from '@emotion/hash';
 
 const DEFAULT_EXPORT = '__default__';
+const PROTO = '__proto__';
 
 /** A string rewrite: either a new string, or raw JS code to emit in its place. */
 export type StringMapper = (value: string) => string | { code: string };
@@ -57,6 +58,20 @@ const accessPath = (keys: Key[]): string =>
     .map((k) => (typeof k === 'string' && !RESERVED.has(k) && IDENTIFIER.test(k) ? `.${k}` : `[${JSON.stringify(k)}]`))
     .join('');
 
+/**
+ * `x<at> = x<from>`. An own `__proto__` key is defined, not assigned: an assignment to an
+ * object without that own property would set its prototype.
+ */
+function restoreStatement(at: Key[], from: Key[]): string {
+  const last = at.at(-1);
+  if (last !== PROTO) return `x${accessPath(at)}=x${accessPath(from)};`;
+  const parent = `x${accessPath(at.slice(0, -1))}`;
+  return `Object.defineProperty(${parent},"__proto__",{value:x${accessPath(from)},enumerable:true,writable:true,configurable:true});`;
+}
+
+/** An object literal key. `"__proto__": v` would set the prototype; `["__proto__"]: v` defines an own property. */
+const objectKey = (key: string): string => (key === PROTO ? '["__proto__"]' : JSON.stringify(key));
+
 function invalid(path: string): Error {
   return new Error(
     `[vanilla-extract] Invalid export at "${path}". You can only export plain objects, arrays, strings, numbers, booleans, null/undefined and functions created by vanilla-extract (e.g. recipe()).`,
@@ -94,7 +109,7 @@ export function serializeVanillaModule(
     const refs: Refs = { tracking: new Map(), unpack: [] };
     const body = stringify(value, owner, path, [], refs);
     if (!refs.unpack.length) return body;
-    const restore = refs.unpack.map(([at, from]) => `x${accessPath(at)}=x${accessPath(from)};`).join('');
+    const restore = refs.unpack.map(([at, from]) => restoreStatement(at, from)).join('');
     return `(function(){var x=${body};${restore}return x;}())`;
   }
 
@@ -153,12 +168,17 @@ export function serializeVanillaModule(
           target = Object.fromEntries(Object.entries(target));
         }
         if (Array.isArray(target)) {
-          return `[${target.map((v, i) => stringify(v, owner, `${path}[${i}]`, [...at, i], refs)).join(',')}]`;
+          // Holes stay holes (`[,"a",,]`): a trailing one needs its own comma.
+          const items: string[] = [];
+          for (let i = 0; i < target.length; i++)
+            items.push(i in target ? stringify(target[i], owner, `${path}[${i}]`, [...at, i], refs) : '');
+          const trailingHole = target.length > 0 && !(target.length - 1 in target);
+          return `[${items.join(',')}${trailingHole ? ',' : ''}]`;
         }
         return `{${Object.entries(target)
           .map(([k, v]) => {
             const key = rename(k);
-            return `${JSON.stringify(key)}:${stringify(v, owner, `${path}.${k}`, [...at, key], refs)}`;
+            return `${objectKey(key)}:${stringify(v, owner, `${path}.${k}`, [...at, key], refs)}`;
           })
           .join(',')}}`;
       }

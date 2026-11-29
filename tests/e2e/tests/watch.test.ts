@@ -133,6 +133,23 @@ describe('watch', () => {
     expect(fixed, w.log.slice(-2000)).toBe(true);
     expect(w.log).not.toMatch(/Module executor stopped/);
   });
+
+  // The style file runs, creates a style, then throws: the build fails with the error, and
+  // once fixed, the CSS is that of the fixed file, nothing of the failed run.
+  test('throw while a .css.ts runs, fix it again', async () => {
+    const thrown = 'export const stale = style({ color: "crimson" });\nthrow new Error("ve-runtime-boom");\n';
+    const broken = await step('src/button.css.ts', (s) => `${s}${thrown}`, 'fail');
+    expect(broken, w.log.slice(-2000)).toBe(true);
+    expect(lastBuildLog(w)).toMatch(/ve-runtime-boom/);
+    const fixed = await step(
+      'src/button.css.ts',
+      (s) => s.replace(thrown, ''),
+      'ok',
+      (c) => c.includes('margin: 7px') && c.includes('font-size: 22px'),
+    );
+    expect(fixed, w.log.slice(-2000)).toBe(true);
+    expect(css(dir)).not.toContain('crimson');
+  });
 });
 
 describe('node-modules-lib', () => {

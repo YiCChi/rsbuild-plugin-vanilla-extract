@@ -7,7 +7,10 @@ import type { IdentifierOption } from './types';
 
 export type VeRequire = (id: string) => unknown;
 
-/** One entry per environment, keyed by `hash(rootPath + environment name + identifiers)`. */
+/**
+ * One entry per environment, keyed by a hash of the package name, the environment name and
+ * what changes evaluation (index.ts `storeKey`); removed when the compiler closes.
+ */
 export interface EnvironmentStore {
   identifiers: IdentifierOption;
   /** Project root (Rsbuild's rootPath). */
@@ -23,6 +26,12 @@ export interface EnvironmentStore {
   requireExternal: VeRequire;
   /** Rslib bundleless output with CSS (lib-css.ts): Rslib's root of the output tree. */
   lib?: { rootDir: string };
+  /**
+   * Collectors the eval layer pushed onto @vanilla-extract/css/adapter's stack and has not
+   * popped yet (`?ve-setup` / `?ve-teardown`). Non-zero after an evaluation only when the
+   * style file threw in between: `evaluateStyleFile` pops those.
+   */
+  pushedAdapters?: number;
 }
 
 type GlobalWithStore = typeof globalThis & { [STORE_NAME]?: Record<string, EnvironmentStore> };

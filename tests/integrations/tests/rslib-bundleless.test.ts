@@ -640,6 +640,44 @@ export const base = style({ padding: 1, color: 'rgb(1, 2, 3)', backgroundImage: 
     }
   });
 
+  // PR review 2.7.3: the map of a `_vanilla-extract/` CSS file names its source relative to
+  // where the map is written (here `dist/esm/`, deeper than `src/`).
+  test('the source map of a _vanilla-extract/ CSS file: sources relative to the output', async () => {
+    const dir = makeFixture('rslib-bundleless', { packages: LIB_PACKAGES });
+    fs.writeFileSync(
+      path.join(dir, 'outside/base.css.ts'),
+      `import { style } from '@vanilla-extract/css';\nexport const base = style({ padding: 1 });\n`,
+    );
+    const file = path.join(dir, 'src/button/button.css.ts');
+    fs.writeFileSync(
+      file,
+      read(file)
+        .replace(
+          "import { marker } from '../marker.css';",
+          "import { marker } from '../marker.css';\nimport { base } from '../../outside/base.css';",
+        )
+        .replace('base: [focusRing, marker, {', 'base: [base, focusRing, marker, {'),
+    );
+    const out = path.join(dir, 'dist/esm');
+    const r = await run(
+      BIN.rslib(),
+      ['build'],
+      dir,
+      variant({ output: { sourceMap: { css: true } }, lib: esmOnly({ output: { distPath: { root: './dist/esm' } } }) }),
+    );
+    expect(r.ok, r.log).toBe(true);
+    const maps = list(path.join(out, '_vanilla-extract'), '.css.map');
+    expect(maps).toEqual([expect.stringMatching(/^base-\w+_css\.css\.map$/)]);
+    const map = maps[0] as string;
+    const json = JSON.parse(read(out, '_vanilla-extract', map)) as { sources: string[]; file?: string };
+    // Whatever the extraction loader wrote for the emitting style file: dropped.
+    expect(json.file).toBe(undefined);
+    expect(json.sources).toHaveLength(1);
+    expect(path.resolve(out, '_vanilla-extract', json.sources[0] as string)).toBe(
+      path.join(dir, 'outside/base.css.ts'),
+    );
+  });
+
   test('a source file whose output would collide with a style file’s: a build error naming both, warm cache too', async () => {
     const dir = makeFixture('rslib-bundleless', { packages: LIB_PACKAGES });
     // A warm persistent cache first: the new file must still be seen.
@@ -758,14 +796,22 @@ export const uses = style([ext, { margin: 5 }]);
   });
 
   // Module ids are hashes of module identifiers, which name the plugin's virtual CSS
-  // modules; maps carry sources. Four checkouts of different names and lengths, same depth.
-  test('the output does not depend on the checkout path: four sibling checkouts, maps included', async () => {
+  // modules; maps carry sources. Six checkouts of different names and lengths, same depth,
+  // two with spaces, and a style file in a directory with a space: CommonJS comments name
+  // the virtual CSS modules by their request, relative to the root (PR review 2.6).
+  test('the output does not depend on the checkout path: six sibling checkouts, maps included', async () => {
     const base = path.dirname(makeFixture('rslib-bundleless', { packages: [] }));
     const dirs: string[] = [];
-    for (const name of ['a', 'checkout-two', 'x9', 'a-much-longer-checkout-name']) {
+    for (const name of ['a', 'checkout-two', 'x9', 'a-much-longer-checkout-name', 'Jane Doe', 'two  spaces here']) {
       const parent = path.join(base, name);
       fs.mkdirSync(parent);
-      dirs.push(makeFixture('rslib-bundleless', { packages: LIB_PACKAGES, parent }));
+      const dir = makeFixture('rslib-bundleless', { packages: LIB_PACKAGES, parent });
+      fs.mkdirSync(path.join(dir, 'src/with space'));
+      fs.writeFileSync(
+        path.join(dir, 'src/with space/spaced.css.ts'),
+        `import { style } from '@vanilla-extract/css';\nexport const spaced = style({ color: 'olive' });\n`,
+      );
+      dirs.push(dir);
     }
     const v = variant({ output: { sourceMap: { js: 'source-map', css: true } } });
     const builds = await Promise.all(dirs.map((d) => run(BIN.rslib(), ['build'], d, v)));
@@ -776,8 +822,11 @@ export const uses = style([ext, { margin: 5 }]);
     // Source maps for the style modules of both formats.
     for (const f of ['esm/button/button_css.js.map', 'cjs/button/button_css.cjs.map', 'esm/button/button_css.css.map'])
       expect(Object.keys(first)).toContain(f);
+    expect(first['cjs/with space/spaced_css.cjs']).toContain(
+      'CONCATENATED MODULE: ./src/with space/spaced.css.ts.vanilla.css\n',
+    );
     for (const d of dirs.slice(1)) expect(snapshot(d)).toEqual(first);
-    for (const [f, text] of Object.entries(first)) expect(text, f).not.toMatch(/key=|ve-int-/);
+    for (const [f, text] of Object.entries(first)) expect(text, f).not.toMatch(/key=|ve-int-|Jane Doe|spaces here/);
   });
 
   // The plugin's rules differ between bundle and bundleless builds; the cache digest says

@@ -1,12 +1,15 @@
 // `output.cssModules.auto` must never make vanilla-extract CSS a CSS Module: class names
 // are vanilla-extract's, and css-loader would hash them again. css-loader tests `auto`
-// against the module's match resource when it has one: `<file>.vanilla.css` for the
-// virtual CSS modules (and the modules the extraction loaders build from them), and Rslib
-// bundleless output files are `<name>_css.css` (in a consumer that uses this plugin).
+// against the module's match resource when the loader context shows one (webpack), else
+// against its resource: in Rspack, the style file itself for the virtual CSS modules of an
+// Rsbuild app, `<file>.vanilla.css` for the modules Rslib's extraction loader builds from
+// them (lib-css.ts), and `<name>_css.css` for Rslib bundleless output files (in a consumer
+// that uses this plugin). A style file never reaches css-loader otherwise.
 import type { Rspack } from '@rsbuild/core';
 
 /** Paths css-loader must treat as global CSS whatever `modules.auto` says. */
-export const NEVER_CSS_MODULES: RegExp = /\.vanilla\.css(?:$|[?#])|_css\.css$/;
+export const NEVER_CSS_MODULES: RegExp =
+  /\.vanilla\.css(?:$|[?#])|_css\.css$|\.css\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)(?:$|[?#])/;
 
 type Auto = boolean | RegExp | ((resourcePath: string, resourceQuery: string, resourceFragment: string) => boolean);
 
