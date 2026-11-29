@@ -3,7 +3,7 @@ import { canonicalize, debugFileName, type Ident, normalizeCss } from './css';
 
 /**
  * Debug names this plugin gives differently from the official plugins, by design
- * (docs site, website/docs/en/guide/differences.mdx). Each kind is a rule on the
+ * (docs/differences.md, "Debug class names"). Each kind is a rule on the
  * pair of prefixes and on whether an export holds the identifier (as the first class
  * of an exported string, or as an exported CSS variable): this plugin names exactly
  * those. `classify` decides which rule, if any, a pair follows.
@@ -104,7 +104,7 @@ export function exportedKeys(exports: unknown, hashes: Map<string, string>): Set
       for (const v of Object.values(value)) visit(v, file);
     }
   };
-  // `export default` is not named after (docs site, differences page): it does not count.
+  // `export default` is not named after (docs/differences.md): it does not count.
   if (exports && typeof exports === 'object')
     for (const [file, ns] of Object.entries(exports as Record<string, unknown>))
       for (const [name, v] of Object.entries(ns as Record<string, unknown>)) if (name !== 'default') visit(v, file);

@@ -1,5 +1,5 @@
 // The virtual CSS module of one file scope. Its request carries a hash of the CSS, not
-// the CSS itself (design §7.2: development module ids are named after the request, so
+// the CSS itself (design §4: development module ids are named after the request, so
 // the CSS would be repeated in every reference to the module):
 //
 //   <scope file>.vanilla.css!=!css-loader.js?key=<env>&hash=<css hash>[&scope=..&pkg=..]!<resource>

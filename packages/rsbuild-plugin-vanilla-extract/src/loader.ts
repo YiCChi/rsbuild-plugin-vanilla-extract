@@ -189,8 +189,8 @@ async function main(ctx: Context, source: string, { key, root, packageName, outp
   const { result, rename, scopes, unusedCompositionRegex } = evaluated;
 
   // One import per file scope. The request names the CSS by hash; the CSS itself goes
-  // to the compiler's CSS store, where the virtual CSS module reads it (css-loader.ts, design §7.2).
-  // Rslib bundleless output: imports of CSS files instead (lib-css.ts, design §6.1).
+  // to the compiler's CSS store, where the virtual CSS module reads it (css-loader.ts, design §4).
+  // Rslib bundleless output: imports of CSS files instead (lib-css.ts, design §5).
   const cssImports: string[] = [];
   if (outputCss) {
     const stored = cssStore(ctx._compiler);

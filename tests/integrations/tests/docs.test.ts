@@ -1,13 +1,14 @@
-// The configuration snippets of the documentation site (website/docs) are real:
+// The docs (the plugin README, docs/*.md) are checked against the code:
 // - a code block marked `fixture="<fixture>/<file>"` is written into a copy of that
 //   fixture (replacing the fixture's own file of that name, in any extension) and the
 //   tool's CLI builds or runs it; a JSON block must be part of the fixture's file;
-// - code blocks that include a fixture file (`file="<root>/../tests/integrations/fixtures/..."`)
-//   name files of fixtures this suite builds (getting-started here, migration in
-//   migration.test.ts);
-// - the snippets of the plugin README are the getting-started fixture's files.
-// Both languages carry the same code blocks (website/tests/site.test.ts checks every block;
-// here the marked ones are compared too).
+// - a code block marked `file="<fixture>/<file>"` is that fixture file, verbatim (after
+//   an optional first `// <name>` comment line); the fixtures it names are built here
+//   (getting-started) and in migration.test.ts;
+// - the README's options table lists every option of PluginVanillaExtractOptions with
+//   its type, and the README names every export;
+// - relative links, links to files of this repository on GitHub, and their anchors
+//   resolve, and no page links one destination twice.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,47 +29,68 @@ import {
 } from './helpers/fixture';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const DOCS = path.join(REPO, 'website/docs');
 const FIXTURES = path.join(REPO, 'tests/integrations/fixtures');
+const PLUGIN = 'packages/rsbuild-plugin-vanilla-extract';
+const README = `${PLUGIN}/README.md`;
+const GITHUB = /^https:\/\/github\.com\/YiCChi\/rsbuild-plugin-vanilla-extract\/(?:blob|tree)\/main\/([^#?]*)(#.*)?$/;
 
 afterAll(cleanup);
+
+const posix = (p: string) => p.split(path.sep).join('/');
+
+/** The pages whose snippets are built: the plugin README and docs/*.md (relative to the repo). */
+const SNIPPET_PAGES = [
+  README,
+  ...fs
+    .readdirSync(path.join(REPO, 'docs'))
+    .filter((f) => f.endsWith('.md'))
+    .sort()
+    .map((f) => `docs/${f}`),
+];
+/** The pages whose links are checked. */
+const LINK_PAGES = [
+  ...SNIPPET_PAGES,
+  'README.md',
+  'CONTRIBUTING.md',
+  `${PLUGIN}/CHANGELOG.md`,
+  'tests/conformance/README.md',
+];
+
+const FENCE = /^```(\w*)([^\n]*)\n([\s\S]*?)^```$/gm;
+
+interface Block {
+  page: string;
+  lang: string;
+  meta: string;
+  code: string;
+}
+
+/** Code blocks of the snippet pages, with their info string. */
+function codeBlocks(): Block[] {
+  return SNIPPET_PAGES.flatMap((page) =>
+    [...read(REPO, page).matchAll(FENCE)].map((m) => ({
+      page,
+      lang: m[1] as string,
+      meta: m[2] as string,
+      code: m[3] as string,
+    })),
+  );
+}
+
+const attr = (meta: string, name: string) => new RegExp(`\\b${name}="([^"]+)"`).exec(meta)?.[1];
 
 interface Snippet {
   lang: string;
   /** `<fixture>/<path in the fixture>` */
   target: string;
   code: string;
-  /** Pages (relative to website/docs) that show it. */
-  pages: string[];
+  page: string;
 }
 
-/** Code blocks of every page, with their info string. */
-function codeBlocks(): Array<{ page: string; lang: string; meta: string; code: string }> {
-  const out: Array<{ page: string; lang: string; meta: string; code: string }> = [];
-  for (const e of fs.readdirSync(DOCS, { recursive: true, withFileTypes: true })) {
-    if (!e.isFile() || !/\.mdx?$/.test(e.name)) continue;
-    const page = path.relative(DOCS, path.join(e.parentPath, e.name)).split(path.sep).join('/');
-    const source = fs.readFileSync(path.join(e.parentPath, e.name), 'utf8');
-    for (const m of source.matchAll(/^```(\w*)([^\n]*)\n([\s\S]*?)^```$/gm))
-      out.push({ page, lang: m[1] as string, meta: m[2] as string, code: m[3] as string });
-  }
-  return out;
-}
-
-const attr = (meta: string, name: string) => new RegExp(`\\b${name}="([^"]+)"`).exec(meta)?.[1];
-
-function snippets(): Snippet[] {
-  const byKey = new Map<string, Snippet>();
-  for (const b of codeBlocks()) {
-    const target = attr(b.meta, 'fixture');
-    if (!target) continue;
-    const key = `${target}\0${b.code}`;
-    const s = byKey.get(key) ?? { lang: b.lang, target, code: b.code, pages: [] };
-    s.pages.push(b.page);
-    byKey.set(key, s);
-  }
-  return [...byKey.values()];
-}
+const SNIPPETS: Snippet[] = codeBlocks().flatMap((b) => {
+  const target = attr(b.meta, 'fixture');
+  return target ? [{ lang: b.lang, target, code: b.code, page: b.page }] : [];
+});
 
 /** `a` is `b` or a part of it: every key of `a` has an equal value in `b` (arrays: equal). */
 function isPart(a: unknown, b: unknown): boolean {
@@ -129,34 +151,21 @@ const SPECS: Record<string, Spec> = {
       expect(read(dir, 'dist/index.css')).toMatch(/\.[_a-z0-9]+\s*\{[^}]*font-size:\s*20px/);
     },
   },
-  'rslib-bundleless': {
-    packages: [
-      '@rslib/core',
-      'rsbuild-plugin-vanilla-extract',
-      '@vanilla-extract/css',
-      '@vanilla-extract/recipes',
-      'typescript',
-    ],
-    exec: (dir) => run(BIN.rslib(), ['build'], dir),
-    check: (dir) => {
-      const esm = list(path.join(dir, 'dist/esm'), '');
-      expect(esm).toEqual(
-        expect.arrayContaining(['button/button_css.js', 'button/button_css.css', 'button/button.css.d.ts']),
-      );
-      expect(list(path.join(dir, 'dist/cjs'), '')).toEqual(expect.arrayContaining(['button/button_css.cjs']));
-      expect(read(dir, 'dist/esm/button/button_css.js')).toContain('./button_css.css');
-    },
-  },
-  // The Rslib page's CommonJS declarations: with `dts.autoExtension`, the `.d.cts` shim of
-  // each style module re-exports a `.d.cts` file that exists (rslib-dts.test.ts type-checks it).
+  // The bundleless config of the Rslib page: `<name>_css.js` importing `<name>_css.css`, and
+  // with `dts.autoExtension`, the `.d.cts` shim of each style module re-exports a `.d.cts`
+  // file that exists (rslib-dts.test.ts type-checks it).
   'rslib-bundleless-dts': {
     packages: ['@rslib/core', 'rsbuild-plugin-vanilla-extract', '@vanilla-extract/css', 'typescript'],
     exec: (dir) => run(BIN.rslib(), ['build'], dir),
     check: (dir) => {
+      expect(list(path.join(dir, 'dist/esm'), '')).toEqual(
+        expect.arrayContaining(['plain_css.js', 'plain_css.css', 'plain.css.d.ts', 'plain_css.d.ts']),
+      );
+      expect(read(dir, 'dist/esm/plain_css.js')).toContain('./plain_css.css');
+      expect(list(path.join(dir, 'dist/cjs'), '')).toEqual(expect.arrayContaining(['plain_css.cjs']));
       const from = JSON.stringify('./plain.css.cjs');
       expect(read(dir, 'dist/cjs/plain_css.d.cts')).toBe(`export * from ${from};\nexport { default } from ${from};\n`);
       expect(fs.existsSync(path.join(dir, 'dist/cjs/plain.css.d.cts'))).toBe(true);
-      expect(fs.existsSync(path.join(dir, 'dist/esm/plain.css.d.ts'))).toBe(true);
     },
   },
   'rstest-project': {
@@ -220,9 +229,11 @@ const SPECS: Record<string, Spec> = {
       'typescript',
     ],
     exec: (dir) => run(BIN.modern(), ['build'], dir),
-    check: (dir, r) => {
-      expect(r.log).toMatch(/built in [\d.]+m?s \(server\)/);
-      expect(readAll(path.join(dir, 'dist'), '.css').length).toBeGreaterThan(0);
+    check: (dir) => {
+      // The SSR bundle and the client CSS (not Rsbuild's "built in <time>" lines, whose time
+      // can be negative when the clock moves during the build).
+      expect(readAll(path.join(dir, 'dist/bundles'), '.js').length).toBeGreaterThan(0);
+      expect(readAll(path.join(dir, 'dist/static/css'), '.css').length).toBeGreaterThan(0);
     },
   },
 };
@@ -239,19 +250,12 @@ function replaced(dir: string, file: string): string[] {
     .map((f) => path.join(path.dirname(file), f));
 }
 
-const ALL = snippets();
-const CONFIGS = ALL.filter((s) => s.lang !== 'json');
-const JSONS = ALL.filter((s) => s.lang === 'json');
+const CONFIGS = SNIPPETS.filter((s) => s.lang !== 'json');
+const JSONS = SNIPPETS.filter((s) => s.lang === 'json');
 
 describe('marked snippets', () => {
-  test('the docs mark snippets of every integration, the same in both languages', () => {
+  test('the docs mark a snippet for every fixture with a spec, and only for those', () => {
     expect(new Set(CONFIGS.map((s) => s.target.split('/')[0]))).toEqual(new Set(Object.keys(SPECS)));
-    for (const s of ALL) {
-      const langs = s.pages.map((p) => p.split('/')[0]).sort();
-      const rest = new Set(s.pages.map((p) => p.split('/').slice(1).join('/')));
-      expect(langs, `${s.target} in ${s.pages.join(', ')}`).toEqual(['en', 'zh']);
-      expect(rest.size).toBe(1);
-    }
   });
 
   test.each(JSONS.map((s) => [s.target, s] as const))('%s: the JSON shown is part of the fixture’s file', (_, s) => {
@@ -276,7 +280,7 @@ describe('marked snippets', () => {
     console.log(`[docs] ${CONFIGS.length} snippets built in ${((Date.now() - start) / 1000).toFixed(1)}s`);
   });
 
-  test.each(CONFIGS.map((s, i) => [`${s.target} #${i + 1}`, s] as const))('%s builds as shown', (_, s) => {
+  test.each(CONFIGS.map((s, i) => [`${s.target} #${i + 1} (${s.page})`, s] as const))('%s builds as shown', (_, s) => {
     const { dir, r } = results.get(s) as { dir: string; r: RunResult };
     if (!r.ok) console.log(r.log);
     expect(r.ok).toBe(true);
@@ -284,7 +288,7 @@ describe('marked snippets', () => {
   });
 });
 
-test('the Storybook page’s warning holds: rsbuild.config and rsbuildFinal together are an error', async () => {
+test('the Storybook claim holds: rsbuild.config and rsbuildFinal together are an error', async () => {
   const main = CONFIGS.find((s) => s.target === 'storybook/.storybook/main.ts') as Snippet;
   const dir = makeFixture('storybook', { packages: SPECS.storybook?.packages ?? [] });
   fs.writeFileSync(path.join(dir, '.storybook/main.ts'), main.code);
@@ -298,20 +302,25 @@ test('the Storybook page’s warning holds: rsbuild.config and rsbuildFinal toge
   expect(r.log.replace(/[\s│]+/g, ' ')).toMatch(/pluginVanillaExtract\(\) is registered more than once/);
 });
 
-describe('included fixture files', () => {
-  const INCLUDE = /^<root>\/\.\.\/tests\/integrations\/fixtures\/([^/]+)\/(.+)$/;
+describe('fixture files shown verbatim', () => {
+  const shown = codeBlocks().flatMap((b) => {
+    const file = attr(b.meta, 'file');
+    return file ? [{ ...b, file }] : [];
+  });
 
-  test('every included file is a file of a fixture this suite builds', () => {
-    const included = codeBlocks()
-      .map((b) => attr(b.meta, 'file'))
-      .filter((f): f is string => !!f);
-    expect(included.length).toBeGreaterThan(0);
-    for (const f of included) {
-      const m = INCLUDE.exec(f);
-      expect(m, f).toBeTruthy();
-      expect(['getting-started', 'migration']).toContain(m?.[1]);
-      expect(fs.existsSync(path.join(FIXTURES, m?.[1] as string, m?.[2] as string)), f).toBe(true);
-    }
+  test('the README and the migration page show fixture files', () => {
+    expect(shown.map((b) => `${b.page}: ${b.file}`)).toEqual([
+      `${README}: getting-started/rsbuild.config.ts`,
+      `${README}: getting-started/src/button.css.ts`,
+      'docs/migration.md: migration/rsbuild.webpack-plugin.config.ts',
+      'docs/migration.md: migration/rsbuild.config.ts',
+    ]);
+  });
+
+  test.each(shown.map((b) => [`${b.page}: ${b.file}`, b] as const))('%s', (_, b) => {
+    const fixture = read(FIXTURES, b.file);
+    const code = fixture.startsWith('//') ? b.code : b.code.replace(/^\/\/ [^\n]*\n/, '');
+    expect(code).toBe(fixture);
   });
 
   test('the getting-started fixture builds; development class names carry the export name', async () => {
@@ -325,13 +334,127 @@ describe('included fixture files', () => {
     expect(dev.ok).toBe(true);
     expect(readAll(path.join(dir, 'dist'), '.js')).toMatch(/"button_button__[0-9a-z]+"/);
   });
+});
 
-  test('the plugin README shows the getting-started fixture’s files', () => {
-    const readme = read(REPO, 'packages/rsbuild-plugin-vanilla-extract/README.md');
-    const blocks = [...readme.matchAll(/^```ts\n\/\/ (\S+)\n([\s\S]*?)^```$/gm)]
-      .map((m) => [m[1] as string, m[2] as string] as const)
-      .filter(([file]) => fs.existsSync(path.join(FIXTURES, 'getting-started', file)));
-    expect(blocks.map(([file]) => file)).toEqual(['rsbuild.config.ts', 'src/button.css.ts']);
-    for (const [file, code] of blocks) expect(code, file).toBe(read(FIXTURES, 'getting-started', file));
+describe('the README documents the API', () => {
+  const src = (file: string) => read(REPO, PLUGIN, 'src', file);
+  const readme = read(REPO, README);
+  const typeAlias = (file: string, name: string) =>
+    new RegExp(`export type ${name} = (.*);`).exec(src(file))?.[1] as string;
+
+  test('the options table lists every option of PluginVanillaExtractOptions, with its type', () => {
+    const body = /export interface PluginVanillaExtractOptions \{([\s\S]*?)\n\}/.exec(src('index.ts'))?.[1] ?? '';
+    const options = [...body.matchAll(/^\s+(\w+)\?: (.+);$/gm)].map((m) => [m[1] as string, m[2] as string] as const);
+    expect(options.map(([name]) => name)).toEqual(['identifiers', 'externals', 'include', 'exclude']);
+    const aliases: Record<string, string> = {
+      IdentifierOption: typeAlias('types.ts', 'IdentifierOption'),
+      LayerExternalsOption: typeAlias('externals.ts', 'LayerExternalsOption'),
+    };
+
+    const section = /^## Options\n([\s\S]*?)(?=^## )/m.exec(readme)?.[1] ?? '';
+    const rows = section
+      .split('\n')
+      .filter((l) => /^\| `/.test(l))
+      .map((l) =>
+        l
+          .split(/(?<!\\)\|/)
+          .slice(1, -1)
+          .map((c) => c.trim().replaceAll('\\|', '|')),
+      );
+    expect(rows.map((r) => r[0])).toEqual(options.map(([name]) => `\`${name}\``));
+    for (const [name, type] of options) {
+      const row = rows.find((r) => r[0] === `\`${name}\``) as string[];
+      expect(row[1], name).toBe(`\`${aliases[type] ?? type}\``);
+    }
+  });
+
+  test('the identifiers function arguments are those of IdentifierFunctionArgs', () => {
+    const body = /export interface IdentifierFunctionArgs \{([\s\S]*?)\n\}/.exec(src('types.ts'))?.[1] ?? '';
+    const args = [...body.matchAll(/^\s+(\w+\??: \w+;)$/gm)].map((m) => m[1] as string);
+    expect(args.length).toBe(4);
+    const shown = /^interface IdentifierFunctionArgs \{\n([\s\S]*?)^\}/m.exec(readme)?.[1] ?? '';
+    expect(shown.split('\n').flatMap((l) => /^\s+(\w+\??: \w+;)/.exec(l)?.[1] ?? [])).toEqual(args);
+  });
+
+  test('every export of the package is named, and PLUGIN_NAME with its value', () => {
+    const index = src('index.ts');
+    const names = [
+      ...[...index.matchAll(/^export (?:type )?\{([^}]+)\}/gm)].flatMap((m) =>
+        (m[1] as string).split(',').map((n) => n.replace(/^\s*type\s+/, '').trim()),
+      ),
+      ...[...index.matchAll(/^export (?:function|interface) (\w+)/gm)].map((m) => m[1] as string),
+    ];
+    expect(names.sort()).toEqual([
+      'IdentifierFunctionArgs',
+      'IdentifierOption',
+      'LayerExternalsOption',
+      'PLUGIN_NAME',
+      'PluginVanillaExtractOptions',
+      'pluginVanillaExtract',
+    ]);
+    for (const name of names) expect(readme, name).toContain(`\`${name}`);
+    const value = /PLUGIN_NAME = '([^']+)'/.exec(src('constants.ts'))?.[1];
+    expect(readme).toContain(`\`PLUGIN_NAME\` (\`'${value}'\`)`);
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+// Links
+
+/** The page without code blocks and inline code, where links and headings are read. */
+const prose = (source: string) => source.replace(FENCE, '').replace(/`[^`\n]*`/g, (c) => c.replace(/[[\]()]/g, ' '));
+
+/** GitHub's anchors for the headings of a page. */
+function anchors(source: string): Set<string> {
+  const seen = new Map<string, number>();
+  const out = new Set<string>();
+  for (const [, text] of source.replace(FENCE, '').matchAll(/^#{1,6} (.+)$/gm)) {
+    const base = (text as string)
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/[`*]/g, '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '')
+      .replace(/\s/g, '-');
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    out.add(n ? `${base}-${n}` : base);
+  }
+  return out;
+}
+
+describe('links', () => {
+  test.each(LINK_PAGES)('%s: links resolve, one link per destination', (page) => {
+    const source = read(REPO, page);
+    const targets = [...prose(source).matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1] as string);
+    const broken: string[] = [];
+    for (const target of targets) {
+      let file: string;
+      let hash: string;
+      const github = GITHUB.exec(target);
+      if (github) {
+        file = github[1] as string;
+        hash = github[2] ?? '';
+      } else if (/^[a-z]+:/i.test(target)) {
+        continue;
+      } else {
+        const [rel = '', h = ''] = target.split('#');
+        file = rel ? posix(path.join(path.dirname(page), rel)) : page;
+        hash = h ? `#${h}` : '';
+      }
+      const abs = path.join(REPO, file);
+      if (!fs.existsSync(abs)) {
+        broken.push(`${target}: no ${file}`);
+        continue;
+      }
+      if (hash && !anchors(fs.readFileSync(abs, 'utf8')).has(decodeURIComponent(hash.slice(1))))
+        broken.push(`${target}: no heading for ${hash} in ${file}`);
+    }
+    expect(broken).toEqual([]);
+    expect(targets.filter((t, i) => targets.indexOf(t) !== i)).toEqual([]);
+  });
+
+  test('the differences page links the conformance results', () => {
+    expect(read(REPO, 'docs/differences.md')).toContain('](../tests/conformance/README.md)');
   });
 });

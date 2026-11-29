@@ -1,4 +1,4 @@
-// Rslib bundleless output (milestone M3, design §6.1): a component library whose style
+// Rslib bundleless output (milestone M3, design §5): a component library whose style
 // files become `<name>_css.js` + `<name>_css.css`, consumed by a plain Rsbuild app (ESM)
 // and a bare Rspack build (CommonJS), neither with a vanilla-extract plugin, and by
 // consumers that do run a vanilla-extract integration (this plugin, the official Vite and

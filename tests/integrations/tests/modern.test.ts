@@ -1,6 +1,7 @@
 // Modern.js 3 (Rsbuild 2 underneath): the plugin in `builderPlugins`, with SSR. The
 // server bundle (node, no CSS) and the client bundle must agree on the class names; the
 // server-rendered HTML carries them and links the CSS that holds their rules.
+import fs from 'node:fs';
 import path from 'node:path';
 
 import { afterAll, beforeAll, expect, test } from '@rstest/core';
@@ -55,8 +56,11 @@ const classOf = (html: string, testId: string): string[] =>
 test('modern build (client + SSR bundle)', () => {
   if (!r.ok) console.log(r.log);
   expect(r.ok).toBe(true);
-  expect(r.log).toMatch(/built in [\d.]+m?s \(server\)/);
-  expect(r.log).toMatch(/built in [\d.]+m?s \(client\)/);
+  // Both environments emitted their output (Rsbuild's "built in <time>" lines are not
+  // reliable: the time can be negative when the clock moves during the build).
+  expect(readAll(path.join(dir, 'dist/bundles'), '.js').length).toBeGreaterThan(0);
+  expect(readAll(path.join(dir, 'dist/static/js'), '.js').length).toBeGreaterThan(0);
+  expect(fs.existsSync(path.join(dir, 'dist/html/index/index.html'))).toBe(true);
 });
 
 test('server and client bundles export the same class names; the CSS holds their rules', () => {

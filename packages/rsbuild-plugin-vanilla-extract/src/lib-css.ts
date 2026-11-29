@@ -1,4 +1,4 @@
-// Library output for Rslib's bundleless mode (`bundle: false`), design §6.1:
+// Library output for Rslib's bundleless mode (`bundle: false`), design §5:
 //
 //   src/theme/theme.css.ts   -> dist/theme/theme_css.js    (import "./theme_css.css"; exports)
 //                               dist/theme/theme_css.css   (the theme's CSS)

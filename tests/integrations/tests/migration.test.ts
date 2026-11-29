@@ -1,9 +1,9 @@
-// The migration guide's example (website/docs/*/guide/migration.mdx includes both config
-// files verbatim): one React app, built with the configuration Rsbuild's CSS-in-JS guide
-// gives for @vanilla-extract/webpack-plugin (`rsbuild.webpack-plugin.config.ts`) and
-// with this plugin (`rsbuild.config.ts`). Production class names, rendered markup,
+// The migration guide's example (docs/migration.md shows both config files verbatim,
+// docs.test.ts checks that): one React app, built with the configuration Rsbuild's
+// CSS-in-JS guide gives for @vanilla-extract/webpack-plugin (`rsbuild.webpack-plugin.config.ts`)
+// and with this plugin (`rsbuild.config.ts`). Production class names, rendered markup,
 // computed styles and CSS rules must be the same; development class names differ only
-// in the debug names the differences page lists.
+// in the debug names docs/differences.md lists.
 import fs from 'node:fs';
 import path from 'node:path';
 
