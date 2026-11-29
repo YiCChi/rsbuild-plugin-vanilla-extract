@@ -17,6 +17,8 @@ export function cleanMarkdown(text: string): string {
     .replace(/^(```\w*[^\n]*?)[ \t]+(?:fixture|file)="[^"]*"/gm, '$1');
 }
 
+const REPO = 'https://github.com/YiCChi/rsbuild-plugin-vanilla-extract';
+
 const cleanMarkdownOutput = (): RspressPlugin => ({
   name: 'clean-markdown-output',
   afterBuild(config) {
@@ -62,6 +64,9 @@ export default defineConfig({
   },
   themeConfig: {
     enableContentAnimation: false,
+    socialLinks: [{ icon: 'github', mode: 'link', content: REPO }],
+    // Page paths are relative to `root` (`en/guide/….mdx`).
+    editLink: { docRepoBaseUrl: `${REPO}/edit/main/website/docs` },
   },
   plugins: [cleanMarkdownOutput()],
   builderConfig: {

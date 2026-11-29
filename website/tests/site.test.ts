@@ -268,6 +268,21 @@ describe('built site', () => {
     expect(checked).toBeGreaterThan(500);
   });
 
+  test('the edit link of every page points at its source file on the main branch', () => {
+    const base = 'https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/edit/main/website/docs/';
+    const missing: string[] = [];
+    let checked = 0;
+    for (const page of pages) {
+      for (const [, href] of read(OUT, page).matchAll(/href="(https:\/\/github\.com\/[^"]*\/edit\/[^"]*)"/g)) {
+        checked++;
+        const rel = (href as string).startsWith(base) ? (href as string).slice(base.length) : undefined;
+        if (!rel || !fs.existsSync(path.join(DOCS, rel))) missing.push(`${page}: ${href}`);
+      }
+    }
+    expect(missing).toEqual([]);
+    expect(checked).toBeGreaterThan(20);
+  });
+
   test('the Markdown outputs (pages as .md, llms.txt) carry no test attributes or heading ids', () => {
     const outputs = files(OUT).filter((f) => /\.(?:md|txt)$/.test(f));
     expect(outputs.length).toBeGreaterThan(20);

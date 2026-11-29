@@ -1,6 +1,7 @@
 {
   "name": "@rsbuild-plugin-vanilla-extract/website",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "rspress dev",

@@ -1,6 +1,7 @@
 {
   "name": "@rsbuild-plugin-vanilla-extract/integrations",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "test": "node ../../scripts/ensure-plugin-dist.mjs && rstest run",
