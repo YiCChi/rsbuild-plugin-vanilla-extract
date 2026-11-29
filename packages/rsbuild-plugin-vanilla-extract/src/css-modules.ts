@@ -8,7 +8,7 @@
 import type { Rspack } from '@rsbuild/core';
 
 /** Paths css-loader must treat as global CSS whatever `modules.auto` says. */
-export const NEVER_CSS_MODULES: RegExp =
+const NEVER_CSS_MODULES: RegExp =
   /\.vanilla\.css(?:$|[?#])|_css\.css$|\.css\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)(?:$|[?#])/;
 
 type Auto = boolean | RegExp | ((resourcePath: string, resourceQuery: string, resourceFragment: string) => boolean);

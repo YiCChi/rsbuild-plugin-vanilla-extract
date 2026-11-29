@@ -163,14 +163,6 @@ export class LibEntries {
   get(...segments: string[]): string | undefined {
     return this.map.get(pathKey(this.api.resolve(...segments), this.api));
   }
-
-  values(): IterableIterator<string> {
-    return this.map.values();
-  }
-
-  get size(): number {
-    return this.map.size;
-  }
 }
 
 type EntryValue = string | string[] | { import?: string | string[] } | undefined;
@@ -244,7 +236,7 @@ export interface LibCssImport {
   /** The CSS file to import (absolute, in the source tree the output mirrors). */
   cssFile: string;
   /** Emitted by this style file (its own scope, or one without an entry): the scope and its CSS. */
-  emit?: { fileScope: FileScope; css: string; own: boolean };
+  emit?: { fileScope: FileScope; css: string };
 }
 
 /**
@@ -263,9 +255,9 @@ export function libCssImports(
     if (linked) {
       out.push({ cssFile: libCssFile(linked) });
     } else if (fileScope.filePath === own && (fileScope.packageName ?? '') === ctx.packageName) {
-      out.push({ cssFile: libCssFile(outputPathOf(ctx.file, ctx.entries)), emit: { fileScope, css, own: true } });
+      out.push({ cssFile: libCssFile(outputPathOf(ctx.file, ctx.entries)), emit: { fileScope, css } });
     } else {
-      out.push({ cssFile: foreignCssFile(fileScope, ctx.rootDir), emit: { fileScope, css, own: false } });
+      out.push({ cssFile: foreignCssFile(fileScope, ctx.rootDir), emit: { fileScope, css } });
     }
   }
   return out;
@@ -295,7 +287,7 @@ export const collidingFiles = (styleFile: string): string[] =>
 //   ("__rspack_asset_… is not defined"). The pitch names that module after the virtual CSS
 //   module instead, so its assets get Rslib's rules for CSS issuers, as those of a plain
 //   `.css` file do. (css-loader then sees a `.css` name: the plugin keeps these modules out
-//   of `output.cssModules.auto`, see `cssModulesAutoWithout`.)
+//   of `output.cssModules.auto`, see `autoWithout` in css-modules.ts.)
 // - Bundleless mode (option `rootDir`): the CSS file the extraction loader emits for this
 //   module, whatever it names it, gets the module's name in the library output, and the
 //   stub's import of it goes (the style module imports the file itself, in order).
@@ -495,28 +487,22 @@ export function missingImports(assets: Map<string, string>): Array<[string, stri
   return out;
 }
 
-/** The ranges of comments naming virtual CSS modules, to cut their request: `[start, end, replacement]`. */
-export function virtualRequestRanges(js: string): Array<[number, number, string]> {
-  const out: Array<[number, number, string]> = [];
+/**
+ * The requests in comments naming virtual CSS modules (`// CONCATENATED MODULE:
+ * ./x.css.ts.vanilla.css!=!<path of the plugin>?key=…!./x.css.ts` in unminified CommonJS),
+ * as `[start, end)` ranges: cut, so that published output does not depend on where it was
+ * built.
+ */
+export function virtualRequestRanges(js: string): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
   // Paths may contain spaces (`/Users/Jane Doe/...`): the request is everything from the
   // first `.vanilla.css!=!` to the end of the line.
   for (const m of js.matchAll(/^(.*?CONCATENATED MODULE: )([^\r\n]+?\.vanilla\.css)(!=![^\r\n]*)/gm)) {
     const start = (m.index as number) + (m[1] as string).length + (m[2] as string).length;
-    out.push([start, start + (m[3] as string).length, '']);
+    out.push([start, start + (m[3] as string).length]);
   }
   return out;
 }
-
-/**
- * Comments naming virtual CSS modules (`// CONCATENATED MODULE: ./x.css.ts.vanilla.css!=!<path
- * of the plugin>?key=…!./x.css.ts` in unminified CommonJS) without the request, so that
- * published output does not depend on where it was built.
- */
-export const stripVirtualRequests = (js: string): string => {
-  let out = js;
-  for (const [start, end] of virtualRequestRanges(js).reverse()) out = out.slice(0, start) + out.slice(end);
-  return out;
-};
 
 /** Declarations for `<name>_css.js`: what `<name>.css.d.ts` (from the source) declares. */
 export const dtsShim = (jsFile: string, hasDefault: boolean): string => {
@@ -526,10 +512,35 @@ export const dtsShim = (jsFile: string, hasDefault: boolean): string => {
 };
 
 /**
+ * A declaration shim under `dist` (`x_css.d.cts`) whose source declarations Rslib wrote as
+ * `x.css.d.ts` instead of `x.css.d.cts`, if any.
+ */
+export function unmatchedDtsShim(
+  dist: string,
+): { shim: string; module: string; written: string; js: string } | undefined {
+  for (const e of fs.readdirSync(dist, { recursive: true, withFileTypes: true })) {
+    const m = /^(.*)_css\.d\.([cm])ts$/.exec(e.name);
+    if (!e.isFile() || !m) continue;
+    const [, stem, kind] = m;
+    const dir = e.parentPath;
+    if (fs.existsSync(path.join(dir, `${stem}.css.d.${kind}ts`))) continue;
+    if (!fs.existsSync(path.join(dir, `${stem}.css.d.ts`))) continue;
+    const rel = (f: string) => relativePosix(dist, path.join(dir, f));
+    return {
+      shim: rel(e.name),
+      module: `./${stem}.css.${kind}js`,
+      written: rel(`${stem}.css.d.ts`),
+      js: rel(`${stem}_css.${kind}js`),
+    };
+  }
+  return undefined;
+}
+
+/**
  * The file of an entry module: its resource, or that of its root module when Rspack
  * concatenated it with others (CommonJS output: a `ConcatenatedModule` has no resource).
  */
-export function moduleResource(m: unknown): string | undefined {
+function moduleResource(m: unknown): string | undefined {
   const mod = m as { resource?: unknown; rootModule?: unknown } | undefined;
   if (typeof mod?.resource === 'string') return mod.resource;
   return mod?.rootModule ? moduleResource(mod.rootModule) : undefined;
@@ -572,9 +583,9 @@ export function libOutputPlugin({ dtsShims }: LibOutputOptions): Rspack.RspackPl
             if (!/\.[cm]?js$/.test(file)) continue;
             const text = String(asset.source());
             if (!text.includes('.vanilla.css!=!')) continue;
-            // A ReplaceSource keeps the asset's source map.
+            // A ReplaceSource keeps the asset's source map. Its `end` is inclusive.
             const replaced = new sources.ReplaceSource(asset);
-            for (const [start, end, by] of virtualRequestRanges(text)) replaced.replace(start, end - 1, by);
+            for (const [start, end] of virtualRequestRanges(text)) replaced.replace(start, end - 1, '');
             compilation.updateAsset(file, replaced);
           }
         });

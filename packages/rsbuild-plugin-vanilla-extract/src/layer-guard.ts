@@ -8,12 +8,12 @@ import type { Rspack } from '@rsbuild/core';
 const PLUGIN = 'rsbuild-plugin-vanilla-extract:layer-guard';
 const SHARED_RE = /^consume(?:-| )shared module \(([^)]*)\) (.+?)@/;
 
-export class SharedModuleInStyleFileError extends Error {
+class SharedModuleInStyleFileError extends Error {
   override name = 'SharedModuleInStyleFileError';
 }
 
 /** The error for module `id` executed at build time, if it is a consume-shared module. */
-export function federatedModuleError(id: string): Error | undefined {
+function federatedModuleError(id: string): Error | undefined {
   const shared = SHARED_RE.exec(id);
   if (shared) {
     return new SharedModuleInStyleFileError(
