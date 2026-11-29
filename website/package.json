@@ -9,7 +9,7 @@
     "preview": "rspress preview",
     "sync": "node scripts/sync-conformance.mjs",
     "test": "node ../scripts/ensure-plugin-dist.mjs && rstest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "node ../scripts/ensure-plugin-dist.mjs && tsc --noEmit"
   },
   "devDependencies": {
     "@rspress/core": "2.1.5",

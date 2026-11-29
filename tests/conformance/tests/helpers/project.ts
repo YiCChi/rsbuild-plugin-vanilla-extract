@@ -342,9 +342,28 @@ export default defineConfig(mergeRsbuildConfig(${layers.join(', ')}, {
 `;
 }
 
+const prepared: string[] = [];
+
+function removePrepared(): void {
+  for (const dir of prepared.splice(0))
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+}
+
+// The test files remove their fixtures in afterAll. This covers the runs that never get
+// there: an interrupted run, or a beforeAll that timed out (afterAll then has no result
+// listing the directories).
+process.once('exit', removePrepared);
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => {
+    removePrepared();
+    process.kill(process.pid, signal);
+  });
+}
+
 /** Copy of a fixture in a fresh temp directory, ready to build with either plugin. */
 export function prepare(spec: FixtureSpec): string {
   const dir = fs.mkdtempSync(path.join(TMP, `ve-conformance-${spec.name.replace(/[/+]/g, '-')}-`));
+  prepared.push(dir);
   try {
     fs.writeFileSync(
       path.join(dir, 'package.json'),

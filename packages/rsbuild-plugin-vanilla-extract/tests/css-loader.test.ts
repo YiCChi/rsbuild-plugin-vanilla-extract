@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, test } from '@rstest/core';
+import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
 import { PLUGIN_NAME as CONSTANT_NAME, CSS_LOADER, ENTRY, REGISTRY, RUNTIME_DIR } from '../src/constants';
 import vanillaCssLoader, { cssHash, cssRequest, parseCssQuery } from '../src/css-loader';
 import { cssStore } from '../src/css-store';
@@ -10,13 +10,23 @@ import { PLUGIN_NAME, pluginVanillaExtract } from '../src/index';
 import type { EvalResult } from '../src/process';
 import { environmentStores } from '../src/store';
 
+// Temp directories are created in beforeAll, not in the describe body: Rstest runs the
+// body of every describe of the file even when a filter (-t) skips all its tests, and
+// then runs none of its hooks.
 describe('virtual CSS request', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 've-css-request-'));
-  afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
-  fs.mkdirSync(path.join(root, 'src'));
-  fs.writeFileSync(path.join(root, 'src/button.css.ts'), '');
-  const file = path.join(root, 'src/app.css.ts');
-  const base = { key: 'k1', root, packageName: 'app', file, hash: 'h1' };
+  let root: string;
+  let file: string;
+  let base: { key: string; root: string; packageName: string; file: string; hash: string };
+  beforeAll(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 've-css-request-'));
+    fs.mkdirSync(path.join(root, 'src'));
+    fs.writeFileSync(path.join(root, 'src/button.css.ts'), '');
+    file = path.join(root, 'src/app.css.ts');
+    base = { key: 'k1', root, packageName: 'app', file, hash: 'h1' };
+  });
+  afterAll(() => {
+    if (root) fs.rmSync(root, { recursive: true, force: true });
+  });
   const parts = (request: string) => {
     const [match, rest] = request.split('!=!') as [string, string];
     const [loader, resource] = rest.split('!') as [string, string];
@@ -104,17 +114,23 @@ describe('package surface', () => {
 });
 
 describe('virtual CSS loader', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 've-css-loader-'));
-  afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
   const key = 'unit-css-loader';
-  environmentStores()[key] = {
-    identifiers: 'short',
-    root,
-    packageName: 'app',
-    require: createRequire(path.join(process.cwd(), 'package.json')),
-    requireExternal: createRequire(path.join(root, 'package.json')),
-  };
-  const file = path.join(root, 'src/x.css.ts');
+  let file: string;
+  let root: string;
+  beforeAll(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 've-css-loader-'));
+    file = path.join(root, 'src/x.css.ts');
+    environmentStores()[key] = {
+      identifiers: 'short',
+      root,
+      packageName: 'app',
+      require: createRequire(path.join(process.cwd(), 'package.json')),
+      requireExternal: createRequire(path.join(root, 'package.json')),
+    };
+  });
+  afterAll(() => {
+    if (root) fs.rmSync(root, { recursive: true, force: true });
+  });
   const evalResult = (css: EvalResult['collector']['css']): EvalResult => ({
     collector: { css, localClassNames: [], composed: [], used: [] },
     registry: [],

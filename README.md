@@ -24,7 +24,7 @@ dependency (`@emotion/hash`). Production class names are the same as those of
 | `tests/integrations`                      | `@rsbuild-plugin-vanilla-extract/integrations` | Rslib (bundle and bundleless), Rstest, Rspress, storybook-rsbuild and Modern.js through their CLIs; the docs' configuration snippets and the migration example     |
 | `website`                                 | `@rsbuild-plugin-vanilla-extract/website`      | the documentation site, styled with the plugin itself                                                                                                              |
 | `docs`                                    |                                                | design notes, the M0 spike, drafts of upstream issues (`docs/upstream`, not filed)                                                                                 |
-| `scripts`                                 |                                                | `ensure-plugin-dist.mjs`: builds the plugin before a suite when `dist/` is stale                                                                                   |
+| `scripts`                                 |                                                | `ensure-plugin-dist.mjs`: builds the plugin before a suite or a typecheck when `dist/` is stale                                                                    |
 
 ## Development
 
@@ -33,8 +33,8 @@ Requirements: Node.js `^20.19.0 || >=22.12.0` and pnpm (the version in `packageM
 ```sh
 pnpm install
 pnpm build          # the plugin, and the docs site
-pnpm lint           # Biome, then tsc in every package
-pnpm test           # build, then every package's tests, one package at a time
+pnpm lint           # Biome, then tsc in every package (builds the plugin first when dist/ is stale)
+pnpm test           # every package's tests, one package at a time (same)
 pnpm lint:package   # publint on the packed tarball
 ```
 

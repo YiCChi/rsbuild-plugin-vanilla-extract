@@ -1,7 +1,10 @@
-// Builds the plugin when its dist/ is missing or older than its sources, so that the
-// e2e and conformance suites never test stale code when run on their own
-// (`pnpm --filter ... test`). Under the root `pnpm test`, which builds first, it finds
-// dist/ current and does nothing.
+// Builds the plugin when its dist/ is missing or older than its sources. The workspace
+// packages load the plugin from dist/ (its package.json `exports`): the test suites
+// run it, the website type-checks against dist/index.d.ts. Every script that needs it
+// runs this first (each suite's `test`, the website's `typecheck`, the root `lint`
+// before the parallel typecheck), so any of them works on a clean checkout, in any
+// order, and never tests stale code. When dist/ is current it does nothing: one build
+// per change, whichever script comes first.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,7 +26,9 @@ const newestInput = Math.max(...INPUTS.flatMap(files).map((f) => fs.statSync(f).
 const outputs = files('dist').filter((f) => f.endsWith('.js'));
 const oldestOutput = outputs.length ? Math.min(...outputs.map((f) => fs.statSync(f).mtimeMs)) : 0;
 
-if (!fs.existsSync(path.join(PKG, 'dist/index.js')) || oldestOutput < newestInput) {
+const missing = ['dist/index.js', 'dist/index.d.ts'].some((f) => !fs.existsSync(path.join(PKG, f)));
+
+if (missing || oldestOutput < newestInput) {
   console.log('[ensure-plugin-dist] dist/ is missing or older than src/: building rsbuild-plugin-vanilla-extract');
   const r = spawnSync('pnpm', ['--filter', 'rsbuild-plugin-vanilla-extract', 'run', 'build'], {
     cwd: path.join(PKG, '../..'),
