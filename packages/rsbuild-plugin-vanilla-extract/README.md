@@ -70,8 +70,17 @@ pluginVanillaExtract({
   // require (resolved from the project root) instead of bundling them for evaluation,
   // e.g. packages that read files next to their own code or load native addons.
   externals: ['tokens-pkg'],
+  // Rspack rule conditions on the style file's path: which style files the plugin compiles
+  // (default: every `.css.ts`, `.css.js`, ... in node_modules too) and which it leaves to
+  // the normal JS pipeline.
+  include: /[\\/]src[\\/]/,
+  exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/,
 });
 ```
+
+Options of the official plugins are checked: `outputCss`, `test` and `emitCssInSsr` throw
+(use `output.emitCss`, and `include` / `exclude`); `esbuildOptions`, `processCss`,
+`allowRuntime`, `runtime`, `unstable_mode` and unknown keys print a warning and are ignored.
 
 `'short'` class names are those of the official plugins: the file scope hash is computed
 from the package name (the closest `package.json` with a `name` at or above the project
@@ -100,12 +109,17 @@ effects:
 ```json
 "exports": {
   ".": { "types": "./dist/esm/index.d.ts", "import": "./dist/esm/index.js", "require": "./dist/cjs/index.cjs" },
-  "./*.css": { "types": "./dist/esm/*.css.d.ts", "import": "./dist/esm/*_css.js", "require": "./dist/cjs/*_css.cjs" }
+  "./*.css": { "types": "./dist/esm/*.css.d.ts", "import": "./dist/esm/*_css.js", "require": "./dist/cjs/*_css.cjs" },
+  "./*": { "types": "./dist/esm/*.d.ts", "import": "./dist/esm/*.js", "require": "./dist/cjs/*.cjs" }
 },
 "sideEffects": ["*.css", "*_css.js", "*_css.cjs", "./dist/esm/index.js", "./dist/cjs/index.cjs"]
 ```
 
 Node cannot import the CSS files: SSR and tests must bundle the library or stub `.css`.
+With `dts` on, each `<name>_css.js` gets a `<name>_css.d.ts` shim (`.d.cts` next to `.cjs`,
+`.d.mts` next to `.mjs`) that re-exports the source's declarations; for `.cjs` / `.mjs`
+output, set `dts: { autoExtension: true }` so that those declarations get the matching
+extension.
 
 ## Migrating from @vanilla-extract/webpack-plugin
 
@@ -129,9 +143,18 @@ Also remove `@vanilla-extract/babel-plugin-debug-ids` / `@vanilla-extract/babel-
   the same as the official plugins'; a value no export holds keeps the file name only
   (`card__…` instead of `card_internal__…`). Production names are not affected.
 - **Style files run in an isolated pipeline**: modules they import are compiled by the
-  plugin's own rules (TypeScript, JSON, everything else as an asset URL), not by your
-  loaders; `import './reset.css'` inside a style file does not reach the output; top-level
-  `await` is not supported.
+  plugin's own rules, not by your loaders. TypeScript and JavaScript go through SWC with the
+  parser, decorator and JSX settings of your Rsbuild config (no SWC plugins, no browser
+  targets); JSON is JSON; anything else is an asset: while the style file runs, its default
+  export is a placeholder string (the query, such as `?react` or `?raw`, is dropped) and
+  its named exports are `undefined`. `import './reset.css'` inside a style file does not
+  reach the output; top-level `await` is not supported.
+- **Compiled libraries**: a style file that a vanilla-extract integration already compiled
+  (e.g. `dist/button.css.js` of a library built with `@vanilla-extract/rollup-plugin`, which
+  imports a `.vanilla.css` file and no `@vanilla-extract/css`) goes through the normal JS
+  pipeline with its CSS. Use `exclude` for compiled output the plugin does not recognize.
+- **`externals`** are resolved from the project root: in a pnpm workspace, a package that
+  only a workspace library depends on must be resolvable from the app.
 - **Module Federation `shared`** packages cannot be imported by style files (a build error
   names the package).
 - **HMR**: with Rspack 2.3.4, each style edit reloads all stylesheets of the page, and two

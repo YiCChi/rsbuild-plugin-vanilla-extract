@@ -143,6 +143,18 @@ const SPECS: Record<string, Spec> = {
       expect(read(dir, 'dist/esm/button/button_css.js')).toContain('./button_css.css');
     },
   },
+  // The Rslib page's CommonJS declarations: with `dts.autoExtension`, the `.d.cts` shim of
+  // each style module re-exports a `.d.cts` file that exists (rslib-dts.test.ts type-checks it).
+  'rslib-bundleless-dts': {
+    packages: ['@rslib/core', 'rsbuild-plugin-vanilla-extract', '@vanilla-extract/css', 'typescript'],
+    exec: (dir) => run(BIN.rslib(), ['build'], dir),
+    check: (dir) => {
+      const from = JSON.stringify('./plain.css.cjs');
+      expect(read(dir, 'dist/cjs/plain_css.d.cts')).toBe(`export * from ${from};\nexport { default } from ${from};\n`);
+      expect(fs.existsSync(path.join(dir, 'dist/cjs/plain.css.d.cts'))).toBe(true);
+      expect(fs.existsSync(path.join(dir, 'dist/esm/plain.css.d.ts'))).toBe(true);
+    },
+  },
   'rstest-project': {
     packages: [
       '@rstest/core',

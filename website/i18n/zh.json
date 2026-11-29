@@ -17,8 +17,8 @@
         "note": "Rspack 在同一个编译里构建并执行这张依赖图，每次执行使用新的模块缓存。",
         "inner": [
           "setAdapter(collector)：style() 调用在这里登记 CSS",
-          "加上 setFileScope(...)；开发模式下登记自己的导出",
-          "由 layer 自己的规则编译（SWC、JSON）",
+          "加上 setFileScope(...)；identifiers 为 'debug'（开发环境的默认值）时登记自己的导出",
+          "由 layer 自己的规则编译（沿用你 parser 设置的 SWC、JSON）",
           "资源文件的占位字符串，之后换成真实的 import 或 url()",
           "external：插件自己也使用的那一个 Node 实例",
           "removeAdapter()"

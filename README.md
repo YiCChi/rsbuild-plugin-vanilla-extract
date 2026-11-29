@@ -10,7 +10,7 @@ dependency (`@emotion/hash`). Production class names are the same as those of
   (its README is the one published to npm)
 - Documentation: [`website/`](./website), an Rspress site in English and Simplified Chinese
   (`website/docs/en`, `website/docs/zh`)
-- Design notes (Chinese): [`docs/design.md`](./docs/design.md)
+- Design notes: [`docs/design.md`](./docs/design.md)
 - Repository: <https://github.com/YiCChi/rsbuild-plugin-vanilla-extract> (issues: [GitHub issues](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/issues))
 - Changelog: [`packages/rsbuild-plugin-vanilla-extract/CHANGELOG.md`](./packages/rsbuild-plugin-vanilla-extract/CHANGELOG.md)
 
@@ -23,8 +23,8 @@ dependency (`@emotion/hash`). Production class names are the same as those of
 | `tests/conformance`                       | `@rsbuild-plugin-vanilla-extract/conformance`  | vanilla-extract's own fixtures built with this plugin and with `@vanilla-extract/webpack-plugin`, compared; results in its [README](./tests/conformance/README.md) |
 | `tests/integrations`                      | `@rsbuild-plugin-vanilla-extract/integrations` | Rslib (bundle and bundleless), Rstest, Rspress, storybook-rsbuild and Modern.js through their CLIs; the docs' configuration snippets and the migration example     |
 | `website`                                 | `@rsbuild-plugin-vanilla-extract/website`      | the documentation site, styled with the plugin itself                                                                                                              |
-| `docs`                                    |                                                | design notes, the M0 spike, drafts of upstream issues (`docs/upstream`, not filed)                                                                                 |
-| `scripts`                                 |                                                | `ensure-plugin-dist.mjs`: builds the plugin before a suite or a typecheck when `dist/` is stale                                                                    |
+| `docs`                                    |                                                | design notes and drafts of upstream issues (`docs/upstream`, not filed); the M0 spike is in git history (`f718207`)                                                |
+| `scripts`                                 |                                                | `ensure-plugin-dist.mjs`: builds the plugin before a suite or a typecheck when `dist/` is stale; `lint-package.mjs`: `pnpm lint:package`                           |
 
 ## Development
 
@@ -37,6 +37,12 @@ pnpm lint           # Biome, then tsc in every package (builds the plugin first 
 pnpm test           # every package's tests, one package at a time (same)
 pnpm lint:package   # publint on the packed tarball
 ```
+
+CI (`.github/workflows/ci.yml`) runs lint, tests and `lint:package` on Linux (Node 20.19.0,
+22.12.0 and the latest LTS) and on Windows. A separate weekly workflow
+(`.github/workflows/canary.yml`, also started by hand) installs the latest releases of Rsbuild,
+Rspack, Rslib, Rstest, Rspress and the vanilla-extract packages over the lockfile and runs lint
+and tests on Linux; it does not run on pull requests.
 
 One suite at a time:
 

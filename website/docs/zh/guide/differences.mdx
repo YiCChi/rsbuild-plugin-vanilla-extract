@@ -26,8 +26,9 @@ vanilla-extract 自己的测试 fixture（上游提交 `995d1e8` 的 9 个 e2e f
 - **`not-exported`**：没有导出持有这个值，也就没有名字可用。标识符只保留文件名（`card__…`），
   或 vanilla-extract 自己给的 id（recipe 变体：`card_size_sm__…`）。局部变量、`export default`、
   组合内部嵌套的 `style()` 调用、局部的 `createVar()` 和 `layer()` 都属于这一类。
-- **`escaped-key`**：`styleVariants` 的 key 里 `[A-Za-z0-9_-]` 以外的字符换成 `_`（`card_width_1_2__…`），
-  而不是转义（`card_width_1\/2__…`）。
+- **`escaped-key`**：`styleVariants` 的 key 里 `[A-Za-z0-9_-]` 以外的字符换成 `_`，导出的类名和 CSS 里都是如此
+  （`card_width_1_2__…`）。官方插件在导出的类名里保留原字符（`card_width_1/2__…`），只在 CSS 选择器里转义
+  （`.card_width_1\/2__…`）。
 - **`named-by-export`**：导出持有一个 vanilla-extract 创建时没有 id 的值（没有 `base` 的 recipe、
   `sprinkles({...})`、CommonJS 的 `exports.x = style(...)`）。本插件按导出名命名（`card_button__…`）；
   Babel 只命名声明。
@@ -37,7 +38,7 @@ vanilla-extract 自己的测试 fixture（上游提交 `995d1e8` 的 9 个 e2e f
 | --- | --- | --- |
 | `export const root = style(...)` | `card_root__…` | `card_root__…` |
 | `export const tone = styleVariants({ info })` | `card_tone_info__…` | `card_tone_info__…` |
-| `styleVariants({ '1/2': …, '0.5': … })` | `card_width_1\/2__…`（转义） | `card_width_1_2__…`、`card_width_0_5__…` |
+| `styleVariants({ '1/2': …, '0.5': … })` | JavaScript 里是 `card_width_1/2__…`，CSS 里是 `.card_width_1\/2__…` | `card_width_1_2__…`、`card_width_0_5__…`，两处相同 |
 | `export const [themeClass, vars] = createTheme(...)` | `theme_themeClass__…` | 相同；合约变量（`--color-brand__…`）保留 |
 | `export const accent = createVar()` | `--accent__…` | `--accent__…` |
 | `recipe` 基础类 / 变体 / 复合变体 | `card_card__…` / `…_size_sm__…` / `…_compound_0__…` | 相同 |
@@ -82,15 +83,27 @@ webpack 插件导出的是子编译产生的字符串。URL 相同，生产环�
 
 ## 隔离的求值管线 {#isolated}
 
-`.css.ts` 文件导入的模块由插件自己的规则编译（TypeScript/JavaScript 用最小配置的 SWC，JSON，其他文件作为资源文件 URL），
-不经过你的 loader 或其他插件的规则。因此：
+`.css.ts` 文件导入的模块由插件自己的规则编译（TypeScript/JavaScript 用 SWC，JSON，其他文件作为资源文件），
+不经过你的 loader 或其他插件的规则。SWC 沿用 Rsbuild 配置中 parser、装饰器、class field 和 JSX 运行时的设置
+（`source.decorators`、`tools.swc`），但不用其中的 SWC 插件和浏览器 target。因此：
 
-- 需要自定义 loader 的 import（作为 React 组件的 `.svg`、YAML 等）被当作资源文件，得到它的 URL；
+- 需要自定义 loader 的 import（作为 React 组件的 `.svg`、YAML 等）被当作资源文件。样式文件执行时，它的默认导出是
+  一个占位字符串，具名导出是 `undefined`，从它读取的任何属性（`data.color`）也一样；query（`?react`、`?raw`）
+  会被丢掉。占位字符串用在 CSS 里时变成指向该文件的 `url()`；被导出时变成对该文件（不带 query）的 import，
+  由你为这类文件配置的规则编译；
 - `.css.ts` 文件里的普通 CSS 副作用导入（`import './reset.css'`）不会进入产物。官方插件也是如此：请在应用代码里导入普通 CSS；
 - `.css.ts` 文件不支持 top-level `await`（会给出明确的报错）；
 - 你配置的 externals 只作用于产物；样式文件的依赖在求值时会被打包，插件 [`externals`](/guide/options#externals)
   配置项里列出的包除外；
 - 样式文件不能导入 Module Federation 的 `shared` 包（会给出明确的报错，见[常见问题](/guide/troubleshooting#module-federation)）。
+
+## 由其他集成编译过的组件库 {#compiled-libraries}
+
+用 `@vanilla-extract/rollup-plugin` 构建的组件库发布的是编译好的模块，文件名和样式文件一样
+（`dist/button.css.js`，它 import `./button.css.js.vanilla.css`）。本插件能识别它们，交给普通的 JS 和 CSS 管线处理，
+组件库的 CSS 会进入应用。官方的 Vite 和 webpack 插件会把它们再编译一遍，构建失败（测试使用
+`@vanilla-extract/vite-plugin` 5.2.6 和 `@vanilla-extract/webpack-plugin` 2.3.27）。见
+[常见问题](/guide/troubleshooting#compiled-libraries)。
 
 ## 上游自身期望不同的地方 {#upstream}
 
@@ -101,8 +114,9 @@ webpack 插件导出的是子编译产生的字符串。URL 相同，生产环�
 ## 不支持 {#unsupported}
 
 - webpack 4/5 和 Next.js：这是一个 Rsbuild 插件。
-- `@vanilla-extract/webpack-plugin` 的 `test` 和 `outputCss` 配置项没有对应项，它的 `externals` 在这里只接受字符串和
-  RegExp：见[配置项对照](/guide/migration#option-mapping)。
+- `@vanilla-extract/webpack-plugin` 的 `outputCss` 配置项没有对应项（CSS 跟随 `output.emitCss`），`test` 由
+  [`include`](/guide/options#include) / [`exclude`](/guide/options#exclude) 代替，它的 `externals` 在这里只接受字符串和
+  RegExp：见[配置项对照](/guide/migration#option-mapping)。传入 `outputCss` 或 `test` 会报错。
 
 ## 一致性测试结果 {#conformance}
 

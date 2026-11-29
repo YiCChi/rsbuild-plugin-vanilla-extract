@@ -49,7 +49,10 @@ production class names are the same.
 
 Inside the layer, only the plugin's own rules apply:
 
-- TypeScript and JavaScript: `builtin:swc-loader` with a minimal configuration;
+- TypeScript and JavaScript: `builtin:swc-loader`, compiling for Node, with the parser,
+  decorator, class field and JSX runtime settings of the environment's SWC options
+  (`source.decorators`, `tools.swc`), but no SWC plugins, no browser targets and no React
+  Refresh. JavaScript in `node_modules` is not transformed;
 - JSON: as JSON;
 - anything else (images, fonts, SVG): a placeholder string, see [assets](#assets).
 
@@ -77,11 +80,13 @@ the output only, never inside the layer. The exception: externals a plugin adds 
 
 ## Debug names from exports {#debug-names}
 
-In development, vanilla-extract identifiers look like `<file>_<debug id>__<hash><counter>`. The
+With `identifiers: 'debug'` (the development default), vanilla-extract identifiers look like
+`<file>_<debug id>__<hash><counter>`. The
 official plugins get the debug id by running a Babel transform that passes each variable name
 to `style()`. This plugin has no parser. Instead:
 
-1. In the layer, each style file registers its exports after it has run (development only).
+1. In the layer, each style file registers its exports after it has run (only with
+   `identifiers: 'debug'`, in production builds too when it is set).
 2. The hash part of an identifier tells which file scope created it, so the main loader can
    map every identifier to an export of the file that defined it: a string export takes the
    export name (`root`), an object takes the path (`tone_info`), a recipe names its base class
@@ -94,7 +99,7 @@ The mapping depends only on the file's own exports, so the same file gives the s
 every importer and in every environment. A value no export holds (a local
 `const internal = style(...)`) keeps the file name only (`button__<hash>`). The full list of
 differences with the official plugins is on the [Differences](/guide/differences#debug-names)
-page. Production (`'short'`) does no renaming at all.
+page. `'short'` (the production default) and an `identifiers` function do no renaming at all.
 
 ## Virtual CSS modules {#virtual-css}
 
@@ -122,7 +127,9 @@ of 7 style files: development JS went from 115.4 kB to 79.2 kB with the hash.
 
 ### Assets {#assets}
 
-In the layer, `import logo from './logo.svg'` gives a placeholder string. The main loader turns a
+In the layer, `import logo from './logo.svg'` gives a placeholder string, and so does any file
+the layer has no rule for: the query of the request (`?react`, `?raw`) is dropped, named
+imports are `undefined`, and the style file cannot read the content. The main loader turns a
 placeholder in CSS into a relative `url()` to the asset's source file, which css-loader resolves
 and emits like any other `url()` (inlined under `output.dataUriLimit`, a file above it). A
 placeholder in an export becomes a real `import` of the asset in the generated module, handled by

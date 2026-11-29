@@ -1,4 +1,4 @@
-// The style sources shared by several scenarios (same as docs/spike/verify.mjs).
+// The style sources shared by several scenarios (same as the M0 spike, `git show f718207:docs/spike/verify.mjs`).
 export const THEME = `import { createTheme, createVar } from '@vanilla-extract/css';
 export const [themeClass, vars] = createTheme({ color: { brand: 'hotpink' }, space: { md: '12px' } });
 export const themeVar = createVar();
