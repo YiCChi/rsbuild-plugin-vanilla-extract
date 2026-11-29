@@ -46,7 +46,6 @@ export function loadPlugin(): Promise<PluginFactory> {
 
 export type Files = Record<string, string>;
 
-/** Write `files` into a new temp dir; `links` maps `node_modules/<name>` (or any path) to a real dir. */
 const created: string[] = [];
 
 /** Remove every fixture directory created so far. */
@@ -55,6 +54,16 @@ export function removeFixtures(): void {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
+// Also when the run is interrupted or the worker exits without running afterAll.
+process.once('exit', removeFixtures);
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => {
+    removeFixtures();
+    process.kill(process.pid, signal);
+  });
+}
+
+/** Write `files` into a new temp dir; `links` maps `node_modules/<name>` (or any path) to a real dir. */
 export function makeFixture(name: string, files: Files, links: Record<string, string> = {}): string {
   const dir = fs.mkdtempSync(path.join(TMP, `ve-${name}-`));
   created.push(dir);

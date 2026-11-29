@@ -51,12 +51,14 @@ jobs:
       - if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install-deps chromium
 
+      # Builds the plugin first (scripts/ensure-plugin-dist.mjs): the website type-checks
+      # against dist/index.d.ts.
       - run: pnpm lint
 
-      # Builds the plugin (and the docs site) once, then runs the unit tests, tests/conformance,
-      # tests/e2e, tests/integrations (Rslib, Rstest, Rspress, storybook-rsbuild, Modern.js, the
-      # docs' snippets and migration example) against dist/, and the docs site's tests (links,
-      # translations).
+      # The unit tests, tests/conformance, tests/e2e, tests/integrations (Rslib, Rstest,
+      # Rspress, storybook-rsbuild, Modern.js, the docs' snippets and migration example)
+      # against the dist/ built by `pnpm lint` (each suite rebuilds it only when stale), and
+      # the docs site's tests (builds the site, checks links and translations).
       - run: pnpm test
 
       # The published tarball: exports, files and types resolve (publint, strict).
@@ -100,10 +102,11 @@ jobs:
       - if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install chromium
 
+      # Builds the plugin first, as in the Linux job.
       - run: pnpm lint
 
-      # One step per suite, so that a failure names the suite.
-      - run: pnpm build
+      # One step per suite, so that a failure names the suite. Each suite rebuilds dist/
+      # only when stale; the website's builds the site itself.
       - run: pnpm --filter rsbuild-plugin-vanilla-extract test
       - run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e test
       - run: pnpm --filter @rsbuild-plugin-vanilla-extract/integrations test
