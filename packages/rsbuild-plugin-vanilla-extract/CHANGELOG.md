@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+### Patch Changes
+
+- Internal cleanup: unused internal code removed. No behavior change.
+
 ## 0.1.0
 
 First release.
