@@ -11,6 +11,7 @@ import {
   declaredExportNames,
   detectSyntax,
   exportLocalNames,
+  hasDefaultExport,
   stripCommentsAndStrings,
 } from '../src/file-scope';
 
@@ -253,12 +254,61 @@ describe('detectSyntax', () => {
   });
 });
 
+// The lexer behind detectSyntax, declaredExportNames, exportLocalNames and
+// hasDefaultExport (PR review 2.4): each case has real code after the tricky part, which
+// must still be seen as code.
+describe('lexing: template expressions, regex or division, line continuations', () => {
+  /* biome-ignore-start lint/suspicious/noTemplateCurlyInString: JS source text under test. */
+  test.each([
+    [
+      'a string with } and ` in a template expression',
+      'const s = `${ "}" + "`" }`;\nexport const box = style({ color: "red" });',
+    ],
+    ['a comment with } and ` in a template expression', 'const s = `${ /* } ` */ 1 }`;\nexport const box = 1;'],
+    ['a line comment in a template expression', 'const s = `${ 1 // } `\n}`;\nexport const box = 1;'],
+    ['an object literal in a template expression', 'const s = `${ { a: "}" }.a }`;\nexport const box = 1;'],
+    ['a nested template in a template expression', 'const s = `a${ `b${ "}" }c` }d`;\nexport const box = 1;'],
+    ['a regex with ` in a template expression', 'const s = `${ /`/.source }`;\nexport const box = 1;'],
+    ['division after a postfix ++', 'let x = 1; x++ / 2;\nexport const b = 1 / 2;'],
+    ['division after a postfix --', 'let x = 1; x-- / 2;\nexport const b = 1 / 2;'],
+    ['a regex after if (...)', 'if (ok) /"/.test(x);\nexport const a = 1;'],
+    ['a regex after while (...)', 'while (ok) /"/.test(x);\nexport const a = 1;'],
+    ['division after a call', 'const y = f(x) / "2".length;\nexport const a = 1;'],
+    ['division after ]', 'const y = arr[0] / 2; const z = "/"; \nexport const a = 1;'],
+    ['a regex after a prefix ++ operand', 'let y = ++x / 2; const s = "/";\nexport const a = 1;'],
+    ['a regex with / in a class', 'const r = /[/"]/;\nexport const a = 1;'],
+    ['a regex after =>', 'const f = () => /"/;\nexport const a = 1;'],
+    ['a line continuation (LF) in a string', 'const s = "a\\\nb";\nexport const a = 1;'],
+    ['a line continuation (CRLF) in a string', 'const s = "a\\\r\nb";\r\nexport const a = 1;'],
+    ['a line continuation in a template', 'const s = `a\\\r\nb`;\r\nexport const a = 1;'],
+    ['an escaped quote', "const s = 'it\\'s';\nexport const a = 1;"],
+    ['an escaped backtick and ${ in a template', 'const s = `\\` \\${ x`;\nexport const a = 1;'],
+  ])('%s', (_, source) => {
+    expect(detectSyntax(source).hasESM).toBe(true);
+    expect(declaredExportNames(source).length).toBe(1);
+  });
+  /* biome-ignore-end lint/suspicious/noTemplateCurlyInString: JS source text under test. */
+
+  test('code inside template expressions is code: require() there makes an ES module mixed', () => {
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
+    expect(detectSyntax('export const a = `${ require("x") }`;')).toEqual({ hasESM: true, isMixed: true });
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
+    expect(detectSyntax('exports.a = `${"export default"}`;')).toEqual({ hasESM: false, isMixed: false });
+  });
+});
+
 describe('stripCommentsAndStrings', () => {
   test('keeps delimiters and line breaks, blanks contents', () => {
     // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
     expect(stripCommentsAndStrings('a = "x"; // c\nb = `t${1}`; /* m\n */ c = /r/g;')).toBe(
-      'a = ""; \nb = ``;     \n    c = / /g;',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
+      'a = ""; \nb = `${1}`;     \n    c = / /g;',
     );
+  });
+
+  test('template expressions are code: their strings and comments are blanked, nesting kept', () => {
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
+    expect(stripCommentsAndStrings('`a${ "}" /* ` */ + `b${c}d` }e`; f')).toBe('`${ ""         + `${c}` }`; f');
   });
 });
 
@@ -300,6 +350,50 @@ describe('declaredExportNames', () => {
 
   test('names a regex does not see (holes, nested patterns) are skipped, not guessed', () => {
     expect(declaredExportNames('export const [, second] = pair;')).toEqual(['second']);
+  });
+
+  test('several declarators in one declaration (PR review 2.4)', () => {
+    expect(declaredExportNames('export const a = style({}), b = style({});')).toEqual(['a', 'b']);
+    expect(
+      declaredExportNames('export const a = style({ x: [1, 2], y: f(3, 4) }),\n  { c, d } = obj, [e] = arr, g;'),
+    ).toEqual(['a', 'c', 'd', 'e', 'g']);
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
+    expect(declaredExportNames('export let a = cond ? 1 : 2, b = `${x, y}`;')).toEqual(['a', 'b']);
+  });
+
+  test('a declaration ends at a semicolon, or at a line break that ends the statement', () => {
+    expect(declaredExportNames('export const a = style({})\nexport const b = 1')).toEqual(['a', 'b']);
+    expect(declaredExportNames('export const a = 1\nconst b = 2, c = 3')).toEqual(['a']);
+    expect(declaredExportNames('export const a = x\n  .y, b = 1;')).toEqual(['a', 'b']);
+    expect(declaredExportNames('export const a = 1,\n  b = 2;')).toEqual(['a', 'b']);
+  });
+
+  test('comments and strings do not count; async functions do', () => {
+    const source = [
+      '// export const commented = 1;',
+      "const s = 'export const inString = 1';",
+      'export async function load() {}',
+      'export const real = 1;',
+    ].join('\n');
+    expect(declaredExportNames(source)).toEqual(['load', 'real']);
+  });
+});
+
+describe('hasDefaultExport', () => {
+  test.each([
+    ['export default x;', true],
+    ['const a = 1;\nexport { a as default };', true],
+    ['export { b, a as default };', true],
+    ["export { default } from './a.css';", true],
+    ["export { x as default } from './a.css';", true],
+    ["export * as default from './a.css';", true],
+    ["export { default as foo } from './a.css';", false],
+    ['// export default x\nexport const a = 1;', false],
+    ["const s = 'export default x';\nexport const a = 1;", false],
+    ['/* export { a as default } */ export const a = 1;', false],
+    ['const defaultValue = 1; export { defaultValue };', false],
+  ])('%s', (source, expected) => {
+    expect(hasDefaultExport(source)).toBe(expected);
   });
 });
 

@@ -58,7 +58,12 @@ describe('basic-prod', () => {
       .map((e) => fs.readFileSync(path.join(e.parentPath, e.name), 'utf8'))
       .join('\n')
       .replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
-    expect(code).not.toMatch(/integration|@babel|esbuild/);
+    // Imports, not names: the plugin names `esbuildOptions` of the official plugins in its
+    // option check.
+    expect(code).not.toMatch(
+      /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'](?:@vanilla-extract\/integration|@babel\/|esbuild)/,
+    );
+    expect(code).toMatch(/\bfrom\s*["']@emotion\/hash["']/);
     const pkg = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'package.json'), 'utf8'));
     expect(Object.keys(pkg.dependencies ?? {})).toEqual(['@emotion/hash']);
   });

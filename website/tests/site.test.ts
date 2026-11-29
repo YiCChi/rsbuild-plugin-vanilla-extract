@@ -166,7 +166,7 @@ describe('content kept in step with the repository', () => {
     const index = read(PLUGIN_SRC, 'index.ts');
     const body = /export interface PluginVanillaExtractOptions \{([\s\S]*?)\n\}/.exec(index)?.[1] ?? '';
     const options = [...body.matchAll(/^\s+(\w+)\?:/gm)].map((m) => m[1] as string);
-    expect(options).toEqual(['identifiers', 'externals']);
+    expect(options).toEqual(['identifiers', 'externals', 'include', 'exclude']);
     const externalsType = /export type LayerExternalsOption = (.*);/.exec(
       read(PLUGIN_SRC, 'externals.ts'),
     )?.[1] as string;

@@ -37,6 +37,7 @@ import type { Rspack } from '@rsbuild/core';
 import type { FileScope } from '@vanilla-extract/css';
 import { CSS_LOADER, CSS_TS } from './constants';
 import type { ExternalData, ExternalsFunction, ExternalValue } from './externals';
+import { hasDefaultExport } from './file-scope';
 import { pathKey, pathPattern, type ResolveApi, relativePosix } from './paths';
 
 /** Name of the Rsbuild plugin Rslib adds to bundleless environments. */
@@ -339,20 +340,27 @@ function targetOf(ctx: Context, rootDir: string): string {
 /**
  * The source map of a scope's CSS file that several style files emit
  * (`_vanilla-extract/…`): the same for all, naming the scope's source file, not the
- * emitting style file (Rspack fails on two different contents for one file).
+ * emitting style file (Rspack fails on two different contents for one file). `mapFile` is
+ * where the map is written (in the output directory): sources are relative to it. What
+ * the extraction loader put in `file` and `sourceRoot` (the emitting module's) goes.
  */
 export function sharedCssMap(map: string, mapFile: string, scopeFile: string): string | undefined {
   try {
-    const json = JSON.parse(map) as { sources?: unknown; sourceRoot?: unknown };
+    const json = JSON.parse(map) as { sources?: unknown; sourceRoot?: unknown; file?: unknown };
     json.sources = [relativePosix(path.dirname(mapFile), scopeFile)];
     delete json.sourceRoot;
+    delete json.file;
     return JSON.stringify(json);
   } catch {
     return undefined;
   }
 }
 
+/** Whether `ctx` builds one of the plugin's virtual CSS modules (not a real `.vanilla.css` file of a library). */
+const isVirtualCss = (ctx: Context): boolean => ctx.loaders.some((l) => CSS_LOADER_RE.test(l.path));
+
 export function pitch(this: Context): void {
+  if (!isVirtualCss(this)) return;
   const resource = this.resourcePath;
   const importModule = this.importModule;
   const typed = (request: string) => /^\.(?:rspack|webpack)\[/.test(request.slice(resource.length));
@@ -383,8 +391,9 @@ export function pitch(this: Context): void {
       out = `${target}.map`;
       if (scope && root) {
         const text = typeof body === 'string' ? body : Buffer.isBuffer(body) ? body.toString() : undefined;
+        const outputPath = this._compiler?.options.output.path ?? rootDir;
         const shared =
-          text === undefined ? undefined : sharedCssMap(text, path.join(rootDir, out), path.resolve(root, scope));
+          text === undefined ? undefined : sharedCssMap(text, path.join(outputPath, out), path.resolve(root, scope));
         if (shared === undefined) return;
         body = shared;
       }
@@ -405,7 +414,7 @@ export function pitch(this: Context): void {
  */
 export default function libCssLoader(this: Context, source: string): string {
   const { rootDir } = this.getOptions();
-  if (rootDir === undefined) return source;
+  if (rootDir === undefined || !isVirtualCss(this)) return source;
   const target = this.data.target ?? targetOf(this, rootDir);
   if (!this.data.emitted) {
     if (/(?:\bimport\s*|\brequire\()\s*["']/.test(source)) {
@@ -487,7 +496,9 @@ export function missingImports(assets: Map<string, string>): Array<[string, stri
 /** The ranges of comments naming virtual CSS modules, to cut their request: `[start, end, replacement]`. */
 export function virtualRequestRanges(js: string): Array<[number, number, string]> {
   const out: Array<[number, number, string]> = [];
-  for (const m of js.matchAll(/^(.*CONCATENATED MODULE: )(\S+?\.vanilla\.css)(!=!\S*)$/gm)) {
+  // Paths may contain spaces (`/Users/Jane Doe/...`): the request is everything from the
+  // first `.vanilla.css!=!` to the end of the line.
+  for (const m of js.matchAll(/^(.*?CONCATENATED MODULE: )([^\r\n]+?\.vanilla\.css)(!=![^\r\n]*)/gm)) {
     const start = (m.index as number) + (m[1] as string).length + (m[2] as string).length;
     out.push([start, start + (m[3] as string).length, '']);
   }
@@ -512,6 +523,16 @@ export const dtsShim = (jsFile: string, hasDefault: boolean): string => {
   return `export * from ${from};\n${hasDefault ? `export { default } from ${from};\n` : ''}`;
 };
 
+/**
+ * The file of an entry module: its resource, or that of its root module when Rspack
+ * concatenated it with others (CommonJS output: a `ConcatenatedModule` has no resource).
+ */
+export function moduleResource(m: unknown): string | undefined {
+  const mod = m as { resource?: unknown; rootModule?: unknown } | undefined;
+  if (typeof mod?.resource === 'string') return mod.resource;
+  return mod?.rootModule ? moduleResource(mod.rootModule) : undefined;
+}
+
 export interface LibOutputOptions {
   /** Emit `<name>_css.d.ts` next to `<name>_css.js` (Rslib's dts is on). */
   dtsShims: boolean;
@@ -530,9 +551,9 @@ export function libOutputPlugin({ dtsShims }: LibOutputOptions): Rspack.RspackPl
             if (!chunk.name || libJsName(chunk.name) === chunk.name) continue;
             let hasDefault = false;
             for (const m of compilation.chunkGraph.getChunkEntryModulesIterable(chunk)) {
-              const resource = (m as { resource?: string }).resource;
+              const resource = moduleResource(m);
               const source = resource && fs.existsSync(resource) ? fs.readFileSync(resource, 'utf8') : '';
-              hasDefault ||= /\bexport\s+default\b|\bas\s+default\b/.test(source);
+              hasDefault ||= hasDefaultExport(source);
             }
             for (const file of chunk.files) {
               if (!/_css\.[cm]?js$/.test(file)) continue;

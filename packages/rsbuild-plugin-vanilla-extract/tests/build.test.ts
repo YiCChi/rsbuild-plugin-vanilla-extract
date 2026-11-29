@@ -198,6 +198,56 @@ exports.default = style({ color: 'blue' });
     expect(r.keys).toEqual(['box', 'default']);
     expect(typeof r.def).toBe('string');
   });
+
+  // PR review 2.5: upstream serializes `Object.entries(module.exports)` of a function
+  // export too (checked against @vanilla-extract/integration 8.0.11 processVanillaFile):
+  // its own enumerable properties are the exports, the function itself is not exported,
+  // and a recipe() (whose `variants` is a plain function) is an invalid export.
+  test('module.exports = a function: its own properties are the exports, as upstream', async () => {
+    const dir = makeFixture(
+      'cjs-function',
+      {
+        'src/styles.css.js': `const { style } = require('@vanilla-extract/css');
+module.exports = Object.assign(function f() {}, { box: style({ color: 'red' }) });
+`,
+        'src/index.ts': `import * as m from './styles.css.js';
+(globalThis as any).CJS_FN = { keys: Object.keys(m).sort(), box: (m as any).box };
+`,
+      },
+      veLinks(),
+    );
+    const out = await build(dir, {
+      mode: 'production',
+      environments: { node: { output: { target: 'node', distPath: { root: 'dist/server' } } } },
+    });
+    const r = (await out.run('dist/server/index.js', 'CJS_FN')) as { keys: string[]; box: string };
+    expect(r.keys).toEqual(['box']);
+    expect(r.box).toMatch(/^_?\w+$/);
+  });
+
+  test('module.exports = recipe(...): an invalid export, as upstream', async () => {
+    const dir = makeFixture(
+      'cjs-recipe',
+      {
+        'src/styles.css.js': `const { recipe } = require('@vanilla-extract/recipes');
+module.exports = recipe({ base: { color: 'red' } });
+`,
+        'src/index.ts': `import * as m from './styles.css.js';\nconsole.log(m);\n`,
+      },
+      veLinks(),
+    );
+    const errors: string[] = [];
+    const capture: RsbuildPlugin = {
+      name: 'capture',
+      setup(api) {
+        api.onAfterBuild(({ stats }) => {
+          for (const e of stats?.toJson({ errors: true }).errors ?? []) errors.push(e.message);
+        });
+      },
+    };
+    await expect(build(dir, { mode: 'production', plugins: [capture] })).rejects.toThrow();
+    expect(errors.join('\n')).toContain('Invalid export at "variants"');
+  });
 });
 
 describe('exported values (review items 6, 7, 8)', () => {
@@ -690,5 +740,266 @@ describe('tools.cssLoader.url: false (M3b review)', () => {
   test('no warning with a filter, or for an environment without CSS', async () => {
     expect(await warnings({ tools: { cssLoader: { url: { filter: () => true } } } })).toEqual([]);
     expect(await warnings({ output: { target: 'node' }, tools: { cssLoader: { url: false } } })).toEqual([]);
+  });
+});
+
+// PR review 2.7.1: the guard on css-loader's `modules.auto` runs on the final config, so it
+// also covers css-loader options that `tools.rspack` (or a later plugin) sets.
+describe('output.cssModules.auto set through tools.rspack', () => {
+  /** Every css-loader of `rules` treats each file under `src/` as a CSS Module. */
+  const cssModulesEverywhere = (rules: unknown): void => {
+    if (!Array.isArray(rules)) return;
+    for (const rule of rules) {
+      if (!rule || typeof rule !== 'object') continue;
+      const r = rule as { use?: unknown; oneOf?: unknown; rules?: unknown };
+      for (const u of Array.isArray(r.use) ? r.use : []) {
+        const use = u as { loader?: unknown; options?: Record<string, unknown> };
+        if (typeof use?.loader === 'string' && /[\\/]css-loader[\\/]/.test(use.loader))
+          use.options = {
+            ...use.options,
+            modules: { auto: /[\\/]src[\\/]/, namedExport: false, exportGlobals: false },
+          };
+      }
+      cssModulesEverywhere(r.oneOf);
+      cssModulesEverywhere(r.rules);
+    }
+  };
+
+  test.each([
+    ['a function', { rspack: (c: Rspack.Configuration) => cssModulesEverywhere(c.module?.rules) }],
+    [
+      'a css rule it adds',
+      {
+        rspack: (c: Rspack.Configuration) => {
+          const css = (c.module?.rules ?? []).find(
+            (r) => !!r && typeof r === 'object' && String((r as { test?: unknown }).test) === String(/\.css$/),
+          );
+          const copy = structuredClone(css) as Rspack.RuleSetRule;
+          cssModulesEverywhere([copy]);
+          c.module?.rules?.splice(c.module.rules.indexOf(css as Rspack.RuleSetRule), 1, copy);
+        },
+      },
+    ],
+  ])('%s: vanilla-extract CSS keeps its class names', async (_, tools) => {
+    const dir = makeFixture(
+      'css-modules-late',
+      {
+        'src/a.css.ts': `import { style } from '@vanilla-extract/css';\nexport const a = style({ color: 'plum' });\n`,
+        'src/index.ts': `import { a } from './a.css';\n(globalThis as any).LATE = a;\n`,
+      },
+      veLinks(),
+    );
+    const out = await build(dir, { mode: 'production', tools });
+    const cls = /var a = "(\w+)"/.exec(out.js())?.[1] as string;
+    expect(cls).toBeTruthy();
+    expect(out.css()).toContain(`.${cls} {`);
+  });
+});
+
+// PR review 2.7.2: the environment store (globalThis) is keyed by package, environment,
+// identifiers, and what else changes evaluation: two builds of one project in one process
+// must not share an entry when they differ, and a closed compiler releases its own.
+describe('the environment store', () => {
+  const STORE = '__RSBUILD_VANILLA_EXTRACT__';
+  const storeKeys = () => Object.keys((globalThis as unknown as Record<string, object | undefined>)[STORE] ?? {});
+  const files = {
+    'src/a.css.ts': `import { style } from '@vanilla-extract/css';\nexport const a = style({ color: 'plum' });\n`,
+    'src/index.ts': `export { a } from './a.css';\n`,
+  };
+
+  test('an Rslib bundleless build and an Rsbuild build of one project, same environment name', async () => {
+    const { createRslib } = await import('@rslib/core');
+    const pluginVanillaExtract = await loadPlugin();
+    const dir = makeFixture('store-two-builds', files, veLinks());
+    const app = await createRsbuild({
+      cwd: dir,
+      config: {
+        mode: 'production',
+        logLevel: 'error',
+        output: { minify: false, distPath: { root: 'dist-app' } },
+        environments: { esm: { source: { entry: { index: './src/index.ts' } } } },
+        plugins: [pluginVanillaExtract()],
+      },
+    });
+    const lib = await createRslib({
+      cwd: dir,
+      config: {
+        lib: [{ format: 'esm', bundle: false, dts: false, source: { entry: { index: ['./src/**'] } } }],
+        output: { target: 'web', minify: false },
+        performance: { buildCache: false },
+        logLevel: 'error',
+        plugins: [pluginVanillaExtract()],
+      },
+    });
+    // Both configured before either compiles.
+    await Promise.all([lib.build().then((r) => r.close()), app.build().then((r) => r.close())]);
+    expect(fs.existsSync(path.join(dir, 'dist/a_css.css'))).toBe(true);
+    const js = readAll(path.join(dir, 'dist-app'), '.js');
+    const cls = /a = "(\w+)"/.exec(js)?.[1] as string;
+    expect(cls).toBeTruthy();
+    expect(readAll(path.join(dir, 'dist-app'), '.css')).toContain(`.${cls} {`);
+    expect(js).not.toContain('_css.css');
+  });
+
+  test('a closed compiler releases its entry', async () => {
+    const dir = makeFixture('store-release', files, veLinks());
+    const before = storeKeys();
+    await build(dir, { mode: 'production' });
+    expect(storeKeys().filter((k) => !before.includes(k))).toEqual([]);
+  });
+});
+
+// PR review 5.2.1: style files run through the main compilation's module pipeline, so
+// `source.define` applies to them and to what they import.
+describe('source.define', () => {
+  test.each(['production', 'development'] as const)('%s: a style file gets the defined values', async (mode) => {
+    const dir = makeFixture(
+      `define-${mode}`,
+      {
+        'src/tokens.ts': `declare const __BRAND__: string;\nexport const brand = __BRAND__;\n`,
+        'src/a.css.ts': `import { style } from '@vanilla-extract/css';
+import { brand } from './tokens';
+export const a = style({ color: brand, padding: process.env.VE_PAD });
+`,
+        'src/index.ts': `import { a } from './a.css';\nconsole.log(a);\n`,
+      },
+      veLinks(),
+    );
+    const out = await build(dir, {
+      mode,
+      source: { define: { __BRAND__: JSON.stringify('rgb(1, 2, 3)'), 'process.env.VE_PAD': JSON.stringify('7px') } },
+    });
+    expect(out.css()).toMatch(/color: (?:rgb\(1, 2, 3\)|#010203);\s*padding: 7px/);
+  });
+});
+
+// PR review 6.2.1 / 6.2.2: which style files are compiled, and options of other integrations.
+describe('include / exclude', () => {
+  const files = {
+    'src/in/a.css.ts': `export const where = typeof window === 'undefined' ? 'build' : 'runtime';\n`,
+    'src/out/b.css.ts': `export const where = typeof window === 'undefined' ? 'build' : 'runtime';\n`,
+    'src/index.ts': `import { where as a } from './in/a.css';\nimport { where as b } from './out/b.css';\nconsole.log(a, b);\n`,
+  };
+  // A compiled style module keeps its code; an evaluated one becomes its exports.
+  const compiled = (js: string) => (js.match(/typeof window/g) ?? []).length;
+
+  test.each([
+    ['exclude', { exclude: /[\\/]out[\\/]/ }],
+    ['include', { include: /[\\/]in[\\/]/ }],
+  ] as const)('%s: the other style files are left to the JS pipeline', async (_, options) => {
+    const dir = makeFixture('include-exclude', files, veLinks());
+    const out = await build(dir, { mode: 'production' }, options as never);
+    expect(compiled(out.js())).toBe(1);
+    expect(out.js()).toContain('"build"');
+  });
+
+  test('without them, both are evaluated', async () => {
+    const dir = makeFixture('include-exclude-none', files, veLinks());
+    expect(compiled((await build(dir, { mode: 'production' })).js())).toBe(0);
+  });
+
+  test('compiled output of another integration is left alone (it imports a .vanilla.css file)', async () => {
+    const dir = makeFixture(
+      'compiled-lib',
+      {
+        'node_modules/kit/package.json': JSON.stringify({ name: 'kit', type: 'module', sideEffects: ['*.css'] }),
+        'node_modules/kit/button.css.js.vanilla.css': '.kit_button__abc0 { color: rgb(9, 8, 7); }\n',
+        'node_modules/kit/button.css.js': `import './button.css.js.vanilla.css';\nvar button = 'kit_button__abc0';\nexport { button };\n`,
+        'src/index.ts': `import { button } from 'kit/button.css.js';\nconsole.log(button);\n`,
+      },
+      veLinks(),
+    );
+    const out = await build(dir, { mode: 'production' });
+    expect(out.css()).toMatch(/\.kit_button__abc0\s*\{\s*color: #090807/);
+    expect(out.js()).toContain('kit_button__abc0');
+  });
+});
+
+describe('options of the official plugins', () => {
+  const warningsOf = async (options: object) => {
+    const pluginVanillaExtract = await loadPlugin();
+    const logger = createLogger({ level: 'warn' });
+    const seen: string[] = [];
+    logger.override({ warn: (...args: unknown[]) => seen.push(args.map(String).join(' ')) });
+    const dir = makeFixture('foreign-options', { 'src/index.ts': 'export {};\n' }, veLinks());
+    const rsbuild = await createRsbuild({
+      cwd: dir,
+      config: { customLogger: logger, plugins: [pluginVanillaExtract(options as never)] } as RsbuildConfig,
+    });
+    await rsbuild.initConfigs();
+    return seen.filter((w) => w.includes('[vanilla-extract]'));
+  };
+
+  test.each([
+    ['outputCss', { outputCss: false }, /`outputCss`.*`output\.emitCss`/],
+    ['test', { test: /\.css\.ts$/ }, /`test`.*`include` \/ `exclude`/],
+    ['emitCssInSsr', { emitCssInSsr: true }, /`emitCssInSsr`.*`output\.emitCss`/],
+  ])('%s: an error with the Rsbuild equivalent', async (_, options, message) => {
+    const pluginVanillaExtract = await loadPlugin();
+    expect(() => pluginVanillaExtract(options as never)).toThrow(message);
+  });
+
+  test.each([
+    ['esbuildOptions', { esbuildOptions: { define: {} } }, /`esbuildOptions`.*`source\.define`/],
+    ['allowRuntime', { allowRuntime: true }, /`allowRuntime`.*no equivalent/],
+    [
+      'an unknown key',
+      { identifier: 'short' },
+      /no `identifier` option; it takes `identifiers`, `externals`, `include`, `exclude`/,
+    ],
+  ])('%s: a warning', async (_, options, message) => {
+    const seen = await warningsOf(options);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatch(message);
+  });
+
+  test('known options: no warning', async () => {
+    expect(await warningsOf({ identifiers: 'short', externals: [], include: /x/, exclude: /y/ })).toEqual([]);
+  });
+});
+
+// PR review 1.2: the eval layer parses and transforms modules with the parser-relevant
+// settings of Rsbuild's own SWC options (decorators, import attributes), not with its
+// plugins or client transforms.
+describe('decorators in modules that style files import', () => {
+  // A legacy property decorator receives the prototype; a 2023-11 field decorator gets undefined.
+  const files = {
+    'src/tokens.ts': `function key(target: any, name: string) { target.constructor.keys = [...(target.constructor.keys ?? []), name]; }
+export class Tokens {
+  static keys: string[];
+  @key brand = 'x';
+}
+`,
+    'src/a.css.ts': `import { style } from '@vanilla-extract/css';
+import { Tokens } from './tokens';
+new Tokens();
+export const a = style({ color: Tokens.keys.join('') === 'brand' ? 'rgb(1, 2, 3)' : 'red' });
+`,
+    'src/index.ts': `import { a } from './a.css';\nconsole.log(a);\n`,
+  };
+
+  test.each(['production', 'development'] as const)('%s: source.decorators legacy', async (mode) => {
+    const dir = makeFixture(`decorators-${mode}`, files, veLinks());
+    const out = await build(dir, { mode, source: { decorators: { version: 'legacy' } } });
+    expect(out.css()).toMatch(/color: (?:rgb\(1, 2, 3\)|#010203)/);
+  });
+
+  test('2022-03 decorators (class decorators see the class)', async () => {
+    const dir = makeFixture(
+      'decorators-2022',
+      {
+        'src/tokens.ts': `function brand(value: any, context: ClassDecoratorContext) { value.brand = String(context.name); }
+@brand export class Tokens {}
+`,
+        'src/a.css.ts': `import { style } from '@vanilla-extract/css';
+import { Tokens } from './tokens';
+export const a = style({ color: (Tokens as any).brand === 'Tokens' ? 'rgb(1, 2, 3)' : 'red' });
+`,
+        'src/index.ts': `import { a } from './a.css';\nconsole.log(a);\n`,
+      },
+      veLinks(),
+    );
+    const out = await build(dir, { mode: 'production', source: { decorators: { version: '2022-03' } } });
+    expect(out.css()).toMatch(/color: #010203/);
   });
 });

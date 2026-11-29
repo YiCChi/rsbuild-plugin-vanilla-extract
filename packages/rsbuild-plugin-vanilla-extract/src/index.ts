@@ -29,8 +29,9 @@ import {
   RSLIB_LIB_CSS_PLUGIN,
 } from './lib-css';
 import type { LoaderOptions } from './loader';
-import { findPackageName } from './paths';
-import { environmentStores, resolveVanillaExtract } from './store';
+import { findPackageName, relativePosix } from './paths';
+import { type EnvironmentStore, environmentStores, resolveVanillaExtract } from './store';
+import { baseEvalSwcOptions, findSwcOptions, inheritSwcOptions } from './swc-options';
 import type { IdentifierOption } from './types';
 
 export { PLUGIN_NAME } from './constants';
@@ -53,6 +54,59 @@ export interface PluginVanillaExtractOptions {
    * the output.
    */
   externals?: LayerExternalsOption;
+  /**
+   * Which style files (`.css.ts`, `.css.js`, ...) the plugin compiles, as an Rspack rule
+   * condition on their path. Default: all of them, node_modules included.
+   */
+  include?: Rspack.RuleSetCondition;
+  /**
+   * Style files the plugin leaves to the normal JS pipeline, as an Rspack rule condition
+   * on their path: e.g. a library's compiled output that is not recognized as such.
+   * Compiled output of the official integrations (it imports `.vanilla.css` files or
+   * vanilla-extract runtimes, and no `@vanilla-extract/css`) is left alone without it.
+   */
+  exclude?: Rspack.RuleSetCondition;
+}
+
+const KNOWN_OPTIONS = new Set(['identifiers', 'externals', 'include', 'exclude']);
+
+// Options of the official integrations (webpack, Vite, esbuild, Next.js, Rollup plugins)
+// that this plugin does not take, and where their job is done instead. Those that would
+// change what is built are errors; the others warnings.
+const FOREIGN_OPTIONS: Record<string, { error: boolean; hint: string }> = {
+  outputCss: {
+    error: true,
+    hint: 'CSS output follows Rsbuild: set `output.emitCss` (environments with `output.target: "node"` emit no CSS by default)',
+  },
+  emitCssInSsr: { error: true, hint: 'set `output.emitCss` on the server environment' },
+  test: { error: true, hint: 'use the `include` / `exclude` options (Rspack rule conditions)' },
+  esbuildOptions: {
+    error: false,
+    hint: 'style files are compiled by Rspack with your Rsbuild config (`source.define`, `resolve.alias`, tsconfig paths)',
+  },
+  processCss: {
+    error: false,
+    hint: 'CSS goes through Rsbuild’s CSS pipeline (`tools.postcss`, `tools.lightningcssLoader`)',
+  },
+  allowRuntime: { error: false, hint: 'it has no equivalent here' },
+  runtime: { error: false, hint: 'it has no equivalent here' },
+  unstable_mode: { error: false, hint: 'it has no equivalent here' },
+};
+
+/** Throws for options of other integrations that would change the build; returns warnings for the rest. */
+function checkOptions(options: object): string[] {
+  const warnings: string[] = [];
+  for (const key of Object.keys(options)) {
+    if (KNOWN_OPTIONS.has(key)) continue;
+    const foreign = FOREIGN_OPTIONS[key];
+    const known = [...KNOWN_OPTIONS].map((k) => `\`${k}\``).join(', ');
+    const message = foreign
+      ? `[vanilla-extract] pluginVanillaExtract() has no \`${key}\` option (an option of the official vanilla-extract plugins): ${foreign.hint}.`
+      : `[vanilla-extract] pluginVanillaExtract() has no \`${key}\` option; it takes ${known}. The option is ignored.`;
+    if (foreign?.error) throw new Error(message);
+    warnings.push(foreign ? `${message} The option is ignored.` : message);
+  }
+  return warnings;
 }
 
 /**
@@ -91,14 +145,23 @@ function ownRules(): WeakSet<object> {
 // The key ends up in generated code and module identifiers, so it must be the same on every
 // run (persistent cache) and must not depend on where the project is: published library
 // output would differ between checkouts (module ids are hashes of identifiers). It is the
-// package, environment and identifiers; a second root with the same ones in this process
-// (two copies of a project built side by side) gets a key that includes its path.
+// package, environment, and everything that changes what evaluation sees (identifiers,
+// the externals option, Rslib's bundleless mode and output root, relative to the project):
+// two builds of one project in one process that differ in those get their own entries. A
+// second root with the same ones in this process (two copies of a project built side by
+// side) gets a key that includes its path.
 const KEY_ROOTS = Symbol.for('rsbuild-plugin-vanilla-extract.key-roots');
 type GlobalWithKeys = typeof globalThis & { [KEY_ROOTS]?: Map<string, string> };
-function storeKey(root: string, packageName: string, environment: string, identifiers: IdentifierOption): string {
+interface KeyParts {
+  identifiers: IdentifierOption;
+  externals: LayerExternalsOption | undefined;
+  bundleless: boolean;
+  outBase: string | undefined;
+}
+function storeKey(root: string, packageName: string, environment: string, parts: KeyParts): string {
   const g = globalThis as GlobalWithKeys;
   g[KEY_ROOTS] ??= new Map();
-  const options = serializeOptions(identifiers);
+  const options = serializeOptions(parts);
   const key = hash(`${packageName}\0${environment}\0${options}`);
   const owner = g[KEY_ROOTS].get(key);
   if (owner !== undefined && owner !== root) return hash(`${root}\0${environment}\0${options}`);
@@ -107,9 +170,11 @@ function storeKey(root: string, packageName: string, environment: string, identi
 }
 
 export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}): RsbuildPlugin {
+  const optionWarnings = checkOptions(options);
   return {
     name: PLUGIN_NAME,
     setup(api) {
+      for (const w of optionWarnings) api.logger.warn(w);
       const root = realRoot(api.context.rootPath);
       const packageName = findPackageName(root);
       // One resolution root for @vanilla-extract/css, used by the eval layer and by the
@@ -123,8 +188,11 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
       const ownRequests = [...vanillaCssRequests(veExports), ...builtinRequests()];
       const store = environmentStores();
       const identifiersFor = (isProd: boolean): IdentifierOption => options.identifiers ?? (isProd ? 'short' : 'debug');
-      // Store key of each environment this instance serves.
+      // Store key and store entry of each environment this instance serves.
       const keys = new Map<string, string>();
+      const entries = new Map<string, EnvironmentStore>();
+      // SWC options of the eval layer's rule, per environment (swc-options.ts).
+      const evalSwcOptions = new Map<string, Record<string, unknown>>();
       // Environments that are Rslib bundleless builds.
       const bundlelessEnvs = new Set<string>();
       // Environments that emit CSS.
@@ -164,8 +232,6 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
           );
         }
         const identifiers = identifiersFor(isProd);
-        const key = storeKey(root, packageName, environment.name, identifiers);
-        keys.set(environment.name, key);
         // Same rule as Rsbuild's CSS pipeline (`emitCss ?? target === 'web'`): no CSS for
         // node / web-worker targets unless output.emitCss says so.
         const { target, emitCss } = environment.config.output;
@@ -183,7 +249,15 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
             );
           }
         }
-        store[key] = {
+        const key = storeKey(root, packageName, environment.name, {
+          identifiers,
+          externals: options.externals,
+          bundleless,
+          // Relative: the key must not depend on where the project is.
+          outBase: rootDir === undefined ? undefined : relativePosix(root, rootDir),
+        });
+        keys.set(environment.name, key);
+        const entry: EnvironmentStore = {
           identifiers,
           root,
           packageName,
@@ -191,12 +265,16 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
           requireExternal: createRequire(path.join(root, 'package.json')),
           ...(rootDir === undefined ? {} : { lib: { rootDir } }),
         };
+        store[key] = entry;
+        entries.set(environment.name, entry);
         config.plugins ??= [];
         config.plugins.push(cssStorePlugin(environment.name), layerGuardPlugin());
         if (bundleless) {
           const dtsShims = api.isPluginExists(RSLIB_DTS_PLUGIN, { environment: environment.name });
           config.plugins.push(libOutputPlugin({ dtsShims }));
         }
+        const evalSwc = baseEvalSwcOptions();
+        evalSwcOptions.set(environment.name, evalSwc);
         const use = <M extends LoaderMode>(
           mode: M,
           extra: Omit<Extract<LoaderOptions, { mode: M }>, 'mode' | 'key' | 'root' | 'packageName'>,
@@ -211,7 +289,8 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
           { test: RUNTIME_DIR_RE, sideEffects: true, enforce: 'pre', use: use('runtime', {}) },
           {
             test: CSS_TS,
-            exclude: RUNTIME_DIR_RE,
+            ...(options.include === undefined ? {} : { include: options.include }),
+            exclude: options.exclude === undefined ? RUNTIME_DIR_RE : [RUNTIME_DIR_RE, options.exclude],
             enforce: 'pre',
             oneOf: [
               { issuerLayer: LAYER, use: use('scoped', { debug: identifiers === 'debug' }) },
@@ -230,12 +309,8 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
                 test: JS,
                 include: [{ not: /[\\/]node_modules[\\/]/ }, /\.(?:ts|tsx|mts|cts)$/],
                 type: 'javascript/auto',
-                use: [
-                  {
-                    loader: 'builtin:swc-loader',
-                    options: { detectSyntax: 'auto', isModule: 'unknown', jsc: { target: 'es2022' } },
-                  },
-                ],
+                // Parser settings from Rsbuild's SWC options: on the final config, below.
+                use: [{ loader: 'builtin:swc-loader', options: evalSwc }],
               },
               { test: JS, type: 'javascript/auto' },
               { test: /\.json$/i, type: 'json' },
@@ -256,20 +331,24 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
         for (const r of rules) ownRules().add(r);
         config.module ??= {};
         config.module.rules ??= [];
-        guardCssModules(config.module.rules);
         config.module.rules.unshift(...rules);
       });
 
-      // Externals, on the final Rspack configs: after every plugin hook and `tools.rspack`,
-      // so that every external they add is fenced off the eval layer. ExternalsPlugin
-      // instances among the config's plugins are fenced too (their externals are read
-      // when the compiler first runs).
+      // Externals, css-loader guards and the eval layer's SWC options, on the final Rspack
+      // configs: after every plugin hook and `tools.rspack`, so that every external they add
+      // is fenced off the eval layer. ExternalsPlugin instances among the config's plugins
+      // are fenced too (their externals are read when the compiler first runs).
       api.onBeforeCreateCompiler({
         order: 'post',
         handler: ({ bundlerConfigs }) => {
           for (const config of bundlerConfigs) {
             const key = config.name === undefined ? undefined : keys.get(config.name);
             if (!key) continue;
+            // css-loader options of the final config (`tools.rspack` included) must never make
+            // vanilla-extract CSS a CSS Module.
+            guardCssModules(config.module?.rules);
+            const evalSwc = evalSwcOptions.get(config.name as string);
+            if (evalSwc) inheritSwcOptions(evalSwc, findSwcOptions(config.module?.rules, ownRules()));
             if (cssEnvs.has(config.name as string) && hasCssLoaderUrlFalse(config.module?.rules)) {
               api.logger.warn(
                 `[vanilla-extract] environment "${config.name}": css-loader has \`url: false\` (tools.cssLoader.url). The url() of assets that style files use stays a path relative to the style file and is not emitted. Remove it, or use \`url: { filter }\` to leave other URLs alone.`,
@@ -308,6 +387,16 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
         const own = ownRules();
         const compilers = 'compilers' in compiler ? compiler.compilers : [compiler];
         for (const c of compilers) {
+          // A closed compiler releases its store entry (dev servers restart with new configs),
+          // unless another build registered the key since.
+          const name = c.options.name;
+          const entry = name === undefined ? undefined : entries.get(name);
+          if (name !== undefined && entry) {
+            c.hooks.shutdown.tap(PLUGIN_NAME, () => {
+              const key = keys.get(name);
+              if (key !== undefined && store[key] === entry) delete store[key];
+            });
+          }
           c.options.module.rules = c.options.module.rules.map((r) => {
             if (!r || typeof r !== 'object' || own.has(r)) return r;
             const fenced = { oneOf: [{ issuerLayer: LAYER }, { test: RUNTIME_DIR_RE }, { rules: [r] }] };

@@ -11,7 +11,7 @@ import { pluginVanillaExtract, type PluginVanillaExtractOptions } from 'rsbuild-
 pluginVanillaExtract(options?: PluginVanillaExtractOptions);
 ```
 
-插件有两个配置项。其余行为都跟随 Rsbuild 自己的配置：哪些 environment 产出 CSS、压缩、source map、
+插件有四个配置项。其余行为都跟随 Rsbuild 自己的配置：哪些 environment 产出 CSS、压缩、source map、
 `url()` 处理和缓存。
 
 ## `identifiers` {#identifiers}
@@ -94,6 +94,29 @@ pluginVanillaExtract({ externals: ['tokens-pkg', /^@acme\/native-/] });
 - `@vanilla-extract/webpack-plugin` 有一个用途相同的 `externals` 配置项（作用于它的子编译器）。字符串和 RegExp
   覆盖了它的常见用法；这里不接受函数和请求映射对象。
 
+## `include` {#include}
+
+- **类型：** `Rspack.RuleSetCondition`
+- **默认值：** 无（所有文件名符合样式文件规则的文件，包括 `node_modules` 里的）
+
+插件编译哪些样式文件，用作用于文件路径的 Rspack 规则条件表示。其他样式文件走普通的 JS 管线。
+
+```ts title="rsbuild.config.ts"
+pluginVanillaExtract({ include: /[\\/]src[\\/]/ });
+```
+
+## `exclude` {#exclude}
+
+- **类型：** `Rspack.RuleSetCondition`
+- **默认值：** 无
+
+插件交给普通 JS 管线处理的样式文件，用作用于文件路径的 Rspack 规则条件表示。官方插件编译好的产物（导入了
+`.vanilla.css` 文件或 vanilla-extract 运行时、且不导入 `@vanilla-extract/css` 的模块）不需要这个配置项也会被跳过。
+
+```ts title="rsbuild.config.ts"
+pluginVanillaExtract({ exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/ });
+```
+
 ## 注册方式 {#registration}
 
 每个 environment 注册一次插件，可以对所有 environment 注册：
@@ -150,7 +173,7 @@ export default defineConfig({
 | 导出 | 类别 | |
 | --- | --- | --- |
 | `pluginVanillaExtract` | 函数 | 插件工厂函数 |
-| `PluginVanillaExtractOptions` | 类型 | `{ identifiers?: IdentifierOption; externals?: LayerExternalsOption }` |
+| `PluginVanillaExtractOptions` | 类型 | `{ identifiers?: IdentifierOption; externals?: LayerExternalsOption; include?: Rspack.RuleSetCondition; exclude?: Rspack.RuleSetCondition }` |
 | `LayerExternalsOption` | 类型 | `string \| RegExp \| Array<string \| RegExp>` |
 | `IdentifierOption` | 类型 | `'short' \| 'debug' \| ((args: IdentifierFunctionArgs) => string)` |
 | `IdentifierFunctionArgs` | 类型 | `identifiers` 函数的参数 |

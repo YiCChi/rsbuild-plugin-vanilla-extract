@@ -5,7 +5,7 @@ import { COLLECTOR, ENTRY, ENTRY_RE, REGISTRY, STORE } from './constants';
 import { cssHash, cssRequest } from './css-loader';
 import { cssStore } from './css-store';
 import { ASSET_RE, assetMarker, type Evaluated, evaluateStyleFile, fromHex } from './evaluate';
-import { addFileScope, declaredExportNames, detectSyntax, exportLocalNames } from './file-scope';
+import { addFileScope, declaredExportNames, detectSyntax, exportLocalNames, isCompiledStyleModule } from './file-scope';
 import {
   collidingFiles,
   collisionCandidates,
@@ -59,11 +59,12 @@ async function run(ctx: Context, source: string, opts: LoaderOptions): Promise<s
     case 'runtime':
       return runtime(ctx, source, opts.key);
     case 'scoped':
-      return scoped(ctx, source, opts);
+      // Compiled output of another integration (a library's dist/): a plain module.
+      return isCompiledStyleModule(source) ? source : scoped(ctx, source, opts);
     case 'asset':
       return `export default ${JSON.stringify(assetMarker(ctx.resourcePath))};`;
     case 'main':
-      return main(ctx, source, opts);
+      return isCompiledStyleModule(source) ? source : main(ctx, source, opts);
     default:
       throw new Error(`unknown mode ${(opts as { mode: unknown }).mode}`);
   }
@@ -73,15 +74,22 @@ function runtime(ctx: Context, source: string, key: string): string {
   if (!ENTRY_RE.test(ctx.resourcePath)) return source; // registry.js, collector.js
   const q = new URLSearchParams(ctx.resourceQuery.slice(1));
   if (q.has('ve-setup')) {
+    // Counted in the store: when the style file throws, the teardown never runs, and
+    // evaluateStyleFile pops what is left (the adapter module is one per process).
     return `
 import { setAdapter } from '@vanilla-extract/css/adapter';
 import { createCollector } from ${JSON.stringify(COLLECTOR)};
-const created = createCollector(() => ${STORE}[${JSON.stringify(key)}].identifiers);
+const store = ${STORE}[${JSON.stringify(key)}];
+const created = createCollector(() => store.identifiers);
 export const collector = created.collector;
-setAdapter(created.adapter);`;
+setAdapter(created.adapter);
+store.pushedAdapters = (store.pushedAdapters || 0) + 1;`;
   }
   if (q.has('ve-teardown')) {
-    return `import { removeAdapter } from '@vanilla-extract/css/adapter';\nremoveAdapter();`;
+    return `import { removeAdapter } from '@vanilla-extract/css/adapter';
+const store = ${STORE}[${JSON.stringify(key)}];
+removeAdapter();
+store.pushedAdapters -= 1;`;
   }
   if (q.has('ve-entry')) {
     // A stable plugin-owned entry: editing the user's file must not rebuild the entry itself (review B2).

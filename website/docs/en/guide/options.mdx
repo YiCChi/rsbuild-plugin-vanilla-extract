@@ -11,7 +11,7 @@ import { pluginVanillaExtract, type PluginVanillaExtractOptions } from 'rsbuild-
 pluginVanillaExtract(options?: PluginVanillaExtractOptions);
 ```
 
-The plugin has two options. Everything else follows Rsbuild's own configuration:
+The plugin has four options. Everything else follows Rsbuild's own configuration:
 which environments emit CSS, minification, source maps, `url()` handling and caching.
 
 ## `identifiers` {#identifiers}
@@ -111,6 +111,31 @@ pluginVanillaExtract({ externals: ['tokens-pkg', /^@acme\/native-/] });
   its child compiler). Strings and RegExps cover its common uses; functions and request maps are
   not accepted here.
 
+## `include` {#include}
+
+- **Type:** `Rspack.RuleSetCondition`
+- **Default:** none (every file whose name matches the style file pattern, in `node_modules` too)
+
+The style files the plugin compiles, as an Rspack rule condition on their path. Other style
+files go through the normal JS pipeline.
+
+```ts title="rsbuild.config.ts"
+pluginVanillaExtract({ include: /[\\/]src[\\/]/ });
+```
+
+## `exclude` {#exclude}
+
+- **Type:** `Rspack.RuleSetCondition`
+- **Default:** none
+
+Style files the plugin leaves to the normal JS pipeline, as an Rspack rule condition on their
+path. Compiled output of the official plugins (a module that imports `.vanilla.css` files or a
+vanilla-extract runtime and no `@vanilla-extract/css`) is left alone without it.
+
+```ts title="rsbuild.config.ts"
+pluginVanillaExtract({ exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/ });
+```
+
 ## Registration {#registration}
 
 Register the plugin once per environment, either for all environments:
@@ -167,7 +192,7 @@ environments that render the same HTML the same `identifiers`, or their class na
 | Export | Kind | |
 | --- | --- | --- |
 | `pluginVanillaExtract` | function | the plugin factory |
-| `PluginVanillaExtractOptions` | type | `{ identifiers?: IdentifierOption; externals?: LayerExternalsOption }` |
+| `PluginVanillaExtractOptions` | type | `{ identifiers?: IdentifierOption; externals?: LayerExternalsOption; include?: Rspack.RuleSetCondition; exclude?: Rspack.RuleSetCondition }` |
 | `LayerExternalsOption` | type | `string \| RegExp \| Array<string \| RegExp>` |
 | `IdentifierOption` | type | `'short' \| 'debug' \| ((args: IdentifierFunctionArgs) => string)` |
 | `IdentifierFunctionArgs` | type | the argument of an `identifiers` function |

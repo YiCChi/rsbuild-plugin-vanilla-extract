@@ -12,84 +12,192 @@ export interface SyntaxInfo {
   isMixed: boolean;
 }
 
-// Characters after which a `/` starts a regular expression rather than a division.
-const REGEX_PRECEDERS = new Set([...'(,=:[!&|?{};+-*%<>~^']);
-const REGEX_KEYWORDS = /(?:^|[^\w$])(?:return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await)$/;
+// Keywords after which a `/` starts a regular expression (an operand follows them).
+const REGEX_KEYWORDS = new Set([
+  'return',
+  'typeof',
+  'instanceof',
+  'in',
+  'of',
+  'new',
+  'delete',
+  'void',
+  'throw',
+  'case',
+  'do',
+  'else',
+  'yield',
+  'await',
+  'extends',
+]);
+// Keywords whose `(...)` is followed by a statement, where a `/` starts a regex:
+// `if (ok) /x/.test(s)`. After any other `)` it is a division: `f(x) / 2`.
+const PAREN_KEYWORDS = new Set(['if', 'while', 'for', 'with']);
+const WORD_START = /[A-Za-z_$\u0080-￿]/;
+const WORD = /[\w$\u0080-￿]/;
+const SPACE = /\s/;
+
+/** Length of the escape sequence at `i` (a backslash): a line continuation `\` CR LF is three. */
+const escapeLength = (s: string, i: number): number => (s[i + 1] === '\r' && s[i + 2] === '\n' ? 3 : 2);
 
 /**
  * Blanks out comments and the contents of string, template and regex literals
- * (delimiters are kept), so keywords inside them do not count. A tokenizer, not
- * a parser: `${}` expressions inside templates are blanked too.
+ * (delimiters are kept, line breaks of block comments too), so keywords inside them
+ * do not count. The expressions of templates (`${...}`) are code and kept as such,
+ * nested templates included. A lexer, not a parser: whether a `/` starts a regex is
+ * decided from the token before it.
  */
 export function stripCommentsAndStrings(source: string): string {
+  const n = source.length;
   let out = '';
   let i = 0;
-  const n = source.length;
-  let last = ''; // last significant (non-space) output character
+  // Brace depth in the code being read, and the depths of the enclosing code of every
+  // template expression it is in (innermost last): a `}` at depth 0 closes `${`.
+  let depth = 0;
+  const templates: number[] = [];
+  // For each open `(`: whether its `)` is followed by a statement (if / while / ...).
+  const parens: boolean[] = [];
+  // Whether a `/` here starts a regex, i.e. no operand comes right before it.
+  let regex = true;
+  // The word token right before the current one ('' after any other token).
+  let word = '';
+
+  // Reads template text from `i` up to its end (`` ` ``) or its next expression (`${`).
+  const templateText = (): void => {
+    while (i < n) {
+      const c = source[i];
+      if (c === '\\') {
+        i += escapeLength(source, i);
+        continue;
+      }
+      if (c === '`') {
+        out += '`';
+        i++;
+        regex = false;
+        return;
+      }
+      if (c === '$' && source[i + 1] === '{') {
+        out += '${';
+        i += 2;
+        templates.push(depth);
+        depth = 0;
+        regex = true;
+        return;
+      }
+      i++;
+    }
+  };
+
   while (i < n) {
     const c = source[i] as string;
     const next = source[i + 1];
+    if (SPACE.test(c)) {
+      out += c;
+      i++;
+      continue;
+    }
     if (c === '/' && next === '/') {
-      const end = source.indexOf('\n', i);
-      i = end === -1 ? n : end;
+      while (i < n && source[i] !== '\n' && source[i] !== '\r') i++;
       continue;
     }
     if (c === '/' && next === '*') {
       const end = source.indexOf('*/', i + 2);
       const stop = end === -1 ? n : end + 2;
       // Keep line breaks so `^` anchors still work.
-      out += source.slice(i, stop).replace(/[^\n]/g, ' ');
+      out += source.slice(i, stop).replace(/[^\r\n]/g, ' ');
       i = stop;
       continue;
     }
-    if (c === '"' || c === "'" || c === '`') {
+    const tokenWord = word;
+    word = '';
+    if (c === '"' || c === "'") {
       let j = i + 1;
-      let depth = 0;
       while (j < n) {
         const d = source[j];
         if (d === '\\') {
-          j += 2;
+          j += escapeLength(source, j);
           continue;
         }
-        if (c === '`') {
-          if (d === '$' && source[j + 1] === '{') {
-            depth++;
-            j += 2;
-            continue;
-          }
-          if (d === '}' && depth > 0) depth--;
-          else if (d === '`' && depth === 0) break;
-        } else if (d === c || d === '\n') break;
+        if (d === c || d === '\n' || d === '\r') break;
         j++;
       }
       out += `${c}${c}`;
-      last = c;
-      i = j + 1;
+      i = source[j] === c ? j + 1 : j;
+      regex = false;
       continue;
     }
-    if (c === '/' && (last === '' || REGEX_PRECEDERS.has(last) || REGEX_KEYWORDS.test(out.trimEnd()))) {
-      let j = i + 1;
-      let inClass = false;
-      while (j < n) {
-        const d = source[j];
-        if (d === '\\') {
-          j += 2;
+    if (c === '`') {
+      out += '`';
+      i++;
+      templateText();
+      continue;
+    }
+    if (c === '/') {
+      if (regex) {
+        let j = i + 1;
+        let inClass = false;
+        while (j < n) {
+          const d = source[j];
+          if (d === '\\') {
+            j += 2;
+            continue;
+          }
+          if (d === '\n' || d === '\r') break;
+          if (d === '[') inClass = true;
+          else if (d === ']') inClass = false;
+          else if (d === '/' && !inClass) break;
+          j++;
+        }
+        if (source[j] === '/') {
+          out += '/ /';
+          i = j + 1;
+          regex = false; // the flags, if any, are read as a word
           continue;
         }
-        if (d === '\n') break;
-        if (d === '[') inClass = true;
-        else if (d === ']') inClass = false;
-        else if (d === '/' && !inClass) break;
-        j++;
+        // No closing `/` on this line: not a regex after all.
       }
-      out += '/ /';
-      last = '/';
-      i = j + 1;
+      out += c;
+      i++;
+      regex = true;
+      continue;
+    }
+    if (WORD_START.test(c)) {
+      let j = i + 1;
+      while (j < n && WORD.test(source[j] as string)) j++;
+      word = source.slice(i, j);
+      out += word;
+      i = j;
+      regex = REGEX_KEYWORDS.has(word);
+      continue;
+    }
+    if (c >= '0' && c <= '9') {
+      let j = i + 1;
+      while (j < n && /[\w.]/.test(source[j] as string)) j++;
+      out += source.slice(i, j);
+      i = j;
+      regex = false;
+      continue;
+    }
+    if (c === '}' && depth === 0 && templates.length) {
+      out += '}';
+      i++;
+      depth = templates.pop() as number;
+      templateText();
+      continue;
+    }
+    if ((c === '+' || c === '-') && next === c) {
+      // Postfix after an operand (`x++ / 2`: a division follows), prefix otherwise.
+      out += `${c}${c}`;
+      i += 2;
       continue;
     }
     out += c;
-    if (!/\s/.test(c)) last = c;
     i++;
+    if (c === '{') depth++;
+    else if (c === '}') depth--;
+    if (c === '(') parens.push(PAREN_KEYWORDS.has(tokenWord));
+    // `}` may end a block (a statement follows) or an object literal: the former, as before.
+    regex = c === ')' ? (parens.pop() ?? false) : c !== ']';
   }
   return out;
 }
@@ -101,23 +209,158 @@ export function detectSyntax(source: string): SyntaxInfo {
   return { hasESM, isMixed: hasESM && hasCJS };
 }
 
-// Names declared with `export const/let/var/function/class`, in source order.
-// A ranking hint for the debug rename, not a parser: anything it misses falls
-// back to alphabetical order.
+const OPEN: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
+const CLOSE = new Set([')', ']', '}']);
+// Words that start a statement: a line break before one ends the declaration before it.
+const STATEMENT_START =
+  /^(?:export|import|const|let|var|function|class|if|for|while|do|return|throw|try|switch|async|type|interface|enum|declare)\b/;
+// Last characters of a line that continue the expression on the next line, and first ones.
+const CONTINUES_AFTER = new Set([...'=+-*/%&|^!<>?:,.([{~']);
+const CONTINUES_BEFORE = /^(?:[.?([+\-*/%=&|^<>,:`]|(?:as|satisfies|instanceof|in)\b)/;
+
+/** Index of the bracket that closes the one at `start` in `code` (stripped), or the end of `code`. */
+function closing(code: string, start: number): number {
+  let depth = 0;
+  for (let i = start; i < code.length; i++) {
+    const c = code[i] as string;
+    if (OPEN[c]) depth++;
+    else if (CLOSE.has(c) && --depth === 0) return i;
+  }
+  return code.length;
+}
+
+/** Splits `s` at the commas outside brackets. */
+function topLevelParts(s: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let last = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i] as string;
+    if (OPEN[c]) depth++;
+    else if (CLOSE.has(c)) depth--;
+    else if (c === ',' && depth === 0) {
+      parts.push(s.slice(last, i));
+      last = i + 1;
+    }
+  }
+  parts.push(s.slice(last));
+  return parts;
+}
+
+/**
+ * From `i` (after a declarator's binding), the start of the next declarator of the same
+ * declaration, or -1 when the declaration ends first. Skips a type annotation and the
+ * initializer: up to a `,` outside brackets, or the end of the statement (`;`, a closing
+ * bracket of the enclosing code, or a line break that ends it).
+ */
+function nextDeclarator(code: string, i: number): number {
+  let depth = 0;
+  let angle = 0; // `<...>` of a type annotation (before the `=`)
+  let inType = false;
+  for (; i < code.length; i++) {
+    const c = code[i] as string;
+    if (c === '=' && code[i + 1] === '>') {
+      i++;
+      continue;
+    }
+    if (OPEN[c]) {
+      depth++;
+      continue;
+    }
+    if (CLOSE.has(c)) {
+      if (depth === 0) return -1;
+      depth--;
+      continue;
+    }
+    if (depth > 0) continue;
+    if (c === ':' && !inType && angle === 0) inType = true;
+    else if (inType && c === '<') angle++;
+    else if (inType && c === '>' && angle > 0) angle--;
+    else if (c === '=' && inType && angle === 0) inType = false;
+    else if (angle > 0) continue;
+    else if (c === ',') return i + 1;
+    else if (c === ';') return -1;
+    else if (c === '\n') {
+      const before = code.slice(0, i).trimEnd();
+      const after = code.slice(i + 1).trimStart();
+      if (!after || STATEMENT_START.test(after)) return -1;
+      if (CONTINUES_AFTER.has(before.at(-1) ?? '') || CONTINUES_BEFORE.test(after)) continue;
+      return -1;
+    }
+  }
+  return -1;
+}
+
+const BINDING = /^[A-Za-z_$][\w$]*/;
+
+/** Names a binding pattern's content (`[a, b]` / `{ a, b: c, d = 1 }`) declares; nested patterns are skipped. */
+function patternNames(content: string, names: string[]): void {
+  for (const part of topLevelParts(content)) {
+    const id =
+      (part.split(':').pop() ?? '')
+        .split('=')[0]
+        ?.trim()
+        .replace(/^\.\.\./, '') ?? '';
+    if (/^[A-Za-z_$][\w$]*$/.test(id)) names.push(id);
+  }
+}
+
+// Names declared with `export const/let/var/function/class`, in source order, every
+// declarator of a declaration (`export const a = x, b = y`). A ranking hint for the debug
+// rename, not a parser: anything it misses falls back to alphabetical order.
 export function declaredExportNames(source: string): string[] {
+  const code = stripCommentsAndStrings(source);
   const names: string[] = [];
-  const re = /export\s+(?:const|let|var|function\*?|class)\s+(?:([A-Za-z_$][\w$]*)|\[([^\]]*)\]|\{([^}]*)\})/g;
-  for (const m of source.matchAll(re)) {
-    if (m[1]) names.push(m[1]);
-    for (const group of [m[2], m[3]]) {
-      if (!group) continue;
-      for (const part of group.split(',')) {
-        const id = (part.split(':').pop() ?? '').split('=')[0]?.trim() ?? '';
-        if (/^[A-Za-z_$][\w$]*$/.test(id)) names.push(id);
+  const re =
+    /(?<![\w$.])export\s+(?:(?:async\s+)?function\b\s*\*?\s*([A-Za-z_$][\w$]*)|class\s+([A-Za-z_$][\w$]*)|(?:const|let|var)\s+)/g;
+  for (const m of code.matchAll(re)) {
+    const named = m[1] ?? m[2];
+    if (named) {
+      names.push(named);
+      continue;
+    }
+    let i = (m.index as number) + m[0].length;
+    while (i !== -1) {
+      while (i < code.length && SPACE.test(code[i] as string)) i++;
+      const c = code[i];
+      if (c === '[' || c === '{') {
+        const end = closing(code, i);
+        patternNames(code.slice(i + 1, end), names);
+        i = end + 1;
+      } else {
+        const id = BINDING.exec(code.slice(i))?.[0];
+        if (!id) break;
+        names.push(id);
+        i += id.length;
       }
+      i = nextDeclarator(code, i);
     }
   }
   return names;
+}
+
+/**
+ * Whether the module has a default export: `export default`, `export { x as default }`,
+ * `export { default } from '...'`, `export * as default from '...'`. On the source with
+ * comments and strings blanked.
+ */
+export function hasDefaultExport(source: string): boolean {
+  const code = stripCommentsAndStrings(source);
+  if (/(?<![\w$.])export\s+default\b/.test(code)) return true;
+  if (/(?<![\w$.])export\s*\*\s*as\s+default\b/.test(code)) return true;
+  for (const m of code.matchAll(/(?<![\w$.])export\s*\{([^}]*)\}/g)) {
+    for (const part of (m[1] as string).split(',')) {
+      if (
+        part
+          .trim()
+          .split(/\s+as\s+/)
+          .at(-1)
+          ?.trim() === 'default'
+      )
+        return true;
+    }
+  }
+  return false;
 }
 
 const IDENT = /^[A-Za-z_$][\w$]*$/;
@@ -143,6 +386,28 @@ export function exportLocalNames(source: string): Record<string, string> {
     }
   }
   return locals;
+}
+
+// Module specifiers of import / export-from / dynamic import / require, as written.
+const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(["'])([^"'\r\n]+)\1/g;
+// Runtimes that compiled vanilla-extract output imports, and source files do not.
+const COMPILED_RUNTIME =
+  /^@vanilla-extract\/(?:recipes\/createRuntimeFn|sprinkles\/createRuntimeSprinkles|sprinkles\/createUtils)$/;
+
+/**
+ * Whether a style file is the output of another vanilla-extract integration, already
+ * compiled: e.g. `dist/button.css.js` of a library built by @vanilla-extract/rollup-plugin
+ * (`preserveModules`), which imports `./button.css.js.vanilla.css`, a CSS file next to it.
+ * It imports no `@vanilla-extract/css` and sets no file scope, but imports a `.vanilla.css`
+ * file or a runtime of compiled output. Such a module goes through the normal JS and CSS
+ * pipeline: evaluated again, its CSS would be lost (and its recipes are no longer
+ * serializable).
+ */
+export function isCompiledStyleModule(source: string): boolean {
+  if (source.includes('@vanilla-extract/css/fileScope')) return false;
+  const specifiers = [...source.matchAll(SPECIFIER)].map((m) => m[2] as string);
+  if (specifiers.some((s) => s === '@vanilla-extract/css' || s.startsWith('@vanilla-extract/css/'))) return false;
+  return specifiers.some((s) => s.endsWith('.vanilla.css') || COMPILED_RUNTIME.test(s));
 }
 
 export interface AddFileScopeOptions {
