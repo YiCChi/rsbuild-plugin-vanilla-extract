@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
 import { pathPattern } from './paths';
 
 // Loaders and runtime files are handed to Rspack by absolute path. They are

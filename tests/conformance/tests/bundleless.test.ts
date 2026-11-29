@@ -12,8 +12,10 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
 import { type Browser, chromium } from 'playwright';
+
 import { diffPng, launch, openPage, type PageResult } from './helpers/browser';
 import { normalizeCss, topLevelNodes } from './helpers/css';
 import {

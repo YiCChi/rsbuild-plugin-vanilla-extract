@@ -3,7 +3,9 @@
 // class names; the DOM projects report what reached the document, checked here.
 import fs from 'node:fs';
 import path from 'node:path';
+
 import { afterAll, beforeAll, expect, test } from '@rstest/core';
+
 import { BIN, cleanup, makeFixture, type RunResult, run } from './helpers/fixture';
 
 afterAll(cleanup);

@@ -5,7 +5,9 @@
 // ways, and a file that mentions `export default` only in a comment and a string.
 import fs from 'node:fs';
 import path from 'node:path';
+
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
+
 import { BIN, cleanup, installed, link, makeFixture, type RunResult, read, run } from './helpers/fixture';
 
 afterAll(cleanup);

@@ -2,6 +2,7 @@
 // plugin settings: each must keep its own settings (the plugin's per-environment
 // state is keyed by root, environment name and identifiers).
 import { afterAll, describe, expect, test } from '@rstest/core';
+
 import { APP } from './helpers/app';
 import { cleanup, css, js, makeFixture, runNode } from './helpers/fixture';
 

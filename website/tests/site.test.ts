@@ -6,7 +6,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
 import { beforeAll, describe, expect, test } from '@rstest/core';
+
 import zh from '../i18n/zh.json' with { type: 'json' };
 // @ts-expect-error: a plain .mjs script without declarations
 import { expectedPartials } from '../scripts/sync-conformance.mjs';

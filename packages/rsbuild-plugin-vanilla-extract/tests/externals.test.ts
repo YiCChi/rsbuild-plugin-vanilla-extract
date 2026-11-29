@@ -1,7 +1,9 @@
 import { builtinModules, createRequire } from 'node:module';
 import path from 'node:path';
+
 import type { Rspack } from '@rsbuild/core';
 import { describe, expect, test } from '@rstest/core';
+
 import { LAYER, STORE } from '../src/constants';
 import {
   builtinRequests,

@@ -10,6 +10,7 @@
 // else goes. A failed compilation prunes nothing: its graph may be partial, and the
 // next build can still rebuild modules of the last successful one.
 import type { Rspack } from '@rsbuild/core';
+
 import { CSS_LOADER_QUERY_RE } from './constants';
 
 type Store = WeakMap<object, Map<string, string>>;

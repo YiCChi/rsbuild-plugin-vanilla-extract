@@ -12,7 +12,9 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
+
 import { closeBrowser, launchError, type Probe, probe, serveStatic } from './helpers/browser';
 import {
   BIN,

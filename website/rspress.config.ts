@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+
 import { defineConfig, type RspressPlugin } from '@rspress/core';
 import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
 import zh from './i18n/zh.json' with { type: 'json' };
 
 /**

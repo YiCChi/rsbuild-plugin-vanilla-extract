@@ -3,6 +3,7 @@
 // the unit tests drive this exact code.
 import type { Adapter, FileScope } from '@vanilla-extract/css';
 import type { transformCss as TransformCss } from '@vanilla-extract/css/transformCss';
+
 import { buildRenameMap, createStringRenamer, mapDeep, type RegistryEntry } from './rename';
 import type { IdentifierOption } from './types';
 

@@ -5,7 +5,9 @@
 // matches every integration's style-file filter (PR review 6.2.1).
 import fs from 'node:fs';
 import path from 'node:path';
+
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
+
 import { BIN, cleanup, installed, list, makeFixture, type RunResult, readAll, run } from './helpers/fixture';
 
 afterAll(cleanup);

@@ -1,9 +1,12 @@
 import path from 'node:path';
+
 import { style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
-import { tokens } from '../theme/footer.css';
+
 // An asset and a Node builtin, both used at build time.
 import icon from './icon.svg';
+
+import { tokens } from '../theme/footer.css';
 
 export const dot = style({
   display: 'inline-block',

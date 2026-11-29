@@ -1,5 +1,6 @@
 // `rsbuild dev` with @rsbuild/plugin-react, checked over HTTP (the browser side is in hmr.test.ts).
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
+
 import { APP, BUTTON } from './helpers/app';
 import {
   BUILD_DONE,

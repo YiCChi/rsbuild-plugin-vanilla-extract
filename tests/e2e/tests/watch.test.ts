@@ -1,7 +1,9 @@
 // `rsbuild build --watch`: rebuilds after edits to style files and their dependencies.
 import fs from 'node:fs';
 import path from 'node:path';
+
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
+
 import { APP } from './helpers/app';
 import {
   BUILD_DONE,

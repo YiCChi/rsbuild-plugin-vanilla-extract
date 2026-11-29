@@ -2,6 +2,7 @@
 // (through tests/helpers/evaluate.ts, which calls the loader's own functions).
 import { describe, expect, test } from '@rstest/core';
 import { globalStyle, style } from '@vanilla-extract/css';
+
 import { evaluate } from './helpers/evaluate';
 
 // Shape of the reviewer's src2/comp.css.ts.

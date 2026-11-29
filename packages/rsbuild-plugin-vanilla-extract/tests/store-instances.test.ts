@@ -4,8 +4,10 @@
 // watching (review of the fix branch, item 1). A single instance that builds again
 // registers it again.
 import path from 'node:path';
+
 import { createRsbuild, type RsbuildPlugin, type Rspack } from '@rsbuild/core';
 import { afterAll, describe, expect, rs, test } from '@rstest/core';
+
 import { loadPlugin, makeFixture, readAll, removeFixtures, veLinks, waitUntil, writeFileAtomic } from './helpers/build';
 
 afterAll(removeFixtures);

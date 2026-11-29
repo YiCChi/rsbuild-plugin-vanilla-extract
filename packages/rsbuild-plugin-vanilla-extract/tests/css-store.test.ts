@@ -1,5 +1,6 @@
 import type { Rspack } from '@rsbuild/core';
 import { describe, expect, test } from '@rstest/core';
+
 import { CSS_LOADER } from '../src/constants';
 import { cssStore, cssStorePlugin, prune, referencedHashes } from '../src/css-store';
 

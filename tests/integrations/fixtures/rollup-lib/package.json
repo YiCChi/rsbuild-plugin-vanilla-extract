@@ -2,12 +2,12 @@
   "name": "ui-kit",
   "private": true,
   "type": "module",
-  "exports": {
-    ".": "./dist/index.js"
-  },
   "sideEffects": [
     "*.css"
   ],
+  "exports": {
+    ".": "./dist/index.js"
+  },
   "dependencies": {
     "@vanilla-extract/recipes": "^0.5.7"
   },

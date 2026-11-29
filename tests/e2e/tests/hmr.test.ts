@@ -5,6 +5,7 @@
 // setup Rsbuild's docs report as breaking HMR with @vanilla-extract/webpack-plugin.
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
 import { type Browser, chromium, type Page } from 'playwright';
+
 import { BUILD_DONE, CONFIG, cleanup, edit, freePort, makeFixture, type Proc, startProc } from './helpers/fixture';
 
 afterAll(cleanup);

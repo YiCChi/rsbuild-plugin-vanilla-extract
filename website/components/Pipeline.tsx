@@ -1,5 +1,7 @@
 import { useLang } from '@rspress/core/runtime';
+
 import zh from '../i18n/zh.json' with { type: 'json' };
+
 import * as s from './pipeline.css';
 
 type Kind = keyof typeof s.step;

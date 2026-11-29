@@ -6,7 +6,9 @@
 // in the debug names the differences page lists.
 import fs from 'node:fs';
 import path from 'node:path';
+
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
+
 import { closeBrowser, getBrowser, launchError, serveStatic } from './helpers/browser';
 import { BIN, cleanup, makeFixture, type RunResult, readAll, run } from './helpers/fixture';
 

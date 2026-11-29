@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
+
 import { vars } from './theme.css';
 
 export const label = style({ fontWeight: 700, letterSpacing: '0.02em' });

@@ -2,6 +2,7 @@
 // the code executed by importModule (through `globalThis[STORE_NAME]`).
 import { createRequire } from 'node:module';
 import path from 'node:path';
+
 import { STORE_NAME } from './constants';
 import type { IdentifierOption } from './types';
 
