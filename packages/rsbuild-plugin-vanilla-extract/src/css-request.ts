@@ -9,7 +9,7 @@
 // - scope, pkg: the file scope, when the resource is not the scope's own file;
 // - out: Rslib bundleless output only, where the CSS file goes, relative to Rslib's root.
 //
-// A leaf module: it imports no other module of the plugin that imports it back.
+// Depends only on constants.ts and paths.ts, so that every reader can import it.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,6 +24,13 @@ export const VIRTUAL_CSS_SUFFIX = '.vanilla.css';
 /** `VIRTUAL_CSS_SUFFIX` as a pattern, for patterns that contain it. */
 export const VIRTUAL_CSS_SUFFIX_SOURCE: string = escapeRegExp(VIRTUAL_CSS_SUFFIX);
 export const VIRTUAL_CSS: RegExp = new RegExp(`${VIRTUAL_CSS_SUFFIX_SOURCE}$`);
+/** What separates the name of a virtual CSS module (its match resource) from its loaders. */
+export const VIRTUAL_CSS_SEPARATOR = '!=!';
+/** What every virtual CSS request contains: the end of its name, then the separator. */
+export const VIRTUAL_CSS_MARKER = `${VIRTUAL_CSS_SUFFIX}${VIRTUAL_CSS_SEPARATOR}`;
+
+/** The name of the virtual CSS module of `file` (`<file>.vanilla.css`). */
+export const virtualCssName = (file: string): string => `${file}${VIRTUAL_CSS_SUFFIX}`;
 
 /** 96-bit content hash of a scope's CSS. */
 export const cssHash = (css: string): string => createHash('sha256').update(css).digest('base64url').slice(0, 16);
@@ -79,7 +86,7 @@ export function cssRequest({
     if (fileScope.packageName) query.set('pkg', fileScope.packageName);
   }
   if (out) query.set('out', out);
-  return `${scopeFile}${VIRTUAL_CSS_SUFFIX}!=!${CSS_LOADER}?${query}!${resource}`;
+  return `${virtualCssName(scopeFile)}${VIRTUAL_CSS_SEPARATOR}${CSS_LOADER}?${query}!${resource}`;
 }
 
 export interface CssQuery {
@@ -116,8 +123,11 @@ const CSS_LOADER_QUERY_RE: RegExp = new RegExp(
   CSS_LOADER_RE.flags,
 );
 
+/** The CSS loader's query (without `?`) in a request or module identifier, if it has one. */
+export const cssQueryIn = (identifier: string): string | undefined => CSS_LOADER_QUERY_RE.exec(identifier)?.[1];
+
 /** The CSS hash a request or module identifier names, when it is a virtual CSS module's. */
 export function cssHashIn(identifier: string): string | undefined {
-  const query = CSS_LOADER_QUERY_RE.exec(identifier)?.[1];
+  const query = cssQueryIn(identifier);
   return query === undefined ? undefined : new URLSearchParams(query).get('hash') || undefined;
 }
