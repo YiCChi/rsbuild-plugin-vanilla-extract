@@ -62,12 +62,25 @@ export function stripCommentsAndStrings(source: string): string {
   return lex(source, false);
 }
 
+// The last result of each mode: the loader asks several questions about one source
+// (compiled output? ESM? exports? specifiers?), each of which lexes it.
+const lexed: Array<{ source: string; code: string } | undefined> = [undefined, undefined];
+
 /**
  * The lexer behind `stripCommentsAndStrings`. With `keepLength`, every blanked character
  * becomes a space (line breaks of block comments stay), so an index in the result is the
  * same index in `source`.
  */
 function lex(source: string, keepLength: boolean): string {
+  const slot = keepLength ? 1 : 0;
+  const last = lexed[slot];
+  if (last?.source === source) return last.code;
+  const code = lexSource(source, keepLength);
+  lexed[slot] = { source, code };
+  return code;
+}
+
+function lexSource(source: string, keepLength: boolean): string {
   const n = source.length;
   const blank = (count: number): string => (keepLength && count > 0 ? ' '.repeat(count) : '');
   let out = '';
@@ -472,7 +485,9 @@ export function exportLocalNames(source: string): Record<string, string> {
 
 // A module specifier of import / export-from / dynamic import / require, on lexed code
 // whose string contents are blanked to spaces (`lex(source, true)`).
-const SPECIFIER = /(?<![\w$.])(?:from\s*|import\s*\(?\s*|require\s*\(\s*)(["'])[^"'\r\n]*\1/g;
+// Each whitespace run is crossed by one `\s*` (no `\s*\(?\s*`): blanked comments are long
+// runs, and two adjacent `\s*` would try every split of them.
+const SPECIFIER = /(?<![\w$.])(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*)(["'])[^"'\r\n]*\1/g;
 
 /**
  * The module specifiers of import / export-from / dynamic import / require, as written:

@@ -170,6 +170,23 @@ compiled output for the plugin, also where a style file of the app composes thei
 pluginVanillaExtract({ exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/ });
 ```
 
+## "Styles were unable to be assigned to a file" {#unassigned-styles}
+
+**Error.** `Styles were unable to be assigned to a file`, when the plugin evaluates a style file.
+
+**Why.** A style API such as `style()` ran without a file scope. The plugin sets one for every
+style file it evaluates, and for every style file that one imports, except compiled output. Two
+cases remain:
+
+- a source style file (a `.css.ts` that calls `style()`) matches [`exclude`](/guide/options#exclude):
+  the plugin runs it as compiled output, without a file scope, also when a style file of the app
+  imports it;
+- a plain module (not a style file) calls `style()` at its top level, which vanilla-extract
+  rejects with every integration.
+
+**What to do.** Narrow `exclude` to compiled output, so that it matches no source style file;
+move the style API calls of plain modules into a style file.
+
 ## "pluginVanillaExtract() has no ... option" {#unknown-option}
 
 **Error or warning.** ``[vanilla-extract] pluginVanillaExtract() has no `test` option (an option of the official vanilla-extract plugins): the plugin compiles the files matching /\.css\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/; the `include` / `exclude` options (Rspack rule conditions) narrow that set, they cannot add other file names.``

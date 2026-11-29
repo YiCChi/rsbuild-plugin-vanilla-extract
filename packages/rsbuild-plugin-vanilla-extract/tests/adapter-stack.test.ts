@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { createRsbuild, type ModifyRspackConfigUtils, type RsbuildPlugin, type Rspack } from '@rsbuild/core';
-import { afterAll, describe, expect, test } from '@rstest/core';
+import { afterAll, describe, expect, rs, test } from '@rstest/core';
 import type { Adapter } from '@vanilla-extract/css';
 import {
   build,
@@ -21,6 +21,10 @@ import {
 } from './helpers/build';
 
 afterAll(removeFixtures);
+
+// These tests run Rsbuild (builds, watchers, dev servers): a loaded runner (Windows CI)
+// takes well over the 5 s default. Waits inside tests fail first, with their own message.
+rs.setConfig({ testTimeout: 120_000 });
 
 type AdapterModule = {
   setAdapter: (a: Adapter) => void;
@@ -109,15 +113,14 @@ describe('adapter stack after a failed evaluation (PR review 2.1)', () => {
       },
       veLinks(),
     );
-    const logs: string[] = [];
-    const results: boolean[] = [];
+    // The error messages of each build ([] when it passed).
+    const builds: string[][] = [];
     const done: RsbuildPlugin = {
       name: 'done',
       setup(api) {
         api.onAfterCreateCompiler(({ compiler }) => {
           (compiler as Rspack.Compiler).hooks.done.tap('done', (stats) => {
-            results.push(stats.hasErrors());
-            for (const e of stats.toJson({ errors: true }).errors ?? []) logs.push(e.message);
+            builds.push((stats.toJson({ errors: true }).errors ?? []).map((e) => e.message));
           });
         });
       },
@@ -131,25 +134,30 @@ describe('adapter stack after a failed evaluation (PR review 2.1)', () => {
         plugins: [pluginVanillaExtract(), done],
       },
     });
+    const state = () => JSON.stringify(builds);
+    const OLD = /ve-boom/;
+    const NEW = /Styles were unable to be assigned to a file/;
     const watching = await rsbuild.build({ watch: true });
     try {
       await waitUntil(
-        () => results.length >= 1,
-        () => `the first build (${JSON.stringify(results)})`,
+        () => builds.length >= 1,
+        () => `the first build (${state()})`,
       );
-      expect(results[0]).toBe(true);
+      expect(builds[0]?.some((m) => OLD.test(m))).toBe(true);
       writeFileAtomic(
         path.join(dir, 'src/a.css.ts'),
         `${STYLE}import { fromHelper } from './helper';\nexport const a = style([fromHelper, { color: 'teal' }]);\n`,
       );
-      // The build of the new file, not "the second build": a save may reach the watcher as
-      // more than one change. Every build after the first one fails, with this error.
+      // A build of the edited file, not "the second build": the watcher may also rebuild the
+      // old file once more (it can report the fixture's files again right after it starts).
+      // Each build fails: with the old file's error, or with the file scope error.
+      const wrong = () => builds.find((errors) => !errors.length || errors.some((m) => !OLD.test(m) && !NEW.test(m)));
       await waitUntil(
-        () => /Styles were unable to be assigned to a file/.test(logs.join('\n')),
-        () => `the file scope error (${JSON.stringify(results)}): ${logs.join('\n')}`,
+        () => builds.some((errors) => errors.some((m) => NEW.test(m))),
+        () => `the file scope error (${state()})`,
+        { fail: () => (wrong() ? `unexpected build result ${JSON.stringify(wrong())}` : undefined) },
       );
-      expect(results.length).toBeGreaterThanOrEqual(2);
-      expect(results.every(Boolean)).toBe(true);
+      expect(wrong()).toBeUndefined();
     } finally {
       await watching.close();
     }
@@ -206,17 +214,20 @@ describe('adapter stack after a failed evaluation (PR review 2.1)', () => {
       },
       veLinks(),
     );
-    const results: boolean[] = [];
+    // The error messages of each build ([] when it passed).
+    const builds: string[][] = [];
     const done: RsbuildPlugin = {
       name: 'done',
       setup(api) {
         api.onAfterCreateCompiler(({ compiler }) => {
           (compiler as Rspack.Compiler).hooks.done.tap('done', (stats) => {
-            results.push(stats.hasErrors());
+            builds.push((stats.toJson({ errors: true }).errors ?? []).map((e) => e.message));
           });
         });
       },
     };
+    const state = () => JSON.stringify(builds);
+    const OLD = /ve-boom/;
     const seen = await withSentinel(dir, async () => {
       const rsbuild = await createRsbuild({
         cwd: dir,
@@ -230,18 +241,24 @@ describe('adapter stack after a failed evaluation (PR review 2.1)', () => {
       const watching = await rsbuild.build({ watch: true });
       try {
         await waitUntil(
-          () => results.length >= 1,
-          () => `the first build (${JSON.stringify(results)})`,
+          () => builds.length >= 1,
+          () => `the first build (${state()})`,
         );
-        expect(results[0]).toBe(true);
+        expect(builds[0]?.some((m) => OLD.test(m))).toBe(true);
         writeFileAtomic(path.join(dir, 'src/a.css.ts'), `${STYLE}export const fresh = style({ color: 'teal' });\n`);
-        // The build of the fixed file, not "the second build": a save may reach the watcher
-        // as more than one change. Every build after the first one succeeds.
+        // A build of the fixed file, not "the second build": the watcher may also rebuild the
+        // old file once more (it can report the fixture's files again right after it starts).
+        // A build fails only with the old file's error; the last one passes, with the new CSS.
+        const wrong = () => builds.find((errors) => errors.some((m) => !OLD.test(m)));
         await waitUntil(
-          () => results.length >= 2 && readAll(path.join(dir, 'dist'), '.css').includes('teal'),
-          () => `the CSS of the fixed file (${JSON.stringify(results)})`,
+          () =>
+            builds.length >= 2 &&
+            builds.at(-1)?.length === 0 &&
+            readAll(path.join(dir, 'dist'), '.css').includes('teal'),
+          () => `a build of the fixed file (${state()})`,
+          { fail: () => (wrong() ? `unexpected build error ${JSON.stringify(wrong())}` : undefined) },
         );
-        expect(results.slice(1).some(Boolean)).toBe(false);
+        expect(wrong()).toBeUndefined();
       } finally {
         await watching.close();
       }

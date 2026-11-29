@@ -5,10 +5,14 @@
 // registers it again.
 import path from 'node:path';
 import { createRsbuild, type RsbuildPlugin, type Rspack } from '@rsbuild/core';
-import { afterAll, describe, expect, test } from '@rstest/core';
+import { afterAll, describe, expect, rs, test } from '@rstest/core';
 import { loadPlugin, makeFixture, readAll, removeFixtures, veLinks, waitUntil, writeFileAtomic } from './helpers/build';
 
 afterAll(removeFixtures);
+
+// These tests run Rsbuild (builds, watchers, dev servers): a loaded runner (Windows CI)
+// takes well over the 5 s default. Waits inside tests fail first, with their own message.
+rs.setConfig({ testTimeout: 120_000 });
 
 const STORE = '__RSBUILD_VANILLA_EXTRACT__';
 const storeKeys = () => Object.keys((globalThis as unknown as Record<string, object | undefined>)[STORE] ?? {});
@@ -89,10 +93,13 @@ describe('one store entry, several instances (fix review 1)', () => {
       servers.push(await rsbuild.startDevServer());
     }
     const state = () => JSON.stringify(results);
+    // No build may fail, before the edit or after it (rebuilds of the old file included).
+    const fail = () => (results.flat().some(Boolean) ? 'a build failed' : undefined);
     try {
       await waitUntil(
         () => !!results[0]?.length && !!results[1]?.length,
         () => `the first build of both (${state()})`,
+        { fail },
       );
       // The one that registered last.
       await servers[1]?.server.close();
@@ -101,13 +108,14 @@ describe('one store entry, several instances (fix review 1)', () => {
         path.join(dir, 'src/a.css.ts'),
         `import { style } from '@vanilla-extract/css';\nexport const a = style({ color: 'teal' });\n`,
       );
-      // The rebuild that has the edit, not "the next build": a save may reach the watcher
-      // as more than one change.
+      // The rebuild that has the edit, not "the next build": the watcher may also rebuild the
+      // old file once more (it can report the fixture's files again right after it starts).
       await waitUntil(
         () => (results[0]?.length ?? 0) > built && readAll(path.join(dir, 'dist-0'), '.css').includes('teal'),
         () => `a rebuild with the edit (${state()})`,
+        { fail },
       );
-      expect(results[0]?.some(Boolean)).toBe(false);
+      expect(results.flat().some(Boolean)).toBe(false);
     } finally {
       for (const s of servers) await s.server.close();
     }
@@ -165,6 +173,7 @@ describe('one store entry, several instances (fix review 1)', () => {
       await waitUntil(
         () => results.length > built,
         () => `dev server ${i + 1} to build (${JSON.stringify(results)})`,
+        { fail: () => (results.some(Boolean) ? 'a build failed' : undefined) },
       );
       await server.close();
     }

@@ -137,6 +137,19 @@ workspace 根目录（pnpm 的 `publicHoistPattern`）。
 pluginVanillaExtract({ exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/ });
 ```
 
+## "Styles were unable to be assigned to a file" {#unassigned-styles}
+
+**报错。** 插件对样式文件求值时报 `Styles were unable to be assigned to a file`。
+
+**原因。** `style()` 这样的样式 API 在没有 file scope 的情况下运行了。插件会为它求值的每个样式文件、
+以及这个文件 import 的每个样式文件设置 file scope，编译产物除外。剩下两种情况：
+
+- 某个源码样式文件（调用 `style()` 的 `.css.ts`）匹配了 [`exclude`](/guide/options#exclude)：插件把它当作编译产物，
+  不带 file scope 运行，应用的样式文件 import 它时也是如此；
+- 普通模块（不是样式文件）在顶层调用了 `style()`，任何 vanilla-extract 集成都会拒绝这种写法。
+
+**怎么办。** 把 `exclude` 缩小到只匹配编译产物，不匹配任何源码样式文件；把普通模块里的样式 API 调用移到样式文件里。
+
 ## "pluginVanillaExtract() has no ... option" {#unknown-option}
 
 **报错或警告。** ``[vanilla-extract] pluginVanillaExtract() has no `test` option (an option of the official vanilla-extract plugins): the plugin compiles the files matching /\.css\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/; the `include` / `exclude` options (Rspack rule conditions) narrow that set, they cannot add other file names.``

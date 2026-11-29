@@ -651,3 +651,17 @@ describe('lexing: JSX and a few more tokens (review of PR #2)', () => {
     );
   });
 });
+
+// Review of the second fix round: blanked comments are runs of spaces, which the specifier
+// pattern must cross in linear time.
+describe('moduleSpecifiers: linear', () => {
+  test.each([
+    ['a long comment after import', `import /* ${'x'.repeat(40_000)} */ { a } from './a';\n`, ['./a']],
+    ['a long run of spaces after import', `import${' '.repeat(40_000)}x;\nimport './b';\n`, ['./b']],
+    ['a long comment after require(', `require( /* ${'x'.repeat(40_000)} */ './c');\n`, ['./c']],
+  ])('%s', (_, source, expected) => {
+    const t = performance.now();
+    expect(moduleSpecifiers(source)).toEqual(expected);
+    expect(performance.now() - t).toBeLessThan(100);
+  });
+});
