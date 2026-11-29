@@ -10,6 +10,7 @@ import { describe, expect, test } from '@rstest/core';
 
 import { CSS_LOADER } from '../src/constants';
 import { autoWithout, guardCssModules } from '../src/css-modules';
+import { cssRequest } from '../src/css-request';
 import type { ExternalData } from '../src/externals';
 import libCssLoader, {
   collidingFiles,
@@ -243,11 +244,22 @@ describe('externals of bundleless environments', () => {
 describe('the loader ahead of the CSS extraction loader (Rslib builds)', () => {
   const resource = path.join('/p', 'src/card/card.css.ts');
   const STUB = '// extracted by LIB_CSS_EXTRACT_LOADER\nimport "./card.css.css"\nexport {};';
+  // The main loader's request for a scope `card.css.ts` emits, as in bundleless output.
+  const cardRequest = (
+    fileScope = { filePath: 'src/card/card.css.ts', packageName: 'app' },
+    out = 'card/card_css.css',
+  ) => cssRequest({ key: 'k', root: '/p', packageName: 'app', file: resource, fileScope, hash: 'h', resource, out });
+  // The query of the plugin's CSS loader in a request, as the loader context has it.
+  const cssQueryOf = (request: string): string => {
+    const loader = (request.split('!=!')[1] as string).split('!')[0] as string;
+    expect(loader.startsWith(`${CSS_LOADER}?`)).toBe(true);
+    return loader.slice(CSS_LOADER.length);
+  };
   const run = ({
     emits = [] as Array<[string, string]>,
     request = `${resource}.webpack[javascript/auto]!=!!!/x/css-loader.js!${resource}`,
     options = { rootDir: path.join('/p', 'src') } as { rootDir?: string },
-    cssQuery = '?key=k&hash=h',
+    cssQuery = cssQueryOf(cardRequest()),
     stub = STUB,
     virtual = true,
   } = {}) => {
@@ -297,21 +309,25 @@ describe('the loader ahead of the CSS extraction loader (Rslib builds)', () => {
     expect(run({ emits: [['./app..css-old/card.css.ts', '.a{}']] }).emitted).toEqual([['card/card_css.css', '.a{}']]);
   });
 
-  test('the output path the main loader put in the request (`out`) wins', () => {
-    const r = run({ emits: [['./x.css', '.c{}']], cssQuery: '?key=k&hash=h&out=linked%2Fcard_css.css' });
+  test('the CSS goes to the output path the main loader put in the request (`out`)', () => {
+    const r = run({
+      emits: [['./x.css', '.c{}']],
+      cssQuery: cssQueryOf(cardRequest(undefined, 'linked/card_css.css')),
+    });
     expect(r.emitted).toEqual([['linked/card_css.css', '.c{}']]);
   });
 
   test('a scope without an entry goes to its _vanilla-extract/ file', () => {
-    const r = run({
-      emits: [['./card/card.css.css', '.b{}']],
-      cssQuery: '?key=k&hash=h&scope=outside%2Fbase.css.ts&pkg=kit',
-    });
-    const target = path.posix.relative(
-      '/p/src',
-      foreignCssFile({ filePath: 'outside/base.css.ts', packageName: 'kit' }, '/p/src').split(path.sep).join('/'),
-    );
+    const fileScope = { filePath: 'outside/base.css.ts', packageName: 'kit' };
+    const target = path.posix.relative('/p/src', foreignCssFile(fileScope, '/p/src').split(path.sep).join('/'));
+    const r = run({ emits: [['./card/card.css.css', '.b{}']], cssQuery: cssQueryOf(cardRequest(fileScope, target)) });
     expect(r.emitted).toEqual([[target, '.b{}']]);
+  });
+
+  test('a bundleless request without `out`: an error, not a guessed path', () => {
+    expect(() => run({ cssQuery: '?key=k&hash=h' })).toThrow(/malformed virtual CSS request: \?key=k&hash=h/);
+    // Bundle mode never reads it.
+    expect(run({ cssQuery: '?key=k&hash=h', options: {} }).stub).toBe(STUB);
   });
 
   test('builds the extracted CSS under the virtual CSS module’s name, so url() assets get CSS issuers', () => {

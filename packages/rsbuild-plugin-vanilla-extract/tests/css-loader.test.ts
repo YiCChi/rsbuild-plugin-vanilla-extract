@@ -5,100 +5,13 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
 
-import { PLUGIN_NAME as CONSTANT_NAME, CSS_LOADER, ENTRY, REGISTRY, RUNTIME_DIR } from '../src/constants';
-import vanillaCssLoader, { cssHash, cssRequest, parseCssQuery } from '../src/css-loader';
+import { PLUGIN_NAME as CONSTANT_NAME, ENTRY, REGISTRY, RUNTIME_DIR } from '../src/constants';
+import vanillaCssLoader from '../src/css-loader';
+import { cssHash } from '../src/css-request';
 import { cssStore } from '../src/css-store';
 import { PLUGIN_NAME, pluginVanillaExtract } from '../src/index';
 import type { EvalResult } from '../src/process';
 import { environmentStores } from '../src/store';
-
-// Temp directories are created in beforeAll, not in the describe body: Rstest runs the
-// body of every describe of the file even when a filter (-t) skips all its tests, and
-// then runs none of its hooks.
-describe('virtual CSS request', () => {
-  let root: string;
-  let file: string;
-  let base: { key: string; root: string; packageName: string; file: string; hash: string };
-  beforeAll(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 've-css-request-'));
-    fs.mkdirSync(path.join(root, 'src'));
-    fs.writeFileSync(path.join(root, 'src/button.css.ts'), '');
-    file = path.join(root, 'src/app.css.ts');
-    base = { key: 'k1', root, packageName: 'app', file, hash: 'h1' };
-  });
-  afterAll(() => {
-    if (root) fs.rmSync(root, { recursive: true, force: true });
-  });
-  const parts = (request: string) => {
-    const [match, rest] = request.split('!=!') as [string, string];
-    const [loader, resource] = rest.split('!') as [string, string];
-    const [loaderPath, query] = loader.split('?') as [string, string];
-    return { match, loaderPath, query, resource };
-  };
-
-  test('a project scope: its own file is the resource, the query names the environment and the hash', () => {
-    const r = parts(cssRequest({ ...base, fileScope: { filePath: 'src/button.css.ts', packageName: 'app' } }));
-    expect(r.match).toBe(path.join(root, 'src/button.css.ts.vanilla.css'));
-    expect(r.loaderPath).toBe(CSS_LOADER);
-    expect(r.resource).toBe(path.join(root, 'src/button.css.ts'));
-    expect(parseCssQuery(r.query)).toEqual({ key: 'k1', hash: 'h1' });
-  });
-
-  test('the request does not depend on the importer', () => {
-    const a = cssRequest({ ...base, fileScope: { filePath: 'src/button.css.ts', packageName: 'app' } });
-    const b = cssRequest({
-      ...base,
-      file: path.join(root, 'src/other.css.ts'),
-      fileScope: { filePath: 'src/button.css.ts', packageName: 'app' },
-    });
-    expect(a).toBe(b);
-  });
-
-  test('a scope set by a library: evaluated through the importing file, scope in the query', () => {
-    const r = parts(cssRequest({ ...base, fileScope: { filePath: 'src/box.css.ts', packageName: 'fake-lib' } }));
-    expect(r.resource).toBe(file);
-    expect(parseCssQuery(r.query)).toEqual({
-      key: 'k1',
-      hash: 'h1',
-      fileScope: { filePath: 'src/box.css.ts', packageName: 'fake-lib' },
-    });
-  });
-
-  test('a scope whose file does not exist is evaluated through the importing file', () => {
-    const r = parts(cssRequest({ ...base, fileScope: { filePath: 'src/gone.css.ts', packageName: 'app' } }));
-    expect(r.resource).toBe(file);
-    expect(parseCssQuery(r.query).fileScope).toEqual({ filePath: 'src/gone.css.ts', packageName: 'app' });
-  });
-
-  test('characters that are special in requests are escaped in the query', () => {
-    const r = cssRequest({ ...base, fileScope: { filePath: 'src/a!b?c&d.css.ts', packageName: 'x' } });
-    const query = r.slice(r.indexOf(`${CSS_LOADER}?`) + CSS_LOADER.length).split('!')[0] as string;
-    expect(query).not.toMatch(/[!]|\?.*\?/);
-    expect(parseCssQuery(query).fileScope).toEqual({ filePath: 'src/a!b?c&d.css.ts', packageName: 'x' });
-  });
-
-  test('a resource override (bundleless: each style file its own modules): scope in the query', () => {
-    const r = parts(
-      cssRequest({ ...base, fileScope: { filePath: 'src/button.css.ts', packageName: 'app' }, resource: file }),
-    );
-    expect(r.match).toBe(path.join(root, 'src/button.css.ts.vanilla.css'));
-    expect(r.resource).toBe(file);
-    expect(parseCssQuery(r.query).fileScope).toEqual({ filePath: 'src/button.css.ts', packageName: 'app' });
-  });
-
-  test('a query without environment key or hash is rejected', () => {
-    expect(() => parseCssQuery('?hash=a')).toThrow(/malformed virtual CSS request/);
-    expect(() => parseCssQuery('?key=a')).toThrow(/malformed virtual CSS request/);
-  });
-
-  test('the CSS hash is short, URL-safe and content-addressed', () => {
-    const css = Array.from({ length: 300 }, (_, i) => `.c${i} { margin: ${i}px; }`).join('\n');
-    expect(cssHash(css)).toMatch(/^[\w-]{16}$/);
-    expect(cssHash(css)).toBe(cssHash(`${css}`));
-    expect(cssHash(css)).not.toBe(cssHash(`${css} `));
-    expect(cssHash('')).toMatch(/^[\w-]{16}$/);
-  });
-});
 
 describe('package surface', () => {
   test('plugin name', () => {
@@ -115,6 +28,9 @@ describe('package surface', () => {
   });
 });
 
+// Temp directories are created in beforeAll, not in the describe body: Rstest runs the
+// body of every describe of the file even when a filter (-t) skips all its tests, and
+// then runs none of its hooks.
 describe('virtual CSS loader', () => {
   const key = 'unit-css-loader';
   let file: string;

@@ -11,7 +11,7 @@
 // next build can still rebuild modules of the last successful one.
 import type { Rspack } from '@rsbuild/core';
 
-import { CSS_LOADER_QUERY_RE } from './constants';
+import { cssHashIn } from './css-request';
 
 type Store = WeakMap<object, Map<string, string>>;
 const KEY = Symbol.for('rsbuild-plugin-vanilla-extract.css');
@@ -35,14 +35,11 @@ export function cssStore(compiler: object | undefined): Map<string, string> {
   return map;
 }
 
-const HASH_RE = /(?:^|&)hash=([\w-]+)/;
-
 /** Hashes named by the virtual CSS modules of a compilation. */
 export function referencedHashes(compilation: Rspack.Compilation): Set<string> {
   const out = new Set<string>();
   for (const m of compilation.modules) {
-    const query = CSS_LOADER_QUERY_RE.exec(m.identifier())?.[1];
-    const hash = query === undefined ? undefined : HASH_RE.exec(query)?.[1];
+    const hash = cssHashIn(m.identifier());
     if (hash) out.add(hash);
   }
   return out;
