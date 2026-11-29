@@ -1,5 +1,6 @@
 // scripts/release.mjs against a fake context: pnpm, npm, git and gh are canned answers,
-// and every command the script runs is recorded.
+// and every command the script runs is recorded. pnpm-contract.test.mjs checks the pnpm
+// output the script reads against the real pnpm.
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
@@ -8,6 +9,9 @@ import {
   changelogSection,
   changelogVersions,
   checkIntents,
+  compareVersions,
+  introducedAt,
+  pack,
   packagesNeedingIntent,
   parseIntent,
   prepare,
@@ -15,7 +19,6 @@ import {
   releasePullRequest,
   status,
   tag,
-  versionCommit,
 } from '../../scripts/release.mjs';
 
 const ROOT = '/repo';
@@ -48,21 +51,40 @@ First release.
 const manifest = (version, extra = {}) => JSON.stringify({ name: PLUGIN, version, ...extra });
 
 /**
+ * The first-parent history of the plugin manifest, newest first: `[sha, version]` pairs.
+ * Returns the `log` and `show` options of fakeContext.
+ */
+function history(...commits) {
+  const show = {};
+  commits.forEach(([sha, version], i) => {
+    show[`${sha}:${DIR}/package.json`] = manifest(version);
+    if (commits[i + 1]) show[`${sha}^:${DIR}/package.json`] = manifest(commits[i + 1][1]);
+  });
+  return { log: commits.map(([sha]) => sha), show };
+}
+
+/**
  * A context whose commands answer from `options`:
- * - version: the plugin's manifest version; npm: its versions on npm (null: not published)
+ * - version: the plugin's manifest version; head: the HEAD commit
+ * - npm: its versions on npm (null: not published), or a function of the call count
  * - releases: tags with a GitHub Release; tags: git tags
- * - plan: `pnpm version -r` output; openPrs: open release pull requests
+ * - plan: `pnpm version -r` output
+ * - openPrs: open pull requests from a `release` branch (numbers, or `{ number, isCrossRepository }`)
+ * - remote: the commit of the pushed release branch; trees: `rev^{tree}` answers
  * - files: working tree files; show: `git show <rev>:<file>` contents
  * - log: first-parent commits of the plugin manifest; diff / intentFiles: `git diff` output
  */
 function fakeContext(options = {}) {
   const {
     version = '0.1.0',
+    head = 'headsha',
     npm = ['0.1.0'],
     releases = [],
     tags = [],
     plan = [],
     openPrs = [],
+    remote = '',
+    trees = {},
     files = {},
     show = {},
     log = [],
@@ -73,7 +95,10 @@ function fakeContext(options = {}) {
   const messages = { log: [], notice: [], warn: [], error: [] };
   const outputs = {};
   const temp = {};
+  const written = {};
+  const sleeps = [];
   const shown = { [`HEAD:${DIR}/package.json`]: manifest(version), ...show };
+  let fetches = 0;
 
   const answer = (cmd, args) => {
     const line = [cmd, ...args].join(' ');
@@ -87,20 +112,30 @@ function fakeContext(options = {}) {
     }
     if (line.startsWith('pnpm version -r --json')) return JSON.stringify(plan);
     if (line.startsWith('gh release list')) return JSON.stringify(releases.map((tagName) => ({ tagName })));
-    if (line.startsWith('gh pr list')) return JSON.stringify(openPrs.map((number) => ({ number })));
+    if (line.startsWith('gh pr list')) {
+      const prs = openPrs.map((pr) => (typeof pr === 'number' ? { number: pr, isCrossRepository: false } : pr));
+      return JSON.stringify(prs);
+    }
     if (line.startsWith('git tag --list ')) return tags.includes(args[2]) ? `${args[2]}\n` : '';
-    if (line.startsWith('git rev-parse ')) return `${args[1] === 'HEAD' ? 'headsha' : `sha-of-${args[1]}`}\n`;
+    if (line === 'git rev-parse HEAD') return `${head}\n`;
+    if (line.startsWith('git rev-parse ')) {
+      const rev = args[1].replace(/\^\{tree\}$/, '');
+      return `${trees[rev] ?? `tree-of-${rev}`}\n`;
+    }
+    if (line.startsWith('git ls-remote origin')) return remote ? `${remote}\trefs/heads/release\n` : '';
     if (line.startsWith('git log --first-parent')) return log.join('\n');
     if (line.startsWith('git merge-base ')) return 'mergebase\n';
     if (line.startsWith('git diff ')) return (args.includes('--diff-filter=AM') ? intentFiles : diff).join('\n');
     return '';
   };
 
-  const ctx = {
+  return {
     calls,
     messages,
     outputs,
     temp,
+    written,
+    sleeps,
     run(cmd, args, { allowFailure = false } = {}) {
       calls.push([cmd, ...args].join(' '));
       if (cmd === 'git' && args[0] === 'show') {
@@ -114,12 +149,17 @@ function fakeContext(options = {}) {
     },
     async fetchVersions(name) {
       assert.equal(name, PLUGIN);
-      return npm;
+      return typeof npm === 'function' ? npm(fetches++) : npm;
     },
-    readFile: (file) => files[file] ?? null,
+    readFile: (file) => written[file] ?? files[file] ?? null,
+    writeFile: (file, content) => (written[file] = content),
+    listDir: () => [`${PLUGIN}-${version}.tgz`],
     writeTemp(name, content) {
       temp[name] = content;
       return `/tmp/${name}`;
+    },
+    async sleep(ms) {
+      sleeps.push(ms);
     },
     log: (m) => messages.log.push(m),
     notice: (m) => messages.notice.push(m),
@@ -127,10 +167,11 @@ function fakeContext(options = {}) {
     error: (m) => messages.error.push(m),
     setOutput: (k, v) => (outputs[k] = v),
   };
-  return ctx;
 }
 
 const ran = (ctx, prefix) => ctx.calls.filter((c) => c.startsWith(prefix));
+const changes = (ctx) =>
+  ctx.calls.filter((c) => /^(git (push|switch|commit|fetch)|gh (pr (create|edit|close)|workflow))/.test(c));
 
 describe('parseIntent', () => {
   test('reads the packages and bumps of the front matter', () => {
@@ -164,6 +205,12 @@ describe('changelog', () => {
   });
 });
 
+test('compareVersions', () => {
+  const sorted = ['0.1.0', '0.1.1', '0.2.0-rc.1', '0.2.0', '0.10.0', '1.0.0'];
+  assert.deepEqual([...sorted].reverse().sort(compareVersions), sorted);
+  assert.equal(compareVersions('1.0.0', '1.0.0'), 0);
+});
+
 describe('changedReleaseFields', () => {
   test('ignores devDependencies, scripts, version and key order', () => {
     const before = { version: '0.1.0', dependencies: { a: '1', b: '2' }, devDependencies: { x: '1' } };
@@ -177,6 +224,11 @@ describe('changedReleaseFields', () => {
     assert.deepEqual(changedReleaseFields(before, after), ['dependencies', 'peerDependencies', 'engines']);
   });
 
+  test('reports bin, imports, sideEffects and publishConfig', () => {
+    const after = { bin: { x: './x.js' }, imports: { '#a': './a.js' }, sideEffects: false, publishConfig: {} };
+    assert.deepEqual(changedReleaseFields({}, after), ['imports', 'bin', 'sideEffects', 'publishConfig']);
+  });
+
   test('reports a field that is added or removed', () => {
     assert.deepEqual(changedReleaseFields({}, { optionalDependencies: { a: '1' } }), ['optionalDependencies']);
     assert.deepEqual(changedReleaseFields({ engines: { node: '>=22' } }, {}), ['engines']);
@@ -186,27 +238,32 @@ describe('changedReleaseFields', () => {
 describe('packagesNeedingIntent', () => {
   const packages = [{ name: PLUGIN, version: '0.1.0', dir: DIR }];
   const same = () => ({ before: { dependencies: { a: '1' } }, after: { dependencies: { a: '1' } } });
+  const reasons = (changed, manifests = same) =>
+    packagesNeedingIntent(packages, changed, manifests).map((p) => p.reasons);
 
-  test('a change in src/ needs an intent', () => {
-    const r = packagesNeedingIntent(packages, [`${DIR}/src/index.ts`], same);
-    assert.deepEqual(
-      r.map((p) => p.reasons),
-      [[`${DIR}/src/`]],
-    );
+  test('a change in src/ or the build configuration needs an intent', () => {
+    assert.deepEqual(reasons([`${DIR}/src/index.ts`, `${DIR}/src/a/b.ts`]), [[`${DIR}/src/`]]);
+    assert.deepEqual(reasons([`${DIR}/rslib.config.ts`]), [[`${DIR}/rslib.config.ts`]]);
+    assert.deepEqual(reasons([`${DIR}/tsconfig.build.json`]), [[`${DIR}/tsconfig.build.json`]]);
   });
 
-  test('tests, docs and other packages do not', () => {
-    const changed = [`${DIR}/tests/a.test.ts`, `${DIR}/README.md`, 'tests/e2e/src/app.ts', 'packages/other/src/x.ts'];
-    assert.deepEqual(packagesNeedingIntent(packages, changed, same), []);
+  test('tests, docs, the dev tsconfig and other packages do not', () => {
+    const changed = [
+      `${DIR}/tests/a.test.ts`,
+      `${DIR}/README.md`,
+      `${DIR}/tsconfig.json`,
+      `${DIR}/rstest.config.ts`,
+      'tests/e2e/src/app.ts',
+      'packages/other/src/x.ts',
+    ];
+    assert.deepEqual(reasons(changed), []);
   });
 
   test('a manifest change counts only in the release fields', () => {
     const dev = () => ({ before: { devDependencies: { a: '1' } }, after: { devDependencies: { a: '2' } } });
-    assert.deepEqual(packagesNeedingIntent(packages, [`${DIR}/package.json`], dev), []);
+    assert.deepEqual(reasons([`${DIR}/package.json`], dev), []);
     const peer = () => ({ before: { peerDependencies: { a: '^1' } }, after: { peerDependencies: { a: '^2' } } });
-    assert.deepEqual(packagesNeedingIntent(packages, [`${DIR}/package.json`], peer)[0].reasons, [
-      `"peerDependencies" in ${DIR}/package.json`,
-    ]);
+    assert.deepEqual(reasons([`${DIR}/package.json`], peer), [[`"peerDependencies" in ${DIR}/package.json`]]);
   });
 });
 
@@ -228,24 +285,20 @@ describe('releasePullRequest', () => {
 });
 
 describe('status', () => {
+  const nothing = { bootstrap: false, publish: false, tag: false, prepare: false, stale: false };
+
   test('before the first release: a notice, nothing to do', async () => {
     const ctx = fakeContext({ npm: null, plan: [{ name: PLUGIN, currentVersion: '0.1.0', newVersion: '0.1.0' }] });
-    const out = await status(ctx);
-    assert.deepEqual(out, { bootstrap: true, publish: false, tag: false, prepare: false, stale: false });
-    assert.deepEqual(ctx.outputs, {
-      bootstrap: 'true',
-      publish: 'false',
-      tag: 'false',
-      prepare: 'false',
-      stale: 'false',
-    });
+    assert.deepEqual(await status(ctx), { ...nothing, bootstrap: true });
+    assert.equal(ctx.outputs.bootstrap, 'true');
+    assert.equal(ctx.outputs.publish, 'false');
     assert.match(ctx.messages.notice[0], /not on npm yet/);
     assert.deepEqual(ran(ctx, 'pnpm version'), []);
   });
 
-  test('after the first release by hand: tag it', async () => {
+  test('after the first release by hand: create its release', async () => {
     const ctx = fakeContext({ files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_010 } });
-    assert.deepEqual(await status(ctx), { bootstrap: false, publish: false, tag: true, prepare: false, stale: false });
+    assert.deepEqual(await status(ctx), { ...nothing, tag: true });
   });
 
   test('pending intents: prepare', async () => {
@@ -254,7 +307,7 @@ describe('status', () => {
       files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_010 },
       plan: [{ name: PLUGIN, currentVersion: '0.1.0', newVersion: '0.2.0' }],
     });
-    assert.deepEqual(await status(ctx), { bootstrap: false, publish: false, tag: false, prepare: true, stale: false });
+    assert.deepEqual(await status(ctx), { ...nothing, prepare: true });
     assert.deepEqual(ran(ctx, 'pnpm version'), ['pnpm version -r --json --dry-run']);
   });
 
@@ -264,51 +317,156 @@ describe('status', () => {
       releases: ['v0.1.0'],
       files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_020 },
     });
-    assert.deepEqual(await status(ctx), { bootstrap: false, publish: true, tag: false, prepare: false, stale: false });
+    assert.deepEqual(await status(ctx), { ...nothing, publish: true });
   });
 
   test('no pending intents but an open release pull request: stale', async () => {
     const ctx = fakeContext({ releases: ['v0.1.0'], openPrs: [7], files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_010 } });
-    assert.deepEqual(await status(ctx), { bootstrap: false, publish: false, tag: false, prepare: false, stale: true });
+    assert.deepEqual(await status(ctx), { ...nothing, stale: true });
+    assert.deepEqual(ran(ctx, 'gh pr list'), [
+      'gh pr list --head release --base main --state open --json number,isCrossRepository',
+    ]);
+  });
+
+  test('a fork pull request from a `release` branch is not the release pull request', async () => {
+    const ctx = fakeContext({
+      releases: ['v0.1.0'],
+      openPrs: [{ number: 9, isCrossRepository: true }],
+      files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_010 },
+    });
+    assert.deepEqual(await status(ctx), nothing);
   });
 
   test('everything released: nothing to do', async () => {
     const ctx = fakeContext({ releases: ['v0.1.0'], files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_010 } });
-    assert.deepEqual(await status(ctx), { bootstrap: false, publish: false, tag: false, prepare: false, stale: false });
+    assert.deepEqual(await status(ctx), nothing);
+  });
+});
+
+describe('introducedAt', () => {
+  test('the first-parent commit where the version changed to it, also after later commits', () => {
+    const h = history(['later', '0.2.0'], ['merge', '0.2.0'], ['older', '0.1.0'], ['first', '0.0.0']);
+    assert.equal(introducedAt(fakeContext({ version: '0.2.0', ...h }), DIR, '0.2.0'), 'merge');
+    assert.equal(introducedAt(fakeContext({ version: '0.2.0', ...h }), DIR, '0.1.0'), 'older');
+  });
+
+  test('null when no commit has the version', () => {
+    const h = history(['c1', '0.2.0']);
+    assert.equal(introducedAt(fakeContext({ version: '0.2.0', ...h }), DIR, '0.1.0'), null);
+  });
+});
+
+describe('pack', () => {
+  const merged = history(['merge', '0.2.0'], ['older', '0.1.0']);
+
+  test('before the first release: packs nothing, with a notice', async () => {
+    const ctx = fakeContext({ npm: null });
+    assert.deepEqual(await pack(ctx, { out: '/out' }), []);
+    assert.deepEqual(ran(ctx, 'pnpm --filter'), []);
+    assert.equal(ctx.written['/out/packed.json'], '[]\n');
+  });
+
+  test('on the commit that introduced the version: packs it', async () => {
+    const ctx = fakeContext({ version: '0.2.0', head: 'merge', ...merged });
+    await pack(ctx, { out: '/out' });
+    assert.deepEqual(ran(ctx, 'pnpm --filter'), [`pnpm --filter ${PLUGIN} pack --pack-destination /out/0`]);
+    assert.deepEqual(JSON.parse(ctx.written['/out/packed.json']), [
+      { name: PLUGIN, version: '0.2.0', file: `0/${PLUGIN}-0.2.0.tgz` },
+    ]);
+  });
+
+  test('a retry from a later commit refuses: it would publish that code as 0.2.0', async () => {
+    const h = history(['later', '0.2.0'], ['merge', '0.2.0'], ['older', '0.1.0']);
+    const ctx = fakeContext({ version: '0.2.0', head: 'later', ...h });
+    await assert.rejects(pack(ctx, { out: '/out' }), /0\.2\.0 was introduced by merge, not by later/);
+    assert.deepEqual(ran(ctx, 'pnpm --filter'), []);
+    assert.equal(ctx.written['/out/packed.json'], undefined);
+  });
+
+  test('every version on npm: packs nothing', async () => {
+    const ctx = fakeContext({ version: '0.2.0', npm: ['0.1.0', '0.2.0'], ...merged });
+    assert.deepEqual(await pack(ctx, { out: '/out' }), []);
   });
 });
 
 describe('publish', () => {
-  test('before the first release: skips with a notice', async () => {
-    const ctx = fakeContext({ npm: null });
-    await publish(ctx);
-    assert.deepEqual(ran(ctx, 'pnpm publish'), []);
-    assert.match(ctx.messages.notice[0], /not on npm yet/);
-  });
+  const packed = JSON.stringify([{ name: PLUGIN, version: '0.2.0', file: `0/${PLUGIN}-0.2.0.tgz` }]);
 
-  test('publishes the versions not on npm', async () => {
-    const ctx = fakeContext({ version: '0.2.0' });
-    await publish(ctx);
+  test('publishes the tarballs without scripts, with provenance', async () => {
+    const ctx = fakeContext({ version: '0.2.0', files: { '/out/packed.json': packed } });
+    await publish(ctx, { dir: '/out' });
     assert.deepEqual(ran(ctx, 'pnpm publish'), [
-      'pnpm publish -r --no-git-checks --report-summary --publish-wait-timeout 300000',
+      `pnpm publish /out/0/${PLUGIN}-0.2.0.tgz --ignore-scripts --no-git-checks --provenance --access public`,
     ]);
   });
 
-  test('does nothing when every version is on npm', async () => {
-    const ctx = fakeContext({ version: '0.2.0', npm: ['0.1.0', '0.2.0'] });
-    await publish(ctx);
+  test('a re-run skips what is on npm already', async () => {
+    const ctx = fakeContext({ version: '0.2.0', npm: ['0.1.0', '0.2.0'], files: { '/out/packed.json': packed } });
+    await publish(ctx, { dir: '/out' });
+    assert.deepEqual(ran(ctx, 'pnpm publish'), []);
+  });
+
+  test('refuses a package that is not on npm', async () => {
+    const ctx = fakeContext({ npm: null, files: { '/out/packed.json': packed } });
+    await assert.rejects(publish(ctx, { dir: '/out' }), /published by hand/);
+    assert.deepEqual(ran(ctx, 'pnpm publish'), []);
+  });
+
+  test('nothing packed: nothing published', async () => {
+    const ctx = fakeContext({ files: { '/out/packed.json': '[]' } });
+    await publish(ctx, { dir: '/out' });
     assert.deepEqual(ran(ctx, 'pnpm publish'), []);
   });
 });
 
 describe('tag', () => {
-  test('creates the tag and release of a published version at HEAD, notes from the changelog', async () => {
-    const ctx = fakeContext({ files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_010 } });
+  const create = (ctx) => ran(ctx, 'gh release create');
+
+  test('the first release: its release on the tag pushed by hand', async () => {
+    const ctx = fakeContext({ tags: ['v0.1.0'], files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_010 } });
     await tag(ctx);
-    assert.deepEqual(ran(ctx, 'gh release create'), [
-      'gh release create v0.1.0 --title v0.1.0 --notes-file /tmp/v0.1.0.md --target headsha',
-    ]);
+    assert.deepEqual(create(ctx), ['gh release create v0.1.0 --title v0.1.0 --notes-file /tmp/v0.1.0.md --verify-tag']);
     assert.equal(ctx.temp['v0.1.0.md'], 'First release.\n\n- One.');
+  });
+
+  test('the first release without its tag: a warning, nothing created', async () => {
+    const ctx = fakeContext({
+      files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_010 },
+      ...history(['c1', '0.1.0'], ['c0', '0.0.0']),
+    });
+    await tag(ctx);
+    assert.deepEqual(create(ctx), []);
+    assert.match(ctx.messages.warn[0], /0\.1\.0: the first release; push the tag v0\.1\.0/);
+  });
+
+  test('a later version: on the commit that introduced it, also when re-run after more commits', async () => {
+    const ctx = fakeContext({
+      version: '0.2.0',
+      head: 'later',
+      npm: ['0.1.0', '0.2.0'],
+      releases: ['v0.1.0'],
+      files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_020 },
+      ...history(['later', '0.2.0'], ['merge', '0.2.0'], ['older', '0.1.0']),
+    });
+    await tag(ctx);
+    assert.deepEqual(create(ctx), [
+      'gh release create v0.2.0 --title v0.2.0 --notes-file /tmp/v0.2.0.md --target merge',
+    ]);
+  });
+
+  test('several missing releases: oldest first', async () => {
+    const ctx = fakeContext({
+      version: '0.2.0',
+      npm: ['0.1.0', '0.2.0'],
+      tags: ['v0.1.0'],
+      files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_020 },
+      ...history(['merge', '0.2.0'], ['older', '0.1.0']),
+    });
+    await tag(ctx);
+    assert.deepEqual(
+      create(ctx).map((c) => c.split(' ')[3]),
+      ['v0.1.0', 'v0.2.0'],
+    );
   });
 
   test('only versions on npm, and not again once released', async () => {
@@ -318,7 +476,7 @@ describe('tag', () => {
       files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_020 },
     });
     await tag(ctx);
-    assert.deepEqual(ran(ctx, 'gh release create'), []);
+    assert.deepEqual(create(ctx), []);
     const after = fakeContext({
       version: '0.2.0',
       npm: ['0.1.0', '0.2.0'],
@@ -326,96 +484,78 @@ describe('tag', () => {
       files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_020 },
     });
     await tag(after);
-    assert.deepEqual(ran(after, 'gh release create'), []);
+    assert.deepEqual(create(after), []);
   });
 
-  test('a tag without a release: the release uses the tag', async () => {
-    const ctx = fakeContext({ tags: ['v0.1.0'], files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_010 } });
-    await tag(ctx);
-    assert.deepEqual(ran(ctx, 'gh release create'), [
-      'gh release create v0.1.0 --title v0.1.0 --notes-file /tmp/v0.1.0.md --verify-tag',
-    ]);
-  });
-
-  test('several missing releases: oldest first', async () => {
-    const ctx = fakeContext({
-      version: '0.2.0',
-      npm: ['0.1.0', '0.2.0'],
-      files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_020 },
-      log: ['c2'],
-      show: { [`c2:${DIR}/package.json`]: manifest('0.2.0'), [`c2^:${DIR}/package.json`]: manifest('0.1.0') },
-    });
-    await tag(ctx);
-    assert.deepEqual(
-      ran(ctx, 'gh release create').map((c) => c.split(' ')[3]),
-      ['v0.1.0', 'v0.2.0'],
-    );
-  });
-
-  test('an older version goes on the last commit that had it', async () => {
+  test('warns when no commit introduced the version', async () => {
     const ctx = fakeContext({
       version: '0.3.0',
       npm: ['0.1.0', '0.2.0', '0.3.0'],
       releases: ['v0.1.0', 'v0.3.0'],
       files: { [`${DIR}/CHANGELOG.md`]: `## 0.3.0\n\nC\n\n${CHANGELOG_020}` },
-      log: ['c3', 'c2', 'c1'],
-      show: {
-        [`c3:${DIR}/package.json`]: manifest('0.3.0'),
-        [`c3^:${DIR}/package.json`]: manifest('0.2.0'),
-        [`c2:${DIR}/package.json`]: manifest('0.2.0'),
-        [`c2^:${DIR}/package.json`]: manifest('0.1.0'),
-      },
+      ...history(['c3', '0.3.0'], ['c1', '0.1.0']),
     });
     await tag(ctx);
-    assert.deepEqual(ran(ctx, 'gh release create'), [
-      'gh release create v0.2.0 --title v0.2.0 --notes-file /tmp/v0.2.0.md --target sha-of-c3^',
-    ]);
-  });
-
-  test('warns when no commit has the version', async () => {
-    const ctx = fakeContext({
-      version: '0.2.0',
-      npm: ['0.1.0', '0.2.0'],
-      releases: ['v0.2.0'],
-      files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_020 },
-    });
-    await tag(ctx);
-    assert.deepEqual(ran(ctx, 'gh release create'), []);
-    assert.match(ctx.messages.warn[0], /0\.1\.0: no commit/);
+    assert.deepEqual(create(ctx), []);
+    assert.match(ctx.messages.warn[0], /0\.2\.0: no commit introduced this version/);
   });
 
   test('prereleases are marked', async () => {
     const ctx = fakeContext({
       version: '1.0.0-rc.1',
-      npm: ['1.0.0-rc.1'],
-      files: { [`${DIR}/CHANGELOG.md`]: '## 1.0.0-rc.1\n\nRC\n' },
+      npm: ['0.1.0', '1.0.0-rc.1'],
+      releases: ['v0.1.0'],
+      files: { [`${DIR}/CHANGELOG.md`]: `## 1.0.0-rc.1\n\nRC\n\n${CHANGELOG_010}` },
+      ...history(['rc', '1.0.0-rc.1'], ['older', '0.1.0']),
     });
     await tag(ctx);
-    assert.match(ran(ctx, 'gh release create')[0], /^gh release create v1\.0\.0-rc\.1 .* --prerelease$/);
+    assert.match(create(ctx)[0], /^gh release create v1\.0\.0-rc\.1 .* --target rc --prerelease$/);
   });
-});
 
-describe('versionCommit', () => {
-  test('null when the version never was in the manifest', () => {
-    const ctx = fakeContext({ version: '0.2.0', log: ['c1'], show: { [`c1:${DIR}/package.json`]: manifest('0.2.0') } });
-    assert.equal(versionCommit(ctx, DIR, '0.1.0'), null);
+  test('--wait: waits until npm lists the version just published', async () => {
+    const ctx = fakeContext({
+      version: '0.2.0',
+      npm: (n) => (n < 2 ? ['0.1.0'] : ['0.1.0', '0.2.0']),
+      releases: ['v0.1.0'],
+      files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_020 },
+      ...history(['merge', '0.2.0'], ['older', '0.1.0']),
+    });
+    await tag(ctx, { wait: true });
+    assert.equal(ctx.sleeps.length, 2);
+    assert.deepEqual(create(ctx), [
+      'gh release create v0.2.0 --title v0.2.0 --notes-file /tmp/v0.2.0.md --target merge',
+    ]);
+  });
+
+  test('--wait: gives up with a warning, and the job stays green', async () => {
+    const ctx = fakeContext({
+      version: '0.2.0',
+      releases: ['v0.1.0'],
+      files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_020 },
+    });
+    await tag(ctx, { wait: true });
+    assert.equal(ctx.sleeps.length, 40);
+    assert.match(ctx.messages.warn[0], /Not on npm after 10 minutes: rsbuild-plugin-vanilla-extract@0\.2\.0/);
+    assert.deepEqual(create(ctx), []);
   });
 });
 
 describe('prepare', () => {
   const bumped = { name: PLUGIN, currentVersion: '0.1.0', newVersion: '0.2.0' };
+  const changelog = { [`${DIR}/CHANGELOG.md`]: CHANGELOG_020 };
+  const list = 'gh pr list --head release --base main --state open --json number,isCrossRepository';
 
   test('before the first release: skips with a notice', async () => {
     const ctx = fakeContext({ npm: null, plan: [{ ...bumped, newVersion: '0.1.0' }] });
     await prepare(ctx);
     assert.deepEqual(ran(ctx, 'pnpm version'), []);
-    assert.deepEqual(ran(ctx, 'git push'), []);
+    assert.deepEqual(changes(ctx), []);
   });
 
   test('opens the release pull request and starts CI on it', async () => {
-    const ctx = fakeContext({ plan: [bumped], files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_020 } });
+    const ctx = fakeContext({ plan: [bumped], files: changelog });
     await prepare(ctx);
-    const steps = ctx.calls.filter((c) => !/^(git rev-parse|pnpm ls)/.test(c));
+    const steps = ctx.calls.filter((c) => !/^(git rev-parse --show-toplevel|pnpm ls)/.test(c));
     assert.deepEqual(steps, [
       'pnpm version -r --json --dry-run',
       'git switch -C release',
@@ -423,8 +563,10 @@ describe('prepare', () => {
       'pnpm run fmt',
       'git add -A',
       'git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m chore: release v0.2.0',
-      'git push --force origin HEAD:refs/heads/release',
-      'gh pr list --head release --base main --state open --json number',
+      'git ls-remote origin refs/heads/release',
+      list,
+      // An empty lease: the branch must not exist yet.
+      'git push --force-with-lease=refs/heads/release: origin HEAD:refs/heads/release',
       'gh pr create --base main --head release --title chore: release v0.2.0 --body-file /tmp/release-pr.md',
       'gh workflow run ci.yml --ref release',
     ]);
@@ -434,32 +576,62 @@ describe('prepare', () => {
     );
   });
 
-  test('updates the open release pull request', async () => {
-    const ctx = fakeContext({ plan: [bumped], openPrs: [7], files: { [`${DIR}/CHANGELOG.md`]: CHANGELOG_020 } });
+  test('updates the open release pull request over the branch it saw', async () => {
+    const ctx = fakeContext({ plan: [bumped], openPrs: [7], remote: 'old', files: changelog });
     await prepare(ctx);
-    assert.deepEqual(ran(ctx, 'gh pr '), [
-      'gh pr list --head release --base main --state open --json number',
+    assert.deepEqual(changes(ctx), [
+      'git switch -C release',
+      'git fetch --depth=1 origin old',
+      'git push --force-with-lease=refs/heads/release:old origin HEAD:refs/heads/release',
       'gh pr edit 7 --title chore: release v0.2.0 --body-file /tmp/release-pr.md',
+      'gh workflow run ci.yml --ref release',
     ]);
+  });
+
+  test('the same content as the pushed branch: no push, no CI run', async () => {
+    const ctx = fakeContext({
+      plan: [bumped],
+      openPrs: [7],
+      remote: 'old',
+      trees: { old: 't', HEAD: 't' },
+      files: changelog,
+    });
+    await prepare(ctx);
+    assert.deepEqual(ran(ctx, 'git push'), []);
+    assert.deepEqual(ran(ctx, 'gh pr edit'), []);
+    assert.deepEqual(ran(ctx, 'gh workflow'), []);
+    assert.match(ctx.messages.log.at(-1), /#7 is up to date/);
+  });
+
+  test('the same content but no pull request: opens it without pushing', async () => {
+    const ctx = fakeContext({ plan: [bumped], remote: 'old', trees: { old: 't', HEAD: 't' }, files: changelog });
+    await prepare(ctx);
+    assert.deepEqual(ran(ctx, 'git push'), []);
+    assert.equal(ran(ctx, 'gh pr create').length, 1);
+    assert.equal(ran(ctx, 'gh workflow run').length, 1);
+  });
+
+  test('a fork pull request from a `release` branch is left alone', async () => {
+    const ctx = fakeContext({ plan: [bumped], openPrs: [{ number: 9, isCrossRepository: true }], files: changelog });
+    await prepare(ctx);
+    assert.deepEqual(ran(ctx, 'gh pr edit'), []);
+    assert.equal(ran(ctx, 'gh pr create').length, 1);
   });
 
   test('no pending intents (or only `none` ones): nothing pushed', async () => {
     const ctx = fakeContext({ plan: [] });
     await prepare(ctx);
-    assert.deepEqual(
-      ctx.calls.filter((c) => /^git (push|switch|commit)/.test(c)),
-      [],
-    );
-    assert.deepEqual(ran(ctx, 'gh '), ['gh pr list --head release --base main --state open --json number']);
+    assert.deepEqual(changes(ctx), []);
+    assert.deepEqual(ran(ctx, 'gh '), [list]);
   });
 
   test('no pending intents: closes the stale release pull request and deletes its branch', async () => {
-    const ctx = fakeContext({ plan: [], openPrs: [7] });
+    const ctx = fakeContext({ plan: [], openPrs: [7, { number: 9, isCrossRepository: true }] });
     await prepare(ctx);
     assert.deepEqual(
       ctx.calls.filter((c) => /^(gh|git (push|switch|commit))/.test(c)),
       [
-        'gh pr list --head release --base main --state open --json number',
+        list,
         'gh pr close 7 --comment No pending change intents on main: nothing to release.',
         'git push origin --delete release',
       ],
@@ -476,80 +648,100 @@ describe('prepare', () => {
 
 describe('checkIntents', () => {
   const intent = (key, bump) => `---\n"${key}": ${bump}\n---\n\nSummary.\n`;
-  const check = (options) => {
+  const withIntent = (key, bump) => ({
+    intentFiles: ['.changeset/calm-cats.md'],
+    show: { 'head:.changeset/calm-cats.md': intent(key, bump) },
+  });
+  const check = async (options) => {
     const ctx = fakeContext(options);
-    return { ok: checkIntents(ctx, { base: 'base', head: 'head' }), ctx };
+    return { ok: await checkIntents(ctx, { base: 'base', head: 'head' }), ctx };
   };
 
-  test('needs --base and --head', () => {
-    assert.throws(() => checkIntents(fakeContext(), {}), /--base/);
+  test('needs --base and --head', async () => {
+    await assert.rejects(checkIntents(fakeContext(), {}), /--base/);
   });
 
-  test('a src/ change without an intent fails, naming the package and the fix', () => {
-    const { ok, ctx } = check({ diff: [`${DIR}/src/index.ts`] });
+  test('a src/ change without an intent fails, naming the package and the fix', async () => {
+    const { ok, ctx } = await check({ diff: [`${DIR}/src/index.ts`] });
     assert.equal(ok, false);
     assert.match(ctx.messages.error[0], /rsbuild-plugin-vanilla-extract changed \(packages\/.*\/src\/\)/);
     assert.match(ctx.messages.error[0], /pnpm change --bump none/);
     assert.ok(ctx.calls.includes(`git diff --no-renames --name-only mergebase head --`));
   });
 
-  test('an intent naming the package passes, `none` included', () => {
+  test('a build configuration change without an intent fails', async () => {
+    const { ok, ctx } = await check({ diff: [`${DIR}/rslib.config.ts`] });
+    assert.equal(ok, false);
+    assert.match(ctx.messages.error[0], /rslib\.config\.ts/);
+  });
+
+  test('an intent naming the package passes, `none` included', async () => {
     for (const bump of ['patch', 'none']) {
-      const { ok } = check({
+      const { ok } = await check({
         diff: [`${DIR}/src/index.ts`, '.changeset/calm-cats.md'],
-        intentFiles: ['.changeset/calm-cats.md'],
-        show: { 'head:.changeset/calm-cats.md': intent(PLUGIN, bump) },
+        ...withIntent(PLUGIN, bump),
       });
       assert.equal(ok, true, bump);
     }
   });
 
-  test('an intent by directory passes', () => {
-    const { ok } = check({
-      diff: [`${DIR}/src/index.ts`],
-      intentFiles: ['.changeset/calm-cats.md'],
-      show: { 'head:.changeset/calm-cats.md': intent(`./${DIR}`, 'minor') },
-    });
+  test('an intent by directory passes', async () => {
+    const { ok } = await check({ diff: [`${DIR}/src/index.ts`], ...withIntent(`./${DIR}`, 'minor') });
     assert.equal(ok, true);
   });
 
-  test('an intent for another package does not count', () => {
-    const { ok } = check({
-      diff: [`${DIR}/src/index.ts`],
-      intentFiles: ['.changeset/calm-cats.md'],
-      show: { 'head:.changeset/calm-cats.md': intent('other', 'minor') },
-    });
+  test('an intent for another package does not count', async () => {
+    const { ok } = await check({ diff: [`${DIR}/src/index.ts`], ...withIntent('other', 'minor') });
     assert.equal(ok, false);
   });
 
-  test('a dependency change needs an intent, a devDependency change (Dependabot) does not', () => {
+  test('before the first release, only `none` intents', async () => {
+    const none = await check({ npm: null, diff: [`${DIR}/src/index.ts`], ...withIntent(PLUGIN, 'none') });
+    assert.equal(none.ok, true);
+    const patch = await check({ npm: null, diff: [`${DIR}/src/index.ts`], ...withIntent(PLUGIN, 'patch') });
+    assert.equal(patch.ok, false);
+    assert.match(
+      patch.ctx.messages.error[0],
+      /calm-cats\.md: rsbuild-plugin-vanilla-extract is not on npm yet.*`patch`/,
+    );
+    // Also an intent that no change needs.
+    const alone = await check({ npm: null, diff: ['.changeset/calm-cats.md'], ...withIntent(PLUGIN, 'minor') });
+    assert.equal(alone.ok, false);
+  });
+
+  test('a dependency change needs an intent, a devDependency change (Dependabot) does not', async () => {
     const show = (before, after) => ({
       [`mergebase:${DIR}/package.json`]: manifest('0.1.0', before),
       [`head:${DIR}/package.json`]: manifest('0.1.0', after),
     });
-    const dev = check({
+    const dev = await check({
       diff: [`${DIR}/package.json`, 'pnpm-lock.yaml', 'pnpm-workspace.yaml'],
       show: show({ devDependencies: { a: '1.0.0' } }, { devDependencies: { a: '1.1.0' } }),
     });
     assert.equal(dev.ok, true);
-    const prod = check({
+    const prod = await check({
       diff: [`${DIR}/package.json`, 'pnpm-lock.yaml'],
       show: show({ dependencies: { a: '^1.0.0' } }, { dependencies: { a: '^1.1.0' } }),
     });
     assert.equal(prod.ok, false);
     assert.match(prod.ctx.messages.error[0], /"dependencies" in packages\/.*\/package\.json/);
+    const publishConfig = await check({
+      diff: [`${DIR}/package.json`],
+      show: show({}, { publishConfig: { tag: 'next' } }),
+    });
+    assert.equal(publishConfig.ok, false);
   });
 
-  test('the release pull request (version, changelog, consumed intents) passes', () => {
-    const { ok } = check({
+  test('the release pull request (version, changelog, consumed intents) passes', async () => {
+    const { ok } = await check({
       diff: [`${DIR}/package.json`, `${DIR}/CHANGELOG.md`, '.changeset/calm-cats.md', '.changeset/ledger.yaml'],
       show: { [`mergebase:${DIR}/package.json`]: manifest('0.1.0'), [`head:${DIR}/package.json`]: manifest('0.2.0') },
     });
     assert.equal(ok, true);
   });
 
-  test('a new public package needs an intent', () => {
-    const { ok } = check({
+  test('a new public package needs an intent', async () => {
+    const { ok } = await check({
       diff: [`${DIR}/package.json`],
       show: { [`head:${DIR}/package.json`]: manifest('0.1.0', { dependencies: { a: '1.0.0' } }) },
     });

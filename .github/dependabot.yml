@@ -4,6 +4,10 @@ updates:
     directory: '/'
     schedule:
       interval: 'monthly'
+    # A release has to be older than `minimumReleaseAge` (pnpm-workspace.yaml, one day)
+    # before pnpm installs it; the margin covers Dependabot counting in days.
+    cooldown:
+      default-days: 2
     commit-message:
       prefix: 'chore(deps)'
     labels:
@@ -24,6 +28,8 @@ updates:
     directory: '/'
     schedule:
       interval: 'monthly'
+    cooldown:
+      default-days: 2
     commit-message:
       prefix: 'chore(ci)'
     labels:

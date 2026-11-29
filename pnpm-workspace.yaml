@@ -5,10 +5,9 @@ saveExact: true
 
 # Release management (CONTRIBUTING.md): `pnpm change` records intents in .changeset/,
 # `pnpm version -r` applies them. The changelogs are committed (CHANGELOG.md of each
-# package; the GitHub Releases take their notes from it). The private packages are
-# never released.
+# package; the GitHub Releases take their notes from it). The private packages have no
+# version, so pnpm does not release them.
 versioning:
-  includePrivatePackages: false
   changelog:
     storage: repository
 

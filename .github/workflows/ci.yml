@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # A pull request that changes a public package (its `src/`, dependencies, peer
+  # A pull request that changes a public package (its build inputs, dependencies, peer
   # dependencies, engines or entry points) adds a change intent (`pnpm change`, see
   # CONTRIBUTING.md); the release pull request and Dependabot's devDependency updates
   # change none of these. On the other events the job is skipped, which counts as passed
@@ -57,8 +57,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # engines (plugin): >=22.22.0. Every Node release line that is not end-of-life.
-        node-version: [22, 24, 26]
+        # engines (plugin): >=22.22.0. Every Node release line that is not end-of-life, the
+        # oldest at the floor of `engines` (exact), the others at their latest release.
+        node-version: ['22.22.0', 24, 26]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
