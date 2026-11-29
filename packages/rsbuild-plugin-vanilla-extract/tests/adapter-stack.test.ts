@@ -19,6 +19,10 @@ type AdapterModule = {
   registerClassName: (c: string, fileScope?: unknown) => void;
 };
 
+/** The file scope module the plugin uses for `dir`. */
+const fileScopeOf = (dir: string) =>
+  createRequire(path.join(dir, 'package.json'))('@vanilla-extract/css/fileScope') as { hasFileScope: () => boolean };
+
 /** The adapter module the plugin uses for `dir` (resolved from the project root, as the plugin does). */
 const adapterOf = (dir: string) =>
   createRequire(path.join(dir, 'package.json'))('@vanilla-extract/css/adapter') as AdapterModule;
@@ -72,12 +76,80 @@ describe('adapter stack after a failed evaluation (PR review 2.1)', () => {
         'src/a.css.ts': `${STYLE}import { b } from './b.css';\nexport const a = style([b]);\n`,
       },
     ],
-  ])('%s: the collector is removed', async (_, files) => {
+  ])('%s: the collector and the file scope are removed', async (_, files) => {
     const dir = makeFixture('adapter-throw', { ...files, ...INDEX }, veLinks());
     const seen = await withSentinel(dir, async () => {
       await expect(build(dir, { mode: 'production' })).rejects.toThrow();
     });
     expect(seen).toEqual(['probe']);
+    // Fix review 5: the file scope set for the style file is ended too.
+    expect(fileScopeOf(dir).hasFileScope()).toBe(false);
+  });
+
+  // Fix review 5. A plain module calling style() at its top level runs before the style file
+  // that imports it sets its file scope: vanilla-extract rejects it. A file scope left over
+  // from a failed evaluation would accept it, with its CSS under that scope.
+  test('watch: after a style file threw, style() outside a file scope is still rejected', async () => {
+    const pluginVanillaExtract = await loadPlugin();
+    const dir = makeFixture(
+      'file-scope-watch',
+      {
+        'src/a.css.ts': `${STYLE}export const a = style({ color: 'crimson' });\nthrow new Error('ve-boom');\n`,
+        'src/helper.ts': `import { style } from '@vanilla-extract/css';\nexport const fromHelper = style({ color: 'olive' });\n`,
+        ...INDEX,
+      },
+      veLinks(),
+    );
+    const logs: string[] = [];
+    const results: boolean[] = [];
+    let wake = () => {};
+    const done: RsbuildPlugin = {
+      name: 'done',
+      setup(api) {
+        api.onAfterCreateCompiler(({ compiler }) => {
+          (compiler as Rspack.Compiler).hooks.done.tap('done', (stats) => {
+            results.push(stats.hasErrors());
+            for (const e of stats.toJson({ errors: true }).errors ?? []) logs.push(e.message);
+            wake();
+          });
+        });
+      },
+    };
+    const rsbuild = await createRsbuild({
+      cwd: dir,
+      config: {
+        mode: 'development',
+        logLevel: 'silent',
+        output: { minify: false },
+        plugins: [pluginVanillaExtract(), done],
+      },
+    });
+    const next = (n: number) =>
+      new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`no build ${n} (${JSON.stringify(results)})`)), 30_000);
+        wake = () => {
+          if (results.length >= n) {
+            clearTimeout(timer);
+            resolve();
+          }
+        };
+        wake();
+      });
+    const watching = await rsbuild.build({ watch: true });
+    try {
+      await next(1);
+      expect(results[0]).toBe(true);
+      fs.writeFileSync(
+        path.join(dir, 'src/a.css.ts'),
+        `${STYLE}import { fromHelper } from './helper';\nexport const a = style([fromHelper, { color: 'teal' }]);\n`,
+      );
+      await next(2);
+      expect(results[1]).toBe(true);
+      expect(logs.join('\n')).toMatch(/Styles were unable to be assigned to a file/);
+    } finally {
+      await watching.close();
+    }
+    expect(fileScopeOf(dir).hasFileScope()).toBe(false);
   });
 
   test('a syntax error (the setup never ran): nothing else is removed', async () => {

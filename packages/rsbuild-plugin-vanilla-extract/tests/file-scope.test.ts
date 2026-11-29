@@ -12,6 +12,7 @@ import {
   detectSyntax,
   exportLocalNames,
   hasDefaultExport,
+  isCompiledStyleModule,
   stripCommentsAndStrings,
 } from '../src/file-scope';
 
@@ -283,11 +284,52 @@ describe('lexing: template expressions, regex or division, line continuations', 
     ['a line continuation in a template', 'const s = `a\\\r\nb`;\r\nexport const a = 1;'],
     ['an escaped quote', "const s = 'it\\'s';\nexport const a = 1;"],
     ['an escaped backtick and ${ in a template', 'const s = `\\` \\${ x`;\nexport const a = 1;'],
+    // Fix review 4.
+    ['division after a TypeScript non-null `!`', 'const y = sizes[0]! / 2; const s = "/"; export const a = 1;'],
+    ['division after a property named like a keyword', 'const y = a.of / 2; const s = "/"; export const a = 1;'],
+    [
+      'a regex after for await (...)',
+      'async function f() { for await (const x of y) /"/.test(x); } export const a = 1;',
+    ],
   ])('%s', (_, source) => {
     expect(detectSyntax(source).hasESM).toBe(true);
     expect(declaredExportNames(source).length).toBe(1);
   });
   /* biome-ignore-end lint/suspicious/noTemplateCurlyInString: JS source text under test. */
+
+  test('a non-null `!` before a division in a template expression (fix review 4)', () => {
+    const source = [
+      "import { style } from '@vanilla-extract/css';",
+      'const sizes = [1, 2];',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
+      'export const box = style({ aspectRatio: `${sizes[0]! / 2} / ${sizes[1]}` });',
+      'export const other = style({});',
+      'const local = style({});',
+      'export { local as named, local as default };',
+    ].join('\n');
+    expect(detectSyntax(source)).toEqual({ hasESM: true, isMixed: false });
+    expect(declaredExportNames(source)).toEqual(['box', 'other']);
+    expect(exportLocalNames(source)).toEqual({ named: 'local', default: 'local' });
+    expect(hasDefaultExport(source)).toBe(true);
+    // `!=` and `!==` stay operators.
+    expect(declaredExportNames('const t = a !== /"/.source; const u = b != /"/;\nexport const x = 1;')).toEqual(['x']);
+  });
+
+  test('minified: `}export` and `)export` are ESM', () => {
+    expect(detectSyntax('const a=1;function f(){}export const b=2;').hasESM).toBe(true);
+    expect(detectSyntax('f(1)\nexport{a}').hasESM).toBe(true);
+    expect(declaredExportNames('function f(){}export const b=2;')).toEqual(['b']);
+  });
+
+  test('linear: 20k lines in well under a second', () => {
+    const source = Array.from(
+      { length: 20_000 },
+      (_, i) => `export const s${i} = style({ a: [${i}, "x"], b: \`\${i}\` }),\n  t${i} = 1;`,
+    ).join('\n');
+    const t = performance.now();
+    expect(declaredExportNames(source)).toHaveLength(40_000);
+    expect(performance.now() - t).toBeLessThan(1000);
+  });
 
   test('code inside template expressions is code: require() there makes an ES module mixed', () => {
     // biome-ignore lint/suspicious/noTemplateCurlyInString: JS source text under test.
@@ -368,6 +410,13 @@ describe('declaredExportNames', () => {
     expect(declaredExportNames('export const a = 1,\n  b = 2;')).toEqual(['a', 'b']);
   });
 
+  test('type arguments of a call are not declarators (fix review 4)', () => {
+    expect(declaredExportNames('export const B = forwardRef<A, Props>((p, r) => null), C = 1;')).toEqual(['B', 'C']);
+    expect(declaredExportNames('export const m = new Map<string, Array<number>>(), n = 2;')).toEqual(['m', 'n']);
+    // Comparisons are not type arguments.
+    expect(declaredExportNames('export const lt = a < b, gt = c > d;')).toEqual(['lt', 'gt']);
+  });
+
   test('comments and strings do not count; async functions do', () => {
     const source = [
       '// export const commented = 1;',
@@ -414,5 +463,48 @@ describe('exportLocalNames', () => {
       'export { own };',
     ].join('\n');
     expect(exportLocalNames(source)).toEqual({});
+  });
+});
+
+// Compiled output of another integration, left to the JS / CSS pipeline, and source files
+// that only look like it (fix review 2, 7).
+describe('isCompiledStyleModule', () => {
+  test.each([
+    ['rollup-plugin, `[name][extname]`', "import './button.css.js.vanilla.css';\nvar a = 'x';\nexport { a };", true],
+    [
+      'rollup-plugin, Rollup’s default `assets/[name]-[hash][extname]`',
+      "import './assets/plain.css.js.vanilla-CSk0hLXL.css';\nvar a = 'x';\nexport { a };",
+      true,
+    ],
+    ['`[name].[hash][extname]`', "import '../assets/plain.css.js.vanilla.CSk0hL_X.css';\nexport var a = 'x';", true],
+    [
+      'a recipe runtime',
+      "import { createRuntimeFn as _7a468 } from '@vanilla-extract/recipes/createRuntimeFn';\nexport var b = _7a468({});",
+      true,
+    ],
+    ['a source file', "import { style } from '@vanilla-extract/css';\nexport const a = style({});", false],
+    [
+      'pre-compiled with a file scope',
+      "import { setFileScope } from '@vanilla-extract/css/fileScope';\nimport './a.vanilla.css';",
+      false,
+    ],
+    [
+      'recipe() with sprinkles utils, no @vanilla-extract/css import',
+      "import { recipe } from '@vanilla-extract/recipes';\nimport { createMapValueFn } from '@vanilla-extract/sprinkles/createUtils';\nexport const b = recipe({});",
+      false,
+    ],
+    [
+      'sprinkles source',
+      "import { defineProperties, createSprinkles } from '@vanilla-extract/sprinkles';\nexport const s = createSprinkles(defineProperties({}));",
+      false,
+    ],
+    [
+      'a style API call through a helper, with a runtime import',
+      "import { style } from '../lib/ve';\nimport { createUtils } from '@vanilla-extract/sprinkles/createUtils';\nexport const a = style({});",
+      false,
+    ],
+    ['a plain module', "export const a = 'x';", false],
+  ])('%s', (_, source, expected) => {
+    expect(isCompiledStyleModule(source)).toBe(expected);
   });
 });

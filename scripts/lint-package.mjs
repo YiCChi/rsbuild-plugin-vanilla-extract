@@ -8,18 +8,35 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, '.pack');
+const WIN = process.platform === 'win32';
 
-/** Runs pnpm: the one running this script (npm_execpath), else the one on PATH. */
-function pnpm(args) {
+/**
+ * How to start pnpm: the one running this script (`npm_execpath`), else the one on PATH.
+ * pnpm 12 is a native executable (`pnpm` on POSIX, `pnpm.exe` on Windows, where
+ * `npm_execpath` may name it without the extension); older ones are a JS file run by Node.
+ * A `pnpm.cmd` shim (or pnpm from PATH on Windows) only runs through cmd.exe.
+ */
+function pnpmCommand() {
   const exec = process.env.npm_execpath;
-  const [command, argv, shell] =
-    exec && /\.[cm]?js$/.test(exec)
-      ? [process.execPath, [exec, ...args], false]
-      : exec && /^pnpm(?:\.exe)?$/i.test(path.basename(exec))
-        ? [exec, args, false]
-        : // pnpm is pnpm.cmd on Windows, which only a shell runs.
-          ['pnpm', args, process.platform === 'win32'];
-  const r = spawnSync(command, argv, { cwd: ROOT, stdio: 'inherit', shell });
+  if (exec && /\.[cm]?js$/i.test(exec) && fs.existsSync(exec)) return { file: process.execPath, args: [exec] };
+  if (exec && /^pnpm(?:\.exe|\.cmd)?$/i.test(path.basename(exec))) {
+    const native = WIN ? [exec, `${exec}.exe`].find((f) => /\.exe$/i.test(f) && fs.existsSync(f)) : exec;
+    if (native && fs.existsSync(native)) return { file: native, args: [] };
+    if (WIN && fs.existsSync(exec)) return { file: exec, args: [], shell: true };
+  }
+  return { file: 'pnpm', args: [], shell: WIN };
+}
+
+/** One argument for cmd.exe: quoted when it has anything but plain path characters. */
+const quote = (arg) => (/^[\w@.,/:\\=+-]+$/.test(arg) ? arg : `"${arg.replace(/"/g, '""')}"`);
+
+function pnpm(args) {
+  const { file, args: prefix, shell = false } = pnpmCommand();
+  const argv = [...prefix, ...args];
+  // With a shell, Node joins the command and its arguments unquoted: quote them here.
+  const r = shell
+    ? spawnSync([file, ...argv].map(quote).join(' '), { cwd: ROOT, stdio: 'inherit', shell: true })
+    : spawnSync(file, argv, { cwd: ROOT, stdio: 'inherit' });
   if (r.error) throw r.error;
   if (r.status !== 0) process.exit(r.status ?? 1);
 }

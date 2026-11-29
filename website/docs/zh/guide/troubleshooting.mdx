@@ -117,16 +117,20 @@ workspace 根目录（pnpm 的 `publicHoistPattern`）。
 **现象。** 应用依赖一个用 `@vanilla-extract/rollup-plugin`（或其他 vanilla-extract 集成）构建的组件库，
 它发布的是编译好的模块，例如 `dist/button.css.js`。这些文件名符合每个 vanilla-extract 集成的样式文件规则。
 
-**插件的处理。** 如果一个样式文件 import 了 `.vanilla.css` 文件或编译产物使用的运行时
-（`@vanilla-extract/recipes/createRuntimeFn`、
-`@vanilla-extract/sprinkles/createRuntimeSprinkles`），并且既不导入 `@vanilla-extract/css` 也不导入
-`@vanilla-extract/css/fileScope`，插件就把它当作编译产物，交给普通的 JS 管线；它 import 的 CSS 文件和其他 CSS
-一样走 Rsbuild 的 CSS 管线。仓库的测试用 Rollup 构建了这样一个组件库，应用的 CSS 里能找到它的每一条规则。
-官方的 Vite 和 webpack 插件会把同样的模块再编译一遍，构建失败。以源码形式发布样式文件的组件库（`.css.ts`，
-或者调用 `setFileScope` 的 JavaScript）仍由插件编译。
+**插件的处理。** 如果一个样式文件 import 了官方插件命名的、它自己 scope 的 CSS 文件（`button.css.js.vanilla.css`，
+或者 Rollup 默认资源文件名下的 `assets/button.css.js.vanilla-<hash>.css`）或编译产物使用的运行时
+（`@vanilla-extract/recipes/createRuntimeFn`、`@vanilla-extract/sprinkles/createRuntimeSprinkles`、
+`@vanilla-extract/sprinkles/createUtils`），并且没有源码文件才会用到的东西（不导入 `@vanilla-extract/css`，
+不使用 `@vanilla-extract/recipes` 或 `@vanilla-extract/sprinkles` 的样式 API，没有 `style()`、`recipe()`
+这样的调用），插件就把它当作编译产物，交给普通的 JS 管线；它 import 的 CSS 文件和其他 CSS 一样走 Rsbuild 的
+CSS 管线。应用里组合了这种模块中某个类的样式文件（`style([button, { padding: 4 }])`）也会 import 这个 CSS
+文件，放在它自己的 CSS 之前（Rslib bundleless 构建除外，那样产物会 import 另一个包里的文件）。仓库的测试用 Rollup
+构建了这样一个组件库，应用的 CSS 里能找到它的每一条规则。官方的 Vite 和 webpack 插件会把同样的模块再编译一遍，构建失败。
+以源码形式发布样式文件的组件库（`.css.ts`，或者调用 `setFileScope` 的 JavaScript）仍由插件编译。
 
-**怎么办。** 构建通过、样式也在时，什么都不用做。如果某个组件库的编译产物没有被识别出来（例如它的模块 import
-的 CSS 文件名不以 `.vanilla.css` 结尾），产物里就会缺少它的 CSS：用 [`exclude`](/guide/options#exclude) 把它排除。
+**怎么办。** 构建通过、样式也在时，什么都不用做。如果某个组件库的编译产物没有被识别出来（例如用
+`assetFileNames: '[hash][extname]'` 构建，它的模块 import 的 CSS 文件名里没有 `.vanilla`），产物里就会缺少它的
+CSS：用 [`exclude`](/guide/options#exclude) 把它排除。
 
 ```ts title="rsbuild.config.ts"
 pluginVanillaExtract({ exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/ });
@@ -134,19 +138,21 @@ pluginVanillaExtract({ exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/ });
 
 ## "pluginVanillaExtract() has no ... option" {#unknown-option}
 
-**报错或警告。** ``[vanilla-extract] pluginVanillaExtract() has no `test` option (an option of the official vanilla-extract plugins): use the `include` / `exclude` options (Rspack rule conditions).``
+**报错或警告。** ``[vanilla-extract] pluginVanillaExtract() has no `test` option (an option of the official vanilla-extract plugins): the plugin compiles the files matching /\.css\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/; the `include` / `exclude` options (Rspack rule conditions) narrow that set, they cannot add other file names.``
 
 **原因。** 配置项里有插件不接受的 key，通常是从 `@vanilla-extract/webpack-plugin` 或
-`@vanilla-extract/vite-plugin` 沿用过来的（JavaScript 配置文件没有类型检查）。会改变构建结果的 key 在加载配置时直接报错：
-`outputCss`、`test` 和 `emitCssInSsr`。官方插件的其他配置项（`esbuildOptions`、`processCss`、`allowRuntime`、
-`runtime`、`unstable_mode`）和未知的 key 会输出警告并被忽略；对未知的 key，警告里会列出插件接受的配置项。
+`@vanilla-extract/vite-plugin` 沿用过来的（JavaScript 配置文件没有类型检查）。会改变构建结果的值在加载配置时直接报错：
+`outputCss: false`、`emitCssInSsr: true`，以及不是官方插件默认值的 `test`。这些 key 取插件本来就会采用的值时
+（`outputCss: true`、`emitCssInSsr: false`、默认的 `test`）、官方插件的其他配置项（`esbuildOptions`、`processCss`、
+`allowRuntime`、`runtime`、`unstable_mode`）以及未知的 key，会输出警告并被忽略；对未知的 key，警告里会列出插件接受的配置项。
+值为 `undefined` 的 key 视为没有设置。
 
 **怎么办。** 删掉这个 key，改用报错信息里给出的设置：
 
 | 配置项 | 改用 |
 | --- | --- |
 | `outputCss`、`emitCssInSsr` | 每个 environment 的 `output.emitCss` |
-| `test` | [`include`](/guide/options#include) / [`exclude`](/guide/options#exclude) |
+| `test` | [`include`](/guide/options#include) / [`exclude`](/guide/options#exclude)，它们只能缩小样式文件的范围，不能加入别的文件名 |
 | `esbuildOptions` | Rsbuild 配置：`source.define`、`resolve.alias`、tsconfig paths |
 | `processCss` | Rsbuild 的 CSS 管线：`tools.postcss`、`tools.lightningcssLoader` |
 | `allowRuntime`、`runtime`、`unstable_mode` | 无 |

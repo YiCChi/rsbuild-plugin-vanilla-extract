@@ -30,7 +30,12 @@ import {
 } from './lib-css';
 import type { LoaderOptions } from './loader';
 import { findPackageName, relativePosix } from './paths';
-import { type EnvironmentStore, environmentStores, resolveVanillaExtract } from './store';
+import {
+  acquireEnvironmentStore,
+  type EnvironmentStore,
+  registerEnvironmentStore,
+  resolveVanillaExtract,
+} from './store';
 import { baseEvalSwcOptions, findSwcOptions, inheritSwcOptions } from './swc-options';
 import type { IdentifierOption } from './types';
 
@@ -70,40 +75,54 @@ export interface PluginVanillaExtractOptions {
 
 const KNOWN_OPTIONS = new Set(['identifiers', 'externals', 'include', 'exclude']);
 
+// The official plugins' default style file filter (@vanilla-extract/integration's
+// `cssFileFilter`), and this plugin's: a `test` with either changes nothing.
+const DEFAULT_TESTS = new Set([
+  String(/\.css\.(js|cjs|mjs|jsx|ts|tsx)(\?used)?$/),
+  String(/\.css\.(js|cjs|mjs|jsx|ts|tsx)$/),
+  String(CSS_TS),
+]);
+
 // Options of the official integrations (webpack, Vite, esbuild, Next.js, Rollup plugins)
-// that this plugin does not take, and where their job is done instead. Those that would
-// change what is built are errors; the others warnings.
-const FOREIGN_OPTIONS: Record<string, { error: boolean; hint: string }> = {
+// that this plugin does not take, and where their job is done instead. Values that ask for
+// another build than this plugin's (`error`) are errors; the others warnings.
+const FOREIGN_OPTIONS: Record<string, { error?: (value: unknown) => boolean; hint: string }> = {
   outputCss: {
-    error: true,
+    // `true` is what this plugin does for web environments.
+    error: (v) => v === false,
     hint: 'CSS output follows Rsbuild: set `output.emitCss` (environments with `output.target: "node"` emit no CSS by default)',
   },
-  emitCssInSsr: { error: true, hint: 'set `output.emitCss` on the server environment' },
-  test: { error: true, hint: 'use the `include` / `exclude` options (Rspack rule conditions)' },
+  // `false` is what this plugin does for server environments.
+  emitCssInSsr: { error: (v) => v === true, hint: 'set `output.emitCss` on the server environment' },
+  test: {
+    error: (v) => !DEFAULT_TESTS.has(String(v)),
+    hint: `the plugin compiles the files matching ${String(CSS_TS)}; the \`include\` / \`exclude\` options (Rspack rule conditions) narrow that set, they cannot add other file names`,
+  },
   esbuildOptions: {
-    error: false,
     hint: 'style files are compiled by Rspack with your Rsbuild config (`source.define`, `resolve.alias`, tsconfig paths)',
   },
   processCss: {
-    error: false,
     hint: 'CSS goes through Rsbuild’s CSS pipeline (`tools.postcss`, `tools.lightningcssLoader`)',
   },
-  allowRuntime: { error: false, hint: 'it has no equivalent here' },
-  runtime: { error: false, hint: 'it has no equivalent here' },
-  unstable_mode: { error: false, hint: 'it has no equivalent here' },
+  allowRuntime: { hint: 'it has no equivalent here' },
+  runtime: { hint: 'it has no equivalent here' },
+  unstable_mode: { hint: 'it has no equivalent here' },
 };
 
-/** Throws for options of other integrations that would change the build; returns warnings for the rest. */
+/**
+ * Throws for options of other integrations whose value would change the build; returns
+ * warnings for the rest. Options set to `undefined` are not set.
+ */
 function checkOptions(options: object): string[] {
   const warnings: string[] = [];
-  for (const key of Object.keys(options)) {
-    if (KNOWN_OPTIONS.has(key)) continue;
+  for (const [key, value] of Object.entries(options)) {
+    if (KNOWN_OPTIONS.has(key) || value === undefined) continue;
     const foreign = FOREIGN_OPTIONS[key];
     const known = [...KNOWN_OPTIONS].map((k) => `\`${k}\``).join(', ');
     const message = foreign
       ? `[vanilla-extract] pluginVanillaExtract() has no \`${key}\` option (an option of the official vanilla-extract plugins): ${foreign.hint}.`
       : `[vanilla-extract] pluginVanillaExtract() has no \`${key}\` option; it takes ${known}. The option is ignored.`;
-    if (foreign?.error) throw new Error(message);
+    if (foreign?.error?.(value)) throw new Error(message);
     warnings.push(foreign ? `${message} The option is ignored.` : message);
   }
   return warnings;
@@ -115,6 +134,29 @@ function checkOptions(options: object): string[] {
  * was spelled. JavaScript's realpath, not the native one: on Windows the native one
  * also expands 8.3 short names, which Rspack's resolver keeps.
  */
+/**
+ * A declaration shim under `dist` (`x_css.d.cts`) whose source declarations Rslib wrote as
+ * `x.css.d.ts` instead of `x.css.d.cts`, if any.
+ */
+function unmatchedDtsShim(dist: string): { shim: string; module: string; written: string; js: string } | undefined {
+  for (const e of fs.readdirSync(dist, { recursive: true, withFileTypes: true })) {
+    const m = /^(.*)_css\.d\.([cm])ts$/.exec(e.name);
+    if (!e.isFile() || !m) continue;
+    const [, stem, kind] = m;
+    const dir = e.parentPath;
+    if (fs.existsSync(path.join(dir, `${stem}.css.d.${kind}ts`))) continue;
+    if (!fs.existsSync(path.join(dir, `${stem}.css.d.ts`))) continue;
+    const rel = (f: string) => relativePosix(dist, path.join(dir, f));
+    return {
+      shim: rel(e.name),
+      module: `./${stem}.css.${kind}js`,
+      written: rel(`${stem}.css.d.ts`),
+      js: rel(`${stem}_css.${kind}js`),
+    };
+  }
+  return undefined;
+}
+
 function realRoot(root: string): string {
   try {
     return fs.realpathSync(root);
@@ -186,7 +228,6 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
         exports: veExports,
       } = resolveVanillaExtract(root, import.meta.url);
       const ownRequests = [...vanillaCssRequests(veExports), ...builtinRequests()];
-      const store = environmentStores();
       const identifiersFor = (isProd: boolean): IdentifierOption => options.identifiers ?? (isProd ? 'short' : 'debug');
       // Store key and store entry of each environment this instance serves.
       const keys = new Map<string, string>();
@@ -195,6 +236,9 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
       const evalSwcOptions = new Map<string, Record<string, unknown>>();
       // Environments that are Rslib bundleless builds.
       const bundlelessEnvs = new Set<string>();
+      // Bundleless environments with declarations, and those already warned about (below).
+      const dtsShimEnvs = new Set<string>();
+      const dtsWarned = new Set<string>();
       // Environments that emit CSS.
       const cssEnvs = new Set<string>();
 
@@ -265,12 +309,12 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
           requireExternal: createRequire(path.join(root, 'package.json')),
           ...(rootDir === undefined ? {} : { lib: { rootDir } }),
         };
-        store[key] = entry;
-        entries.set(environment.name, entry);
+        entries.set(environment.name, registerEnvironmentStore(key, entry));
         config.plugins ??= [];
         config.plugins.push(cssStorePlugin(environment.name), layerGuardPlugin());
         if (bundleless) {
           const dtsShims = api.isPluginExists(RSLIB_DTS_PLUGIN, { environment: environment.name });
+          if (dtsShims) dtsShimEnvs.add(environment.name);
           config.plugins.push(libOutputPlugin({ dtsShims }));
         }
         const evalSwc = baseEvalSwcOptions();
@@ -381,21 +425,41 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
         },
       });
 
+      // Declaration shims `<name>_css.d.cts` / `.d.mts` re-export `./<name>.css.cjs` / `.mjs`,
+      // whose declarations are `<name>.css.d.cts` / `.d.mts` only with Rslib's
+      // `dts.autoExtension`; without it, Rslib writes `<name>.css.d.ts`. Checked once the
+      // declarations are written (rsbuild-plugin-dts waits for them in an earlier
+      // onAfterBuild).
+      api.onAfterBuild({
+        order: 'post',
+        handler: ({ environments }) => {
+          for (const name of dtsShimEnvs) {
+            const dist = environments[name]?.distPath;
+            if (!dist || dtsWarned.has(name) || !fs.existsSync(dist)) continue;
+            const shim = unmatchedDtsShim(dist);
+            if (!shim) continue;
+            dtsWarned.add(name);
+            api.logger.warn(
+              `[vanilla-extract] environment "${name}": ${shim.shim} re-exports the declarations of ${shim.module}, but Rslib wrote ${shim.written} instead (its \`dts.autoExtension\` is off). TypeScript does not find them for ${shim.js}: set \`dts: { autoExtension: true }\` in this lib config.`,
+            );
+          }
+        },
+      });
+
       // Some plugins insert rules from apply() (e.g. ReactRefreshRspackPlugin), after
       // modifyRspackConfig. Fence every foreign rule off from the eval layer and the runtime.
       api.onAfterCreateCompiler(({ compiler }) => {
         const own = ownRules();
         const compilers = 'compilers' in compiler ? compiler.compilers : [compiler];
         for (const c of compilers) {
-          // A closed compiler releases its store entry (dev servers restart with new configs),
-          // unless another build registered the key since.
+          // The compiler holds its store entry until it closes (dev servers restart with new
+          // configs); other instances with the same key may hold it too (store.ts).
           const name = c.options.name;
           const entry = name === undefined ? undefined : entries.get(name);
-          if (name !== undefined && entry) {
-            c.hooks.shutdown.tap(PLUGIN_NAME, () => {
-              const key = keys.get(name);
-              if (key !== undefined && store[key] === entry) delete store[key];
-            });
+          const key = name === undefined ? undefined : keys.get(name);
+          if (entry && key !== undefined) {
+            const release = acquireEnvironmentStore(key, entry);
+            c.hooks.shutdown.tap(PLUGIN_NAME, release);
           }
           c.options.module.rules = c.options.module.rules.map((r) => {
             if (!r || typeof r !== 'object' || own.has(r)) return r;

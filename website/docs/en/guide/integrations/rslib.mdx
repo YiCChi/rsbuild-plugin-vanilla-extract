@@ -116,7 +116,8 @@ For `.cjs` output (or `.mjs` output in a `"type": "commonjs"` package), the shim
 `<name>_css.d.cts` (`.d.mts`) and re-exports `./<name>.css.cjs`, which TypeScript resolves to
 `<name>.css.d.cts` only. Rslib writes `.d.ts` declarations for every format by default, so the
 shim then resolves to nothing; Rslib's own files have the same mismatch (`index.cjs` next to
-`index.d.ts`). Turn on `dts.autoExtension` for that output:
+`index.d.ts`), and the build prints a warning that names `dts.autoExtension`. Turn on
+`dts.autoExtension` for that output:
 
 ```ts title="rslib.config.ts" fixture="rslib-bundleless-dts/rslib.config.ts"
 import { defineConfig } from '@rslib/core';

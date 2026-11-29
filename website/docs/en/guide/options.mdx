@@ -140,11 +140,13 @@ path. A file that matches `exclude` is left alone even when it matches `include`
 
 The plugin already leaves alone the compiled output of the official integrations, such as the
 `dist/button.css.js` of a library built with `@vanilla-extract/rollup-plugin`: a style file
-that imports a `.vanilla.css` file or a runtime of compiled output
+that imports the CSS file of its scope as the official plugins name it (`.vanilla.css`, or
+`.vanilla-<hash>.css` with Rollup's default asset names) or a runtime of compiled output
 (`@vanilla-extract/recipes/createRuntimeFn`, `@vanilla-extract/sprinkles/createRuntimeSprinkles`,
-`@vanilla-extract/sprinkles/createUtils`), and neither `@vanilla-extract/css` nor
-`@vanilla-extract/css/fileScope`. Use `exclude` for compiled output that does not look like
-that, e.g. modules that import their CSS under another name (see
+`@vanilla-extract/sprinkles/createUtils`), and nothing that source files use: no
+`@vanilla-extract/css`, no style API of `@vanilla-extract/recipes` or `@vanilla-extract/sprinkles`,
+no call such as `style()`. Use `exclude` for compiled output that does not look like that, e.g.
+modules that import their CSS under another name (see
 [Troubleshooting](/guide/troubleshooting#compiled-libraries)).
 
 ```ts title="rsbuild.config.ts"

@@ -80,7 +80,8 @@ file scope，并按导出名命名 debug 标识符。如果项目里的 `@rsbuil
   保持原样，用 `url.filter` 处理它们。
 - 把 webpack 插件的 `externals` 移到本插件的 [`externals`](/guide/options#externals) 配置项。
 - 去掉 webpack 插件的其他配置项：`outputCss` 改为在需要的 environment 上设置 `output.emitCss`，`test` 改为
-  [`include`](/guide/options#include) / [`exclude`](/guide/options#exclude)。把这两个传给 `pluginVanillaExtract()` 会报错。
+  [`include`](/guide/options#include) / [`exclude`](/guide/options#exclude)。把 `outputCss: false` 或不是默认值的 `test`
+  传给 `pluginVanillaExtract()` 会报错。
 
 ### 4. 检查开发环境类名 {#dev-names}
 
@@ -100,14 +101,14 @@ file scope，并按导出名命名 debug 标识符。如果项目里的 `@rsbuil
 | webpack 插件 | 本插件 | 原因 |
 | --- | --- | --- |
 | `identifiers` | [`identifiers`](/guide/options#identifiers) | 取值和默认值相同（开发环境 `'debug'`，生产环境 `'short'`）。 |
-| `outputCss` | `output.emitCss`（传入 `outputCss` 会报错） | CSS 按每个 environment 跟随 Rsbuild 的 `output.emitCss`（web 为 `true`，node 和 web-worker 为 `false`）。 |
+| `outputCss` | `output.emitCss`（`outputCss: false` 会报错） | CSS 按每个 environment 跟随 Rsbuild 的 `output.emitCss`（web 为 `true`，node 和 web-worker 为 `false`）。 |
 | `externals` | [`externals`](/guide/options#externals) | 用途相同：样式文件执行时用 Node 的 `require` 加载这些包，而不是打包。接受字符串和 RegExp；从项目根目录解析。 |
-| `test` | [`include`](/guide/options#include) / [`exclude`](/guide/options#exclude)（传入 `test` 会报错） | 样式文件就是匹配 `/\.css\.(ts\|tsx\|js\|jsx\|mjs\|cjs\|mts\|cts)$/` 的文件（webpack 插件的默认值，加上 `.mts` 和 `.cts`）；`include` 和 `exclude` 以作用于路径的 Rspack 规则条件缩小这个范围。 |
+| `test` | [`include`](/guide/options#include) / [`exclude`](/guide/options#exclude)（不是默认值的 `test` 会报错） | 样式文件就是匹配 `/\.css\.(ts\|tsx\|js\|jsx\|mjs\|cjs\|mts\|cts)$/` 的文件（webpack 插件的默认值，加上 `.mts` 和 `.cts`）；`include` 和 `exclude` 以作用于路径的 Rspack 规则条件缩小这个范围，不能加入别的文件名。 |
 | `allowRuntime`（已废弃） | 不支持（输出警告） | 上游已废弃。 |
 
-插件会检查配置项的 key，这对没有类型检查的 JavaScript 配置文件尤其有用：`outputCss`、`test` 和 `emitCssInSsr`
-会直接报错，因为构建不会按它们的要求进行；`esbuildOptions`、`processCss`、`allowRuntime`、`runtime`、`unstable_mode`
-和未知的 key 会输出警告并被忽略。每条信息都会给出应改用的设置（见[常见问题](/guide/troubleshooting#unknown-option)）。
+插件会检查配置项的 key，这对没有类型检查的 JavaScript 配置文件尤其有用：`outputCss: false`、`emitCssInSsr: true`
+和不是默认值的 `test` 会直接报错，因为构建不会按它们的要求进行；这些 key 取插件本来就会采用的值时，以及
+`esbuildOptions`、`processCss`、`allowRuntime`、`runtime`、`unstable_mode` 和未知的 key，会输出警告并被忽略。每条信息都会给出应改用的设置（见[常见问题](/guide/troubleshooting#unknown-option)）。
 
 `@vanilla-extract/vite-plugin` 的配置项（适用于从 Vite 迁移的项目）：
 
@@ -143,7 +144,7 @@ export default defineConfig(({ command }) => ({
 
 样式文件和它导入的模块由插件的求值 layer 编译，而不是由应用的规则编译（见[求值 layer](/guide/how-it-works#fence)）：
 
-- SWC 把 TypeScript 和 JavaScript 编译到 Node 运行，沿用 Rsbuild 配置中 parser、装饰器、class field 和 JSX 运行时的设置
+- SWC 把 TypeScript 和 JavaScript 编译为在 Node 中运行的代码，沿用 Rsbuild 配置中 parser、装饰器、class field 和 JSX 运行时的设置
   （`source.decorators`、`tools.swc`）。SWC 插件（`jsc.experimental.plugins`）、浏览器 target 和 React Refresh 在那里不生效：
   需要 SWC 或 Babel 插件才能编译的 tokens 文件，只能不依赖插件来写；
 - 需要 loader 的文件（SVG 组件、YAML、`?raw` import）在那里是资源文件：一个占位字符串，见[差异](/guide/differences#isolated)；
@@ -180,7 +181,7 @@ webpack 插件，不包括 webpack 5。
 | `plugins` 里的 `vanillaExtractPlugin()` | `plugins` 里的 `pluginVanillaExtract()`，并设置 `output.target: 'web'`（Rslib 默认的 `'node'` 不产出 CSS） |
 | `output.preserveModules: true` | `bundle: false`：`button.css.ts` 产出 `button_css.js` 和 `button_css.css`（Rollup 产出 `button.css.js` 和旁边的一个 `.vanilla.css` 文件） |
 | `extract: { name }`，一个 CSS 文件 | `bundle: true`：所有样式文件的 CSS 都进入 `dist/index.css` |
-| `identifiers` | [`identifiers`](/guide/options#identifiers)；这里两者的默认值都是 `'short'`（Rslib 以生产模式构建） |
+| `identifiers` | [`identifiers`](/guide/options#identifiers)：这里默认是 `'short'`（Rslib 以生产模式构建）；Rollup 插件除非 `NODE_ENV` 是 `production`，否则生成 debug 名 |
 | `esbuildOptions` | 不需要：样式文件按 Rslib 配置编译（`source.define`、`resolve.alias`） |
 | `cwd` | Rslib 的项目根目录 |
 | `unstable_injectFilescopes` | 没有对应项：样式文件在构建时求值 |
@@ -190,7 +191,7 @@ webpack 插件，不包括 webpack 5。
 
 - 按新的文件名更新组件库 `package.json` 里的 `exports` 和 `sideEffects`（见
   [package.json](/guide/integrations/rslib#package-json)）；
-- 跑着 vanilla-extract 集成的使用方，如果用的是本插件，两种产物都能构建（本插件会跳过 Rollup 的产物，见
+- 使用 vanilla-extract 集成的使用方，如果用的是本插件，两种产物都能构建（本插件会跳过 Rollup 的产物，见
   [常见问题](/guide/troubleshooting#compiled-libraries)）；如果用的是官方 Vite 或 webpack 插件，只有 Rslib 的产物能构建；
 - 两个插件都用 `package.json` 的 `name` 和相对根目录的路径生成 file scope，但本仓库没有对比它们的产物：
   请检查使用方依赖的类名。
