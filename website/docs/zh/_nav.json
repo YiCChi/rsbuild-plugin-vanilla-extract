@@ -1,5 +1,0 @@
-[
-  { "text": "指南", "link": "/guide/introduction", "activeMatch": "^/zh/guide/(?!integrations/|migration)" },
-  { "text": "集成", "link": "/guide/integrations/rslib", "activeMatch": "^/zh/guide/integrations/" },
-  { "text": "迁移", "link": "/guide/migration", "activeMatch": "^/zh/guide/migration" }
-]

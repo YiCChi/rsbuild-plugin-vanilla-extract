@@ -92,14 +92,14 @@ jobs:
 
       - run: pnpm lint
 
-      # Builds the plugin first (scripts/ensure-plugin-dist.mjs): the website type-checks
-      # against dist/index.d.ts.
+      # Builds the plugin first (scripts/ensure-plugin-dist.mjs): the test packages
+      # type-check against dist/index.d.ts.
       - run: pnpm typecheck
 
       # The unit tests, tests/conformance, tests/e2e, tests/integrations (Rslib, Rstest,
-      # Rspress, storybook-rsbuild, Modern.js, the docs' snippets and migration example)
-      # against the dist/ built by `pnpm typecheck` (each suite rebuilds it only when
-      # stale), and the docs site's tests (builds the site, checks links and translations).
+      # Rspress, storybook-rsbuild, Modern.js, the docs' snippets, options table and links,
+      # the migration example) against the dist/ built by `pnpm typecheck` (each suite
+      # rebuilds it only when stale), and tests/release.
       - run: pnpm test
 
       # The published tarball: exports, files and types resolve (publint, strict).
@@ -150,21 +150,21 @@ jobs:
       - run: pnpm typecheck
 
       # One step per suite, so that a failure names the suite. Each suite rebuilds dist/
-      # only when stale; the website's builds the site itself.
+      # only when stale.
       - run: pnpm --filter rsbuild-plugin-vanilla-extract test
       - run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e test
       - run: pnpm --filter @rsbuild-plugin-vanilla-extract/integrations test
       - run: pnpm --filter @rsbuild-plugin-vanilla-extract/conformance test
-      - run: pnpm --filter @rsbuild-plugin-vanilla-extract/website test
 
       # The published tarball, packed on Windows (scripts/lint-package.mjs).
       - run: pnpm lint:package
 
   # The plugin is tested against the versions in the lockfile, but its peer ranges are
   # open (`@rsbuild/core ^2.3.0`, `@vanilla-extract/css ^1.21.0`) and it relies on
-  # internals of both (docs/design.md, §7). Pack it and build a real consumer on the
-  # lowest version each range allows and on the latest release, so that the ranges stay
-  # honest and a release that breaks the plugin shows up here (weekly at the latest).
+  # internals of both (docs/design.md, "Known limits"). Pack it and build a real
+  # consumer on the lowest version each range allows and on the latest release, so that
+  # the ranges stay honest and a release that breaks the plugin shows up here (weekly at
+  # the latest).
   compat:
     name: Compat (Rsbuild ${{ matrix.rsbuild }}, vanilla-extract ${{ matrix.vanilla-extract }})
     runs-on: ubuntu-latest

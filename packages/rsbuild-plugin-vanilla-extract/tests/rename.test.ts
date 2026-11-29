@@ -1,4 +1,4 @@
-// Debug names from exports (design §4), driven by real vanilla-extract code:
+// Debug names from exports (design §3), driven by real vanilla-extract code:
 // style definitions run under `setAdapter` / `setFileScope` with `identOption: 'debug'`,
 // the namespace goes through buildRenameMap, and the assertions read the renamed
 // identifiers and the CSS produced from the renamed structured data.
@@ -41,7 +41,7 @@ export const card = recipe({ base: [root], variants: { size: { sm: { fontSize: 1
 export default style({ color: 'black' });
 `;
 
-describe('design §4.3 naming table', () => {
+describe('naming table (debug names)', () => {
   const result = evaluate(
     [
       {

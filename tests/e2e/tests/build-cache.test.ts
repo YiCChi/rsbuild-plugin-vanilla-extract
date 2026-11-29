@@ -81,7 +81,7 @@ export const a = style({ color: seen[0] === 'legacy' ? 'rgb(1, 2, 3)' : 'rgb(4, 
   });
 });
 
-// The virtual CSS request names the CSS by hash and the CSS lives in memory (design §7.2).
+// The virtual CSS request names the CSS by hash and the CSS lives in memory (design §4).
 // Across processes, either side may come from the persistent cache while the other one
 // rebuilds. A pass-through loader on the virtual CSS with its own file dependency lets
 // the test invalidate the CSS modules alone.

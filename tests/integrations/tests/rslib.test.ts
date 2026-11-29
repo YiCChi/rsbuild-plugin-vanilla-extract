@@ -119,7 +119,8 @@ test('target node (Rslib’s default): class names and no CSS, as for any CSS un
 // target. Switching the target through an environment variable keeps the config file, and
 // Rspack 2.3.4 panicked restoring the node build's cache into the web build ("index out of
 // bounds", the plugin's rules differ per target) until the plugin put the target into
-// the cache digest. docs/upstream/rspack-cache-rule-count-panic.md has the Rspack repro.
+// the cache digest. A repro without the plugin is in git history:
+// `git show 1dac4f0:docs/upstream/rspack-cache-rule-count-panic.md`.
 test('persistent cache: target node, then web, then node again (warm cache each time)', async () => {
   const dir = makeFixture('rslib-lib', { packages: LIB_PACKAGES });
   for (const target of ['node', 'web', 'node', 'web']) {

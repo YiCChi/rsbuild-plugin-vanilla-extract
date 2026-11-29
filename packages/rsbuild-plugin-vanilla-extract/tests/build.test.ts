@@ -561,7 +561,7 @@ describe('Module Federation shared modules in style files (M2b review)', () => {
   });
 });
 
-// Milestone M3 (design §6.1): Rslib bundleless output, detected from Rslib's CSS rules.
+// Milestone M3 (design §5): Rslib bundleless output, detected from Rslib's CSS rules.
 describe('Rslib', () => {
   const files = {
     'src/theme.css.ts': `import { createTheme } from '@vanilla-extract/css';\nexport const [themeClass, vars] = createTheme({ brand: 'plum' });\n`,
