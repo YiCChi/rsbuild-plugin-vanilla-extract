@@ -80,17 +80,19 @@ export function pathPattern(
  * root, as there. Where upstream throws (no named package.json), this is '' (file scopes
  * without a package name).
  */
-export function findPackageName(root: string): string {
-  let dir = root;
-  for (;;) {
+export const findPackageName = (root: string): string => findPackage(root)?.name ?? '';
+
+/** The closest `package.json` at or above `dir` that has a `name`: that name and its directory. */
+export function findPackage(dir: string): { name: string; dir: string } | undefined {
+  for (let d = dir; ;) {
     try {
-      const { name } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')) as { name?: unknown };
-      if (typeof name === 'string' && name) return name;
+      const { name } = JSON.parse(fs.readFileSync(path.join(d, 'package.json'), 'utf8')) as { name?: unknown };
+      if (typeof name === 'string' && name) return { name, dir: d };
     } catch {
       // no (readable) package.json here: keep looking
     }
-    const parent = path.dirname(dir);
-    if (parent === dir) return '';
-    dir = parent;
+    const parent = path.dirname(d);
+    if (parent === d) return undefined;
+    d = parent;
   }
 }

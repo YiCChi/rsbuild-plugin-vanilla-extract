@@ -116,3 +116,30 @@ export function processEvalResult({ result, identifiers, packageName, ve, rewrit
   const unusedCompositionRegex = escaped.length ? new RegExp(`(${escaped.join('|')})\\s`, 'g') : null;
   return { rename, scopes, unusedCompositionRegex };
 }
+
+/**
+ * The CSS a style module imports, in cascade order: its scopes, and the CSS files of
+ * compiled output the evaluation ran (`Collector.compiled`) where they were imported,
+ * before the scopes collected after them. Each file once, at its first place.
+ */
+export function inCascade<S extends { at: number }>(scopes: S[], compiled: Collector['compiled']): Array<S | string> {
+  const notes = compiled ?? [];
+  const out: Array<S | string> = [];
+  const seen = new Set<string>();
+  let next = 0;
+  const filesUpTo = (at: number) => {
+    for (let note = notes[next]; note && note.at <= at; note = notes[++next]) {
+      for (const f of note.files) {
+        if (seen.has(f)) continue;
+        seen.add(f);
+        out.push(f);
+      }
+    }
+  };
+  for (const scope of scopes) {
+    filesUpTo(scope.at);
+    out.push(scope);
+  }
+  filesUpTo(Number.POSITIVE_INFINITY);
+  return out;
+}

@@ -99,9 +99,9 @@ pluginVanillaExtract({
 A style file outside `include` still runs with its own file scope when an evaluated style
 file imports it. The plugin treats a file matching `exclude` as output that another tool has
 already compiled. When a style file imports it, it runs without a file scope, and the
-relative `.css` files it imports are added to the CSS of that style file (except in Rslib
-bundleless builds). Output of `@vanilla-extract/rollup-plugin` is detected without
-`exclude`.
+relative `.css` files it imports are added to the CSS of that style file (copied to
+`_vanilla-extract/` in Rslib bundleless builds). Output of
+`@vanilla-extract/rollup-plugin` is detected without `exclude`.
 
 Options of the official plugins are checked. `outputCss: false`, `emitCssInSsr: true` and a
 `test` other than the default throw: use `output.emitCss` and `include` / `exclude`. Other
