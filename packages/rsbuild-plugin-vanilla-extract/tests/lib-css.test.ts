@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { rspack } from '@rsbuild/core';
 import { describe, expect, test } from '@rstest/core';
 
 import { CSS_LOADER } from '../src/constants';
@@ -30,8 +31,8 @@ import libCssLoader, {
   redirectedStyleModule,
   relativeImport,
   sharedCssMap,
-  stripVirtualRequests,
   styleModuleImportsOf,
+  virtualRequestRanges,
 } from '../src/lib-css';
 
 describe('file names', () => {
@@ -143,7 +144,9 @@ describe('detecting the output root', () => {
     const compilation = {};
     const ctx = { _compiler: compiler, _compilation: compilation } as unknown as Parameters<typeof libEntries>[0];
     const entries = await libEntries(ctx);
-    expect([...entries.values()].sort()).toEqual([path.resolve('/p/src/a.css.ts'), path.resolve('/p/src/b.ts')]);
+    expect(entries.get('/p/src/a.css.ts')).toBe(path.resolve('/p/src/a.css.ts'));
+    expect(entries.get('/p/src/b.ts')).toBe(path.resolve('/p/src/b.ts'));
+    expect(entries.get('/p', 'pkg')).toBe(undefined);
     await libEntries(ctx);
     expect(calls).toBe(1);
     await libEntries({ ...ctx, _compilation: {} } as typeof ctx);
@@ -188,9 +191,9 @@ describe('which scopes a style file links to', () => {
     const own = { fileScope: scope('src/button/button.css.ts'), css: '.b{color:red}' };
     const empty = { fileScope: scope('src/empty.css.ts'), css: ' ' };
     expect(libCssImports([fonts, theme, empty, own], ctx)).toEqual([
-      { cssFile: foreignCssFile(fonts.fileScope, ctx.rootDir), emit: { ...fonts, own: false } },
+      { cssFile: foreignCssFile(fonts.fileScope, ctx.rootDir), emit: fonts },
       { cssFile: path.join(root, 'src/theme_css.css') },
-      { cssFile: path.join(root, 'src/button/button_css.css'), emit: { ...own, own: true } },
+      { cssFile: path.join(root, 'src/button/button_css.css'), emit: own },
     ]);
     expect(
       libCssImports(
@@ -380,9 +383,19 @@ describe('output checks', () => {
     ).toEqual(['./a_css.js', '../b_css.cjs', './c_css']);
   });
 
+  // The ranges applied as the output plugin applies them (a ReplaceSource's end is inclusive).
+  const stripVirtualRequests = (js: string): string => {
+    const replaced = new rspack.sources.ReplaceSource(new rspack.sources.RawSource(js));
+    for (const [start, end] of virtualRequestRanges(js)) replaced.replace(start, end - 1, '');
+    return String(replaced.source());
+  };
+
   test('comments naming virtual CSS modules lose the request (build paths, environment key)', () => {
     const js =
       ';// CONCATENATED MODULE: ./src/a.css.ts.vanilla.css!=!../../node_modules/x/css-loader.js?key=abc&hash=h!./src/a.css.ts\nconst a = 1;';
+    const start = js.indexOf('!=!');
+    expect(virtualRequestRanges(js)).toEqual([[start, js.indexOf('\n')]]);
+    expect(virtualRequestRanges('// CONCATENATED MODULE: ./src/a.css\nconst a = 1;')).toEqual([]);
     expect(stripVirtualRequests(js)).toBe(';// CONCATENATED MODULE: ./src/a.css.ts.vanilla.css\nconst a = 1;');
   });
 
@@ -393,6 +406,10 @@ describe('output checks', () => {
       '// CONCATENATED MODULE: ./b.css.ts.vanilla.css!=!C:\\Users\\Jane Doe\\x\\css-loader.js?key=k!./b.css.ts\r',
       'const b = 2;',
     ].join('\n');
+    const ranges = virtualRequestRanges(js);
+    expect(ranges.length).toBe(2);
+    // The CR stays: the request ends before the line end, whatever it is.
+    expect(js.slice(...(ranges[1] as [number, number])).endsWith('!./b.css.ts')).toBe(true);
     expect(stripVirtualRequests(js)).toBe(
       [
         ';// CONCATENATED MODULE: ./src/my button.css.ts.vanilla.css',
@@ -447,11 +464,10 @@ describe('output checks', () => {
       expect(outputPathOf('d:\\P\\Ext\\x.css.ts', entries)).toBe('D:\\p\\src\\linked\\x.css.ts');
       expect(outputPathOf('D:/p/ext/x.css.ts', entries)).toBe('D:\\p\\src\\linked\\x.css.ts');
       expect(outputPathOf('D:\\p\\src\\y.css.ts', entries)).toBe('D:\\p\\src\\y.css.ts');
-      expect(entries.size).toBe(1);
       // One file: a second spelling replaces the first.
       entries.set('d:/p/ext/x.css.ts', 'D:\\p\\src\\other\\x.css.ts');
-      expect(entries.size).toBe(1);
-      expect([...entries.values()]).toEqual(['D:\\p\\src\\other\\x.css.ts']);
+      for (const spelling of ['D:\\p\\ext\\x.css.ts', 'd:\\P\\Ext\\x.css.ts', 'D:/p/ext/x.css.ts'])
+        expect(outputPathOf(spelling, entries)).toBe('D:\\p\\src\\other\\x.css.ts');
     });
 
     test('a scope of another style file links to that file’s entry', () => {
