@@ -1,6 +1,6 @@
 {
   "name": "rsbuild-plugin-vanilla-extract",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "vanilla-extract for Rsbuild, evaluated with Rspack importModule. No Babel, no esbuild.",
   "keywords": [
     "css",

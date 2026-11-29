@@ -1,0 +1,4 @@
+rsbuild-plugin-vanilla-extract@0.1.1:
+  dir: packages/rsbuild-plugin-vanilla-extract
+  intents:
+    - tiny-carrots-judge
