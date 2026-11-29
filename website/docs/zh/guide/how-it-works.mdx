@@ -41,7 +41,9 @@ layer 里的每个样式文件都会在开头加上 `setFileScope(...)`。file s
 
 layer 内只有插件自己的规则生效：
 
-- TypeScript 和 JavaScript：用最小配置的 `builtin:swc-loader`；
+- TypeScript 和 JavaScript：用 `builtin:swc-loader` 编译到 Node 运行，沿用 environment 的 SWC 配置中
+  parser、装饰器、class field 和 JSX 运行时的设置（`source.decorators`、`tools.swc`），但不用 SWC 插件、
+  不用浏览器 target，也没有 React Refresh。`node_modules` 里的 JavaScript 不做转换；
 - JSON：按 JSON 处理；
 - 其他文件（图片、字体、SVG）：占位字符串，见[资源文件](#assets)。
 
@@ -64,10 +66,12 @@ layer 把 `@vanilla-extract/css`（及其子路径）和 Node 内置模块作为
 
 ## 按导出名生成 debug 名 {#debug-names}
 
-开发环境下，vanilla-extract 的标识符形如 `<文件名>_<debug id>__<hash><计数>`。官方插件跑一次 Babel 转换，
+使用 `identifiers: 'debug'`（开发环境的默认值）时，vanilla-extract 的标识符形如
+`<文件名>_<debug id>__<hash><计数>`。官方插件跑一次 Babel 转换，
 把每个变量名作为 debug id 传给 `style()`。本插件没有 parser，做法是：
 
-1. 在 layer 里，每个样式文件执行完后登记自己的导出（只在开发环境）。
+1. 在 layer 里，每个样式文件执行完后登记自己的导出（只在 `identifiers: 'debug'` 时；
+   生产构建设置了它也一样）。
 2. 标识符的 hash 段能说明它由哪个 file scope 创建，所以主 loader 可以把每个标识符对应到定义它的文件的某个导出：
    字符串导出取导出名（`root`），对象取路径（`tone_info`），recipe 命名基础类和变体（`button`、`button_size_sm`）。
 3. 改名作用于 vanilla-extract 的结构化 CSS（选择器、值、key）和导出值，发生在 `transformCss` 把 CSS
@@ -75,7 +79,7 @@ layer 把 `@vanilla-extract/css`（及其子路径）和 Node 内置模块作为
 
 映射只依赖文件自己的导出，所以同一个文件不论被哪个模块导入、在哪个 environment 里求值，得到的 CSS 都一样。
 没有导出持有的值（局部的 `const internal = style(...)`）只保留文件名（`button__<hash>`）。
-和官方插件的全部差异列在[差异](/guide/differences#debug-names)页。生产环境（`'short'`）完全不改名。
+和官方插件的全部差异列在[差异](/guide/differences#debug-names)页。`'short'`（生产环境的默认值）和 `identifiers` 函数完全不改名。
 
 ## 虚拟 CSS 模块 {#virtual-css}
 
@@ -101,7 +105,8 @@ layer 把 `@vanilla-extract/css`（及其子路径）和 Node 内置模块作为
 
 ### 资源文件 {#assets}
 
-在 layer 里，`import logo from './logo.svg'` 得到一个占位字符串。主 loader 把 CSS 里的占位字符串换成指向源码中资源文件的
+在 layer 里，`import logo from './logo.svg'` 得到一个占位字符串，layer 没有规则处理的其他文件也是如此：
+请求的 query（`?react`、`?raw`）被丢掉，具名导入是 `undefined`，样式文件读不到文件内容。主 loader 把 CSS 里的占位字符串换成指向源码中资源文件的
 相对 `url()`，css-loader 像处理其他 `url()` 一样解析并产出它（小于 `output.dataUriLimit` 时内联，否则产出文件）。
 导出值里的占位字符串变成生成模块里对资源文件的真实 `import`，由 Rsbuild 的资源文件规则处理。所以不需要
 `tools.cssLoader.url: false`（也不能设置：设置了插件会发出警告，见[常见问题](/guide/troubleshooting#css-loader-url)）。

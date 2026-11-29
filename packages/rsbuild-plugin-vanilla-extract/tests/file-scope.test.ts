@@ -187,7 +187,7 @@ describe('mixed ESM + CJS', () => {
 
 describe('pre-compiled vanilla-extract output', () => {
   test('re-points the scope of a library build to the importing project', () => {
-    // Shape of the `node-modules-lib` case in docs/spike/verify.mjs.
+    // Shape of the `node-modules-lib` case of the M0 spike (`git show f718207:docs/spike/verify.mjs`).
     const source = [
       "import { setFileScope, endFileScope } from '@vanilla-extract/css/fileScope';",
       "import { style } from '@vanilla-extract/css';",

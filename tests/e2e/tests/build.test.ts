@@ -1,5 +1,5 @@
 // Production / development builds through the rsbuild CLI. One describe per scenario
-// of docs/spike/verify.mjs; test names keep the spike's check names.
+// of the M0 spike (`git show f718207:docs/spike/verify.mjs`); test names keep its check names.
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';

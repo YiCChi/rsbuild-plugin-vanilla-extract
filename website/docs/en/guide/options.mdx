@@ -116,12 +116,19 @@ pluginVanillaExtract({ externals: ['tokens-pkg', /^@acme\/native-/] });
 - **Type:** `Rspack.RuleSetCondition`
 - **Default:** none (every file whose name matches the style file pattern, in `node_modules` too)
 
-The style files the plugin compiles, as an Rspack rule condition on their path. Other style
-files go through the normal JS pipeline.
+The style files the plugin compiles, as an Rspack rule condition on their absolute path: a
+RegExp, a string (a path prefix), a function, or an array of them (any one matches). Other style
+files go through the normal JS pipeline: they are not evaluated, and export what their code
+exports.
 
 ```ts title="rsbuild.config.ts"
+// Only the app's own style files.
 pluginVanillaExtract({ include: /[\\/]src[\\/]/ });
 ```
+
+A library that publishes style files as source (`.css.ts` files, or JavaScript that calls
+`setFileScope`) needs the plugin: with an `include` like the one above, add its directory too
+(`include: [/[\\/]src[\\/]/, /[\\/]node_modules[\\/]@acme[\\/]tokens[\\/]/]`).
 
 ## `exclude` {#exclude}
 
@@ -129,8 +136,16 @@ pluginVanillaExtract({ include: /[\\/]src[\\/]/ });
 - **Default:** none
 
 Style files the plugin leaves to the normal JS pipeline, as an Rspack rule condition on their
-path. Compiled output of the official plugins (a module that imports `.vanilla.css` files or a
-vanilla-extract runtime and no `@vanilla-extract/css`) is left alone without it.
+path. A file that matches `exclude` is left alone even when it matches `include`.
+
+The plugin already leaves alone the compiled output of the official integrations, such as the
+`dist/button.css.js` of a library built with `@vanilla-extract/rollup-plugin`: a style file
+that imports a `.vanilla.css` file or a runtime of compiled output
+(`@vanilla-extract/recipes/createRuntimeFn`, `@vanilla-extract/sprinkles/createRuntimeSprinkles`,
+`@vanilla-extract/sprinkles/createUtils`), and neither `@vanilla-extract/css` nor
+`@vanilla-extract/css/fileScope`. Use `exclude` for compiled output that does not look like
+that, e.g. modules that import their CSS under another name (see
+[Troubleshooting](/guide/troubleshooting#compiled-libraries)).
 
 ```ts title="rsbuild.config.ts"
 pluginVanillaExtract({ exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/ });
@@ -185,7 +200,7 @@ environments that render the same HTML the same `identifiers`, or their class na
 | `url()` of assets used in style files | Rsbuild's asset rules and `tools.cssLoader.url` (leave it on) |
 | Injecting CSS with `<style>` | `output.injectStyles` |
 | Persistent cache | `performance.buildCache`; the plugin adds its version, the vanilla-extract version, its options, the target and the CSS settings to the cache digest |
-| Which files are style files | the file name: `/\.css\.(ts\|tsx\|js\|jsx\|mjs\|cjs\|mts\|cts)$/` |
+| Which files are style files | the file name: `/\.css\.(ts\|tsx\|js\|jsx\|mjs\|cjs\|mts\|cts)$/`, narrowed by `include` / `exclude` |
 
 ## What the package exports {#exports}
 

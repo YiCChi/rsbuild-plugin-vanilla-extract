@@ -24,7 +24,7 @@ function findPath(base: string, pred: (h: string) => boolean): string {
   throw new Error('no path found');
 }
 
-// Same shape as the `names-dev` case of docs/spike/verify.mjs.
+// Same shape as the `names-dev` case of the M0 spike (`git show f718207:docs/spike/verify.mjs`).
 const CARD_SOURCE = `
 import { vars } from './theme.css';
 const internal = style({ outline: 'none' });

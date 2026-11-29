@@ -100,8 +100,34 @@ CSS 文件叫 `<名字>_css.css`，沿用 Rslib 对 CSS Modules 的命名（`but
 
 类型声明文件保持源文件名（`button.css.d.ts`，TypeScript 把 `./button.css.js` 解析到它）。开启 `dts` 时，
 每个 `<名字>_css.js` 旁边还会有一个 `<名字>_css.d.ts`，重新导出 `<名字>.css.d.ts`，供按 JavaScript 文件名
-导入时使用。这个 shim 假定声明文件和 JavaScript 在同一目录（没有 `dts.distPath`、`declarationDir` 或
-`dts.autoExtension`）。
+导入时使用。这个 shim 假定声明文件和 JavaScript 在同一目录（没有 `dts.distPath` 或 `declarationDir`），
+并且扩展名是 TypeScript 对这个 JavaScript 文件期望的那一种。
+
+对 `.cjs` 产物（或者 `"type": "commonjs"` 包里的 `.mjs` 产物），shim 是 `<名字>_css.d.cts`（`.d.mts`），
+重新导出 `./<名字>.css.cjs`，而 TypeScript 只会把它解析到 `<名字>.css.d.cts`。Rslib 默认对所有格式都写
+`.d.ts` 声明文件，这时 shim 指向的文件不存在；Rslib 自己的文件也有同样的不匹配（`index.cjs` 旁边是
+`index.d.ts`）。请为这个产物开启 `dts.autoExtension`：
+
+```ts title="rslib.config.ts" fixture="rslib-bundleless-dts/rslib.config.ts"
+import { defineConfig } from '@rslib/core';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+export default defineConfig({
+  lib: [
+    { format: 'esm', bundle: false, dts: true, output: { distPath: { root: './dist/esm' } } },
+    {
+      format: 'cjs',
+      bundle: false,
+      // .d.cts declarations next to the .cjs files: the <name>_css.d.cts shims re-export them.
+      dts: { autoExtension: true },
+      shims: { cjs: { 'import.meta.url': false } },
+      output: { distPath: { root: './dist/cjs' } },
+    },
+  ],
+  output: { target: 'web' },
+  plugins: [pluginVanillaExtract()],
+});
+```
 
 跑着这些集成的使用方不需要任何设置；测试分别用本插件、Vite 8 + `@vanilla-extract/vite-plugin` 5.2、
 webpack 5 + `@vanilla-extract/webpack-plugin` 2.3 构建了使用方。
@@ -123,11 +149,20 @@ webpack 5 + `@vanilla-extract/webpack-plugin` 2.3 构建了使用方。
       "types": "./dist/esm/*.css.d.ts",
       "import": "./dist/esm/*_css.js",
       "require": "./dist/cjs/*_css.cjs"
+    },
+    "./*": {
+      "types": "./dist/esm/*.d.ts",
+      "import": "./dist/esm/*.js",
+      "require": "./dist/cjs/*.cjs"
     }
   },
   "sideEffects": ["*.css", "*_css.js", "*_css.cjs", "./dist/esm/index.js", "./dist/cjs/index.cjs"]
 }
 ```
+
+`"./*.css"` 用源文件名提供样式模块；`"./*"` 提供其他模块，以及用 JavaScript 文件名访问的样式模块
+（`ui-kit/theme/theme_css`，类型来自 `theme_css.d.ts` shim）。对以 `.css` 结尾的路径，Node 和 TypeScript
+会选择更具体的 `"./*.css"`。
 
 `sideEffects` 要列出 CSS 文件、样式模块，以及每个只为副作用而 import 样式文件的模块（通常是入口，
 对应只有 `globalStyle()` 调用的样式文件）。使用方会丢掉被标记为无副作用、且没有用到任何导出的模块，
