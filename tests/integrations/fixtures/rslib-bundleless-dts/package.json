@@ -1,0 +1,8 @@
+{
+  "name": "ve-dts-kit",
+  "private": true,
+  "type": "module",
+  "peerDependencies": {
+    "@vanilla-extract/css": "^1.21.0"
+  }
+}

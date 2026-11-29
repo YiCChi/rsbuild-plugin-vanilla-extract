@@ -15,6 +15,11 @@ export interface Collector {
   localClassNames: string[];
   composed: Composition[];
   used: string[];
+  /**
+   * CSS files imported by compiled output of another integration that the evaluation ran
+   * (a library's `x.css.js`), with the number of CSS objects collected before.
+   */
+  compiled?: Array<{ at: number; files: string[] }>;
 }
 
 /** What `runtime/entry.js?ve-entry` exports after evaluating a style file in the eval layer. */
@@ -43,6 +48,8 @@ export interface ProcessOptions {
 export interface ProcessedScope {
   fileScope: FileScope;
   css: string;
+  /** Index of the scope's first CSS object in the collector (its place in the cascade). */
+  at: number;
 }
 
 export interface Processed {
@@ -60,12 +67,12 @@ export function processEvalResult({ result, identifiers, packageName, ve, rewrit
   const rename =
     identifiers === 'debug' ? createStringRenamer(buildRenameMap(registry, packageName)) : (s: string) => s;
 
-  const byScope = new Map<string, { fileScope: FileScope; cssObjs: CssObj[] }>();
-  for (const { css, fileScope } of collector.css) {
+  const byScope = new Map<string, { fileScope: FileScope; cssObjs: CssObj[]; at: number }>();
+  for (const [at, { css, fileScope }] of collector.css.entries()) {
     const k = `${fileScope.filePath}$$$${fileScope.packageName ?? ''}`;
     let group = byScope.get(k);
     if (!group) {
-      group = { fileScope, cssObjs: [] };
+      group = { fileScope, cssObjs: [], at };
       byScope.set(k, group);
     }
     group.cssObjs.push(css);
@@ -92,12 +99,12 @@ export function processEvalResult({ result, identifiers, packageName, ve, rewrit
     getIdentOption: () => identifiers,
   });
   try {
-    for (const { fileScope, cssObjs } of byScope.values()) {
+    for (const { fileScope, cssObjs, at } of byScope.values()) {
       const fix = rewriteCss ? (s: string) => rewriteCss(rename(s), fileScope) : rename;
       const css = ve
         .transformCss({ localClassNames, composedClassLists, cssObjs: cssObjs.map((o) => mapDeep(o, fix)) })
         .join('\n');
-      scopes.push({ fileScope, css });
+      scopes.push({ fileScope, css, at });
     }
   } finally {
     ve.removeAdapter();

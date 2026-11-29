@@ -95,6 +95,41 @@ export const veLinks = (): Record<string, string> => ({
   'node_modules/@vanilla-extract/recipes': installed('@vanilla-extract/recipes'),
 });
 
+/**
+ * Replace `file` the way an editor's atomic save does: a sibling temp file renamed over it.
+ * `fs.writeFileSync` truncates first and writes after; a watcher may rebuild in between (a
+ * loaded machine deschedules the writer) and see an empty or half-written file.
+ */
+export function writeFileAtomic(file: string, content: string): void {
+  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.tmp`);
+  fs.writeFileSync(tmp, content);
+  fs.renameSync(tmp, file);
+}
+
+export interface WaitOptions {
+  timeout?: number;
+  /** A state that `check()` can no longer reach from: a message to fail with right away, else undefined. */
+  fail?: () => string | undefined;
+}
+
+/**
+ * Resolves once `check()` holds (polled); rejects as soon as `fail()` returns a message, or
+ * after `timeout` ms, with `describe()` in the message.
+ */
+export async function waitUntil(
+  check: () => boolean,
+  describe: () => string,
+  { timeout = 60_000, fail }: WaitOptions = {},
+): Promise<void> {
+  const start = Date.now();
+  while (!check()) {
+    const wrong = fail?.();
+    if (wrong) throw new Error(`${wrong}, waiting for ${describe()}`);
+    if (Date.now() - start > timeout) throw new Error(`timed out after ${timeout} ms waiting for ${describe()}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
 export function readAll(dir: string, ext: string): string {
   if (!fs.existsSync(dir)) return '';
   const out: string[] = [];

@@ -52,17 +52,17 @@ function strings(value: unknown, path = '', out: Record<string, string> = {}): R
   return out;
 }
 
-function run(source: string, define: () => Ns, rename: boolean) {
-  const e = evaluate([{ filePath: FILE, source, define }], PKG, { rename });
-  const ns = e.ns[FILE] ?? {};
+function run(source: string, define: () => Ns, rename: boolean, file = FILE) {
+  const e = evaluate([{ filePath: file, source, define }], PKG, { rename });
+  const ns = e.ns[file] ?? {};
   const renamed = Object.fromEntries(Object.entries(strings(ns)).map(([k, v]) => [k, e.rename(v)]));
   return { ns, strings: renamed, css: e.css };
 }
 
 /** Our rename of `ours` must produce what VE produces for `official`, byte for byte. */
-function expectParity(source: string, ours: () => Ns, official: () => Ns) {
-  const a = run(source, ours, true);
-  const b = run(source, official, false);
+function expectParity(source: string, ours: () => Ns, official: () => Ns, file = FILE) {
+  const a = run(source, ours, true, file);
+  const b = run(source, official, false, file);
   expect(a.strings).toEqual(b.strings);
   expect(a.css).toEqual(b.css);
   return a;
@@ -387,5 +387,41 @@ describe('babel-plugin-debug-ids cases we do not match (documented)', () => {
     const b = official('', () => ({ button: recipe({}, 'button') }));
     expect(a.strings['button().0.defaultClassName']).toMatch(re(`^mockFilename_button__${ID}$`));
     expect(b.strings['button().0.defaultClassName']).toMatch(re(`^mockFilename__${ID}$`));
+  });
+});
+
+// VE prefixes identifiers that would start with a digit with "_" (normalizeIdentifier):
+// `src/2xl.css.ts` gives `_2xl__<hash>`, and Babel's debug id `_2xl_heading__<hash>`.
+describe('file and directory names that start with a digit (PR review 2.3)', () => {
+  test.each(['src/2xl.css.ts', 'src/pages/404/index.css.ts', '500.css.ts'])('%s', (file) => {
+    const { strings } = expectParity(
+      'export const heading = style({}); export const sizes = styleVariants({}); export const v = createVar(); export const button = recipe({});',
+      () => ({
+        heading: style({ fontSize: 24 }),
+        sizes: styleVariants({ sm: { fontSize: 12 }, '2x': { fontSize: 32 } }),
+        v: createVar(),
+        button: recipe({ base: { color: 'red' }, variants: { tone: { calm: { color: 'blue' } } } }),
+      }),
+      () => ({
+        heading: style({ fontSize: 24 }, 'heading'),
+        sizes: styleVariants({ sm: { fontSize: 12 }, '2x': { fontSize: 32 } }, 'sizes'),
+        v: createVar('v'),
+        button: recipe({ base: { color: 'red' }, variants: { tone: { calm: { color: 'blue' } } } }, 'button'),
+      }),
+      file,
+    );
+    const debug = file.includes('404') ? '404' : (/(\d\w*)\.css\.ts$/.exec(file)?.[1] as string);
+    expect(strings.heading).toMatch(re(`^_${debug}_heading__${ID}$`));
+    expect(strings['sizes.2x']).toMatch(re(`^_${debug}_sizes_2x__${ID}$`));
+  });
+
+  test('an explicit debug id on such a file is kept', () => {
+    const a = run(
+      'export const heading = style({}, "title");',
+      () => ({ heading: style({}, 'title') }),
+      true,
+      'src/2xl.css.ts',
+    );
+    expect(a.strings.heading).toMatch(re(`^_2xl_title__${ID}$`));
   });
 });

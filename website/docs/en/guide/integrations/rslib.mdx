@@ -109,8 +109,36 @@ build error.
 Declaration files keep the source names (`button.css.d.ts`, which TypeScript resolves
 `./button.css.js` to). With `dts` on, each `<name>_css.js` also gets a `<name>_css.d.ts` next to
 it that re-exports `<name>.css.d.ts`, for imports of the JavaScript names. That shim assumes the
-declarations are next to the JavaScript (no `dts.distPath`, `declarationDir` or
-`dts.autoExtension`).
+declarations are next to the JavaScript (no `dts.distPath` or `declarationDir`), with the
+extension TypeScript expects for it.
+
+For `.cjs` output (or `.mjs` output in a `"type": "commonjs"` package), the shim is
+`<name>_css.d.cts` (`.d.mts`) and re-exports `./<name>.css.cjs`, which TypeScript resolves to
+`<name>.css.d.cts` only. Rslib writes `.d.ts` declarations for every format by default, so the
+shim then resolves to nothing; Rslib's own files have the same mismatch (`index.cjs` next to
+`index.d.ts`), and the build prints a warning that names `dts.autoExtension`. Turn on
+`dts.autoExtension` for that output:
+
+```ts title="rslib.config.ts" fixture="rslib-bundleless-dts/rslib.config.ts"
+import { defineConfig } from '@rslib/core';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+export default defineConfig({
+  lib: [
+    { format: 'esm', bundle: false, dts: true, output: { distPath: { root: './dist/esm' } } },
+    {
+      format: 'cjs',
+      bundle: false,
+      // .d.cts declarations next to the .cjs files: the <name>_css.d.cts shims re-export them.
+      dts: { autoExtension: true },
+      shims: { cjs: { 'import.meta.url': false } },
+      output: { distPath: { root: './dist/cjs' } },
+    },
+  ],
+  output: { target: 'web' },
+  plugins: [pluginVanillaExtract()],
+});
+```
 
 Consumers with any of these integrations need no setting; the tests build a consumer with this
 plugin, with Vite 8 and `@vanilla-extract/vite-plugin` 5.2, and with webpack 5 and
@@ -134,11 +162,21 @@ TypeScript's `bundler`, `node16` and `nodenext` resolutions and with bundlers:
       "types": "./dist/esm/*.css.d.ts",
       "import": "./dist/esm/*_css.js",
       "require": "./dist/cjs/*_css.cjs"
+    },
+    "./*": {
+      "types": "./dist/esm/*.d.ts",
+      "import": "./dist/esm/*.js",
+      "require": "./dist/cjs/*.cjs"
     }
   },
   "sideEffects": ["*.css", "*_css.js", "*_css.cjs", "./dist/esm/index.js", "./dist/cjs/index.cjs"]
 }
 ```
+
+`"./*.css"` serves the style modules under their source names; `"./*"` serves the other modules,
+and the style modules under their JavaScript names (`ui-kit/theme/theme_css`, typed by the
+`theme_css.d.ts` shim). Node and TypeScript pick the more specific `"./*.css"` for a path that
+ends in `.css`.
 
 `sideEffects` must list the CSS files, the style modules, and every module that imports a style
 file only for its side effect (usually the entry, for a style file with only `globalStyle()`

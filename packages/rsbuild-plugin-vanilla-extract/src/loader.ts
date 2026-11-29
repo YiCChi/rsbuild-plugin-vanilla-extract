@@ -5,7 +5,14 @@ import { COLLECTOR, ENTRY, ENTRY_RE, REGISTRY, STORE } from './constants';
 import { cssHash, cssRequest } from './css-loader';
 import { cssStore } from './css-store';
 import { ASSET_RE, assetMarker, type Evaluated, evaluateStyleFile, fromHex } from './evaluate';
-import { addFileScope, declaredExportNames, detectSyntax, exportLocalNames } from './file-scope';
+import {
+  addFileScope,
+  compiledCssImports,
+  declaredExportNames,
+  detectSyntax,
+  exportLocalNames,
+  isCompiledStyleModule,
+} from './file-scope';
 import {
   collidingFiles,
   collisionCandidates,
@@ -32,7 +39,7 @@ export type MainOptions = BaseOptions & {
   /** Rslib bundleless output: a published file of its own. */
   bundleless?: boolean;
 };
-export type LoaderOptions = (BaseOptions & { mode: 'runtime' | 'asset' }) | ScopedOptions | MainOptions;
+export type LoaderOptions = (BaseOptions & { mode: 'runtime' | 'asset' | 'compiled' }) | ScopedOptions | MainOptions;
 
 type Context = Rspack.LoaderContext<LoaderOptions>;
 
@@ -59,11 +66,15 @@ async function run(ctx: Context, source: string, opts: LoaderOptions): Promise<s
     case 'runtime':
       return runtime(ctx, source, opts.key);
     case 'scoped':
-      return scoped(ctx, source, opts);
+      // Compiled output of another integration (a library's dist/): a plain module.
+      return isCompiledStyleModule(source) ? compiledInLayer(ctx, source) : scoped(ctx, source, opts);
+    case 'compiled':
+      // A style file the `exclude` option names, run during an evaluation.
+      return compiledInLayer(ctx, source);
     case 'asset':
       return `export default ${JSON.stringify(assetMarker(ctx.resourcePath))};`;
     case 'main':
-      return main(ctx, source, opts);
+      return isCompiledStyleModule(source) ? source : main(ctx, source, opts);
     default:
       throw new Error(`unknown mode ${(opts as { mode: unknown }).mode}`);
   }
@@ -73,15 +84,22 @@ function runtime(ctx: Context, source: string, key: string): string {
   if (!ENTRY_RE.test(ctx.resourcePath)) return source; // registry.js, collector.js
   const q = new URLSearchParams(ctx.resourceQuery.slice(1));
   if (q.has('ve-setup')) {
+    // Counted in the store: when the style file throws, the teardown never runs, and
+    // evaluateStyleFile pops what is left (the adapter module is one per process).
     return `
 import { setAdapter } from '@vanilla-extract/css/adapter';
 import { createCollector } from ${JSON.stringify(COLLECTOR)};
-const created = createCollector(() => ${STORE}[${JSON.stringify(key)}].identifiers);
+const store = ${STORE}[${JSON.stringify(key)}];
+const created = createCollector(() => store.identifiers);
 export const collector = created.collector;
-setAdapter(created.adapter);`;
+setAdapter(created.adapter);
+store.pushedAdapters = (store.pushedAdapters || 0) + 1;`;
   }
   if (q.has('ve-teardown')) {
-    return `import { removeAdapter } from '@vanilla-extract/css/adapter';\nremoveAdapter();`;
+    return `import { removeAdapter } from '@vanilla-extract/css/adapter';
+const store = ${STORE}[${JSON.stringify(key)}];
+removeAdapter();
+store.pushedAdapters -= 1;`;
   }
   if (q.has('ve-entry')) {
     // A stable plugin-owned entry: editing the user's file must not rebuild the entry itself (review B2).
@@ -95,9 +113,11 @@ export { exportsNs };`;
   throw new Error(`unexpected runtime request ${ctx.resource}`);
 }
 
-function scoped(ctx: Context, source: string, { root, packageName, debug }: ScopedOptions): string {
+function scoped(ctx: Context, source: string, { key, root, packageName, debug }: ScopedOptions): string {
   const filePath = relativePosix(root, ctx.resourcePath);
-  if (!debug) return addFileScope({ source, filePath, packageName });
+  // File scopes are counted like adapters (`?ve-setup`): see releaseAdapters in evaluate.ts.
+  const counter = `${STORE}[${JSON.stringify(key)}]`;
+  if (!debug) return addFileScope({ source, filePath, packageName, counter });
   const args = [filePath, declaredExportNames(source), exportLocalNames(source)]
     .map((v) => JSON.stringify(v))
     .join(', ');
@@ -105,6 +125,7 @@ function scoped(ctx: Context, source: string, { root, packageName, debug }: Scop
     source,
     filePath,
     packageName,
+    counter,
     footer: [
       `import * as __ve_self from ${JSON.stringify(ctx.resource)};`,
       `import { register as __ve_register } from ${JSON.stringify(REGISTRY)};`,
@@ -112,6 +133,23 @@ function scoped(ctx: Context, source: string, { root, packageName, debug }: Scop
     ].join('\n'),
     cjsFooter: `require(${JSON.stringify(REGISTRY)}).register(${args}, module.exports);`,
   });
+}
+
+/**
+ * Compiled output of another integration, or a style file the `exclude` option names, run
+ * during an evaluation (a style file composes a class of a library built by
+ * @vanilla-extract/rollup-plugin): as it is, plus a note to the collector of the relative
+ * CSS files it imports. In the eval layer they are asset markers; the
+ * main loader imports them in the style module, where the cascade had them.
+ */
+function compiledInLayer(ctx: Context, source: string): string {
+  const files = compiledCssImports(source).map((s) => path.resolve(path.dirname(ctx.resourcePath), s));
+  if (!files.length) return source;
+  const setup = JSON.stringify(`${ENTRY}?ve-setup`);
+  const note = `.compiled.push({ at: __ve_collector.css.length, files: ${JSON.stringify(files)} });`;
+  return detectSyntax(source).hasESM
+    ? `${source}\nimport { collector as __ve_collector } from ${setup};\n__ve_collector${note}`
+    : `${source}\nconst __ve_collector = require(${setup}).collector;\n__ve_collector${note}`;
 }
 
 /**
@@ -178,11 +216,27 @@ async function main(ctx: Context, source: string, { key, root, packageName, outp
         cssImports.push(`import ${JSON.stringify(request)};`);
       }
     } else {
-      for (const { fileScope, css } of scopes) {
+      // CSS files of compiled output it ran, in the cascade where they were imported (before
+      // the scopes collected after them), once each.
+      const compiled = result.collector.compiled ?? [];
+      const seen = new Set<string>();
+      let next = 0;
+      const compiledUpTo = (at: number) => {
+        for (; next < compiled.length && (compiled[next] as { at: number }).at <= at; next++) {
+          for (const f of (compiled[next] as { files: string[] }).files) {
+            if (seen.has(f)) continue;
+            seen.add(f);
+            cssImports.push(`import ${JSON.stringify(f)};`);
+          }
+        }
+      };
+      for (const { fileScope, css, at } of scopes) {
+        compiledUpTo(at);
         const hash = cssHash(css);
         stored.set(hash, css);
         cssImports.push(`import ${JSON.stringify(cssRequest({ key, root, packageName, fileScope, file, hash }))};`);
       }
+      compiledUpTo(Number.POSITIVE_INFINITY);
     }
   }
   const assetImports = new Map<string, string>();

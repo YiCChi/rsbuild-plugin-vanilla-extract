@@ -37,8 +37,14 @@ const EN: Diagram = {
       note: 'Rspack builds and runs this graph in the same compilation, with a fresh module cache per run.',
       inner: [
         { code: 'entry.js?ve-setup', note: 'setAdapter(collector): style() calls register CSS here' },
-        { code: 'button.css.ts', note: 'setFileScope(...) added; in development, registers its exports' },
-        { code: "theme.css.ts, tokens.ts, '@/alias'", note: 'compiled by the layer’s own rules (SWC, JSON)' },
+        {
+          code: 'button.css.ts',
+          note: "setFileScope(...) added; with identifiers 'debug' (the development default), registers its exports",
+        },
+        {
+          code: "theme.css.ts, tokens.ts, '@/alias'",
+          note: 'compiled by the layer’s own rules (SWC with your parser settings, JSON)',
+        },
         { code: 'logo.svg', note: 'a placeholder string for the asset, turned into a real import or url() later' },
         { code: '@vanilla-extract/css', note: 'external: the one Node instance the plugin also uses' },
         { code: 'entry.js?ve-teardown', note: 'removeAdapter()' },
@@ -47,7 +53,7 @@ const EN: Diagram = {
     {
       kind: 'main',
       label: '3 · Main loader',
-      code: 'rename (development) → group by file scope → transformCss',
+      code: "rename (identifiers 'debug') → group by file scope → transformCss",
       note: 'Debug names come from the exports, applied to the structured CSS before it is serialized.',
     },
     {

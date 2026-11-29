@@ -112,3 +112,6 @@ jobs:
       - run: pnpm --filter @rsbuild-plugin-vanilla-extract/integrations test
       - run: pnpm --filter @rsbuild-plugin-vanilla-extract/conformance test
       - run: pnpm --filter @rsbuild-plugin-vanilla-extract/website test
+
+      # The published tarball, packed on Windows (scripts/lint-package.mjs).
+      - run: pnpm lint:package

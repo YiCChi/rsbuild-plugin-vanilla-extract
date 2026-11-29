@@ -11,7 +11,7 @@ import { pluginVanillaExtract, type PluginVanillaExtractOptions } from 'rsbuild-
 pluginVanillaExtract(options?: PluginVanillaExtractOptions);
 ```
 
-The plugin has two options. Everything else follows Rsbuild's own configuration:
+The plugin has four options. Everything else follows Rsbuild's own configuration:
 which environments emit CSS, minification, source maps, `url()` handling and caching.
 
 ## `identifiers` {#identifiers}
@@ -111,6 +111,65 @@ pluginVanillaExtract({ externals: ['tokens-pkg', /^@acme\/native-/] });
   its child compiler). Strings and RegExps cover its common uses; functions and request maps are
   not accepted here.
 
+## `include` {#include}
+
+- **Type:** `Rspack.RuleSetCondition`
+- **Default:** none (every file whose name matches the style file pattern, in `node_modules` too)
+
+The style files the plugin compiles where the app's modules import them, as an Rspack rule
+condition on their absolute path: a RegExp, a string (a path prefix), a function, or an array of
+them (any one matches). Other style files that the app's modules import go through the normal JS
+pipeline: they are not evaluated, and export what their code exports.
+
+```ts title="rsbuild.config.ts"
+// Only the app's own style files.
+pluginVanillaExtract({ include: /[\\/]src[\\/]/ });
+```
+
+`include` does not apply while a style file is evaluated: every style file that it imports runs
+with its own file scope, inside `include` or not, unless it is compiled output or matches
+`exclude`. With the `include` above, `src/app.css.ts` can import `../shared/theme.css.ts`.
+
+A library that publishes style files as source (`.css.ts` files, or JavaScript that calls
+`setFileScope`) needs the plugin where the app's JS imports them: with an `include` like the one
+above, add its directory too
+(`include: [/[\\/]src[\\/]/, /[\\/]node_modules[\\/]@acme[\\/]tokens[\\/]/]`).
+
+## `exclude` {#exclude}
+
+- **Type:** `Rspack.RuleSetCondition`
+- **Default:** none
+
+Style files the plugin leaves to the normal JS pipeline, as an Rspack rule condition on their
+path. A file that matches `exclude` is left alone even when it matches `include`.
+
+The plugin takes such a file for compiled output, also while it evaluates a style file that
+imports it: the file runs as it is, without a file scope, and the relative `.css` files it
+imports go into the CSS of that style file, before its own rules. A style file of the app that
+composes a class of an excluded library brings the library's CSS along, even when no JS of the
+app imports the library. Rslib bundleless builds are the exception: there the CSS is not carried,
+since the output would import a file of another package.
+
+So `exclude` is for compiled output only. A vanilla-extract source file that matches it (a
+`.css.ts` that calls `style()`) fails with `Styles were unable to be assigned to a file` when a
+style file imports it (see [Troubleshooting](/guide/troubleshooting#unassigned-styles)).
+
+The plugin already leaves alone the compiled output of the official integrations, such as the
+`dist/button.css.js` of a library built with `@vanilla-extract/rollup-plugin`: a style file
+that imports the CSS file of its scope as the official plugins name it (`.vanilla.css`, or
+`.vanilla-<hash>.css` with Rollup's default asset names) or a runtime of compiled output
+(`@vanilla-extract/recipes/createRuntimeFn`, `@vanilla-extract/sprinkles/createRuntimeSprinkles`),
+and nothing that source files use: no `@vanilla-extract/css`, no style API of
+`@vanilla-extract/recipes` or `@vanilla-extract/sprinkles`, no call such as `style()`. Once a
+module is taken for compiled output, every relative `.css` file it imports counts, whatever its
+name. Use `exclude` for compiled output that does not look like that, e.g. modules that import
+their CSS under another name and use no runtime (see
+[Troubleshooting](/guide/troubleshooting#compiled-libraries)).
+
+```ts title="rsbuild.config.ts"
+pluginVanillaExtract({ exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/ });
+```
+
 ## Registration {#registration}
 
 Register the plugin once per environment, either for all environments:
@@ -160,14 +219,14 @@ environments that render the same HTML the same `identifiers`, or their class na
 | `url()` of assets used in style files | Rsbuild's asset rules and `tools.cssLoader.url` (leave it on) |
 | Injecting CSS with `<style>` | `output.injectStyles` |
 | Persistent cache | `performance.buildCache`; the plugin adds its version, the vanilla-extract version, its options, the target and the CSS settings to the cache digest |
-| Which files are style files | the file name: `/\.css\.(ts\|tsx\|js\|jsx\|mjs\|cjs\|mts\|cts)$/` |
+| Which files are style files | the file name: `/\.css\.(ts\|tsx\|js\|jsx\|mjs\|cjs\|mts\|cts)$/`, narrowed by `include` / `exclude` |
 
 ## What the package exports {#exports}
 
 | Export | Kind | |
 | --- | --- | --- |
 | `pluginVanillaExtract` | function | the plugin factory |
-| `PluginVanillaExtractOptions` | type | `{ identifiers?: IdentifierOption; externals?: LayerExternalsOption }` |
+| `PluginVanillaExtractOptions` | type | `{ identifiers?: IdentifierOption; externals?: LayerExternalsOption; include?: Rspack.RuleSetCondition; exclude?: Rspack.RuleSetCondition }` |
 | `LayerExternalsOption` | type | `string \| RegExp \| Array<string \| RegExp>` |
 | `IdentifierOption` | type | `'short' \| 'debug' \| ((args: IdentifierFunctionArgs) => string)` |
 | `IdentifierFunctionArgs` | type | the argument of an `identifiers` function |

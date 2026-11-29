@@ -1,6 +1,6 @@
 ---
 title: Migrate from the webpack plugin
-description: Replace @vanilla-extract/webpack-plugin (and @vanilla-extract/babel-plugin) in an Rsbuild project, with an option mapping and a checklist. Also for projects coming from Vite.
+description: Replace @vanilla-extract/webpack-plugin (and @vanilla-extract/babel-plugin) in an Rsbuild project, with an option mapping and a checklist. Also for projects coming from Vite or webpack, and for component libraries moving from the Rollup plugin to Rslib.
 ---
 
 import { PackageManagerTabs } from '@rspress/core/theme';
@@ -92,6 +92,10 @@ Keep `@rsbuild/plugin-babel` if other Babel plugins need it.
   while it is set. If other CSS needs some URLs left alone, use `url.filter` for those.
 - Move the webpack plugin's `externals` to this plugin's [`externals`](/guide/options#externals)
   option.
+- Drop the webpack plugin's other options: `outputCss` becomes `output.emitCss` where an
+  environment needs it, and `test` becomes [`include`](/guide/options#include) /
+  [`exclude`](/guide/options#exclude). Passing `outputCss: false` or a `test` other than the default
+  to `pluginVanillaExtract()` is an error.
 
 ### 4. Check development class names {#dev-names}
 
@@ -116,17 +120,24 @@ HMR.
 | Webpack plugin | This plugin | Why |
 | --- | --- | --- |
 | `identifiers` | [`identifiers`](/guide/options#identifiers) | Same values and defaults (`'debug'` in development, `'short'` in production). |
-| `outputCss` | not needed | CSS follows Rsbuild's `output.emitCss` per environment (`true` for web, `false` for node and web-worker). Set `output.emitCss` instead. |
+| `outputCss` | `output.emitCss` (`outputCss: false` is an error) | CSS follows Rsbuild's `output.emitCss` per environment (`true` for web, `false` for node and web-worker). |
 | `externals` | [`externals`](/guide/options#externals) | Same purpose: packages loaded with Node's `require` when style files run, instead of bundled. Strings and RegExps; resolved from the project root. |
-| `test` | not supported | Style files are the files matching `/\.css\.(ts\|tsx\|js\|jsx\|mjs\|cjs\|mts\|cts)$/` (the webpack plugin's default, plus `.mts` and `.cts`). |
-| `allowRuntime` (deprecated) | not supported | Deprecated upstream. |
+| `test` | [`include`](/guide/options#include) / [`exclude`](/guide/options#exclude) (a `test` other than the default is an error) | Style files are the files matching `/\.css\.(ts\|tsx\|js\|jsx\|mjs\|cjs\|mts\|cts)$/` (the webpack plugin's default, plus `.mts` and `.cts`); `include` and `exclude` narrow them down, as Rspack rule conditions on the path, and cannot add other file names. |
+| `allowRuntime` (deprecated) | not supported (a warning) | Deprecated upstream. |
+
+The plugin checks the keys of its options, which matters in a JavaScript configuration file
+that nothing type-checks: `outputCss: false`, `emitCssInSsr: true` and a `test` other than the
+default throw, since the build would not do what they ask; the same keys with what the plugin does
+anyway, `esbuildOptions`, `processCss`, `allowRuntime`, `runtime`, `unstable_mode` and unknown keys
+print a warning and are ignored. Each message names the setting to use instead (see
+[Troubleshooting](/guide/troubleshooting#unknown-option)).
 
 `@vanilla-extract/vite-plugin` options (for projects moving from Vite):
 
 | Vite plugin | This plugin | Why |
 | --- | --- | --- |
 | `identifiers` | [`identifiers`](/guide/options#identifiers) | Same values. |
-| `unstable_mode: 'emitCss'` | default | CSS is emitted through Rsbuild's CSS pipeline wherever `output.emitCss` is on. |
+| `unstable_mode: 'emitCss'` | default (remove the option: it warns) | CSS is emitted through Rsbuild's CSS pipeline wherever `output.emitCss` is on. |
 | `unstable_mode: 'transform'` | not supported | Style files are always evaluated at build time. |
 | `unstable_mode: 'inlineCssInDev'` | `output.injectStyles` with the dev server | `output.injectStyles: true` alone applies to production builds too; set it per command (below). |
 | `unstable_pluginFilter` | not needed | The plugin evaluates style files in an isolated pipeline; other plugins never apply there. |
@@ -151,6 +162,19 @@ Rsbuild settings the official setup needed:
 | `tools.cssLoader.url: false` | remove (it breaks assets in style files) |
 | `@rsbuild/plugin-babel` + `@vanilla-extract/babel-plugin-debug-ids` (or `@vanilla-extract/babel-plugin`) | remove |
 
+## Code that style files import {#style-imports}
+
+Style files and the modules they import are compiled by the plugin's evaluation layer, not by the
+rules of your app (see [the layer](/guide/how-it-works#fence)):
+
+- SWC compiles TypeScript and JavaScript for Node with the parser, decorator, class field and JSX
+  runtime settings of your Rsbuild configuration (`source.decorators`, `tools.swc`). SWC plugins
+  (`jsc.experimental.plugins`), browser targets and React Refresh do not apply there: a tokens file
+  that needs an SWC or Babel plugin to compile has to do without it;
+- files that need a loader (SVG components, YAML, `?raw` imports) are assets there: a placeholder
+  string, see [Differences](/guide/differences#isolated);
+- `resolve.alias`, tsconfig paths and `source.define` apply as in the app.
+
 ## Coming from Vite {#vite}
 
 A project moving from Vite to Rsbuild replaces `@vanilla-extract/vite-plugin` with this plugin;
@@ -170,6 +194,45 @@ know:
   where this plugin (like the webpack plugin) strips it; see
   [upstream differences](/guide/differences#upstream).
 
+## Coming from webpack without Rsbuild {#webpack}
+
+This plugin is an Rsbuild plugin. A webpack 5 app that uses `@vanilla-extract/webpack-plugin`
+moves to Rsbuild first ([Rsbuild's webpack migration guide](https://rsbuild.rs/guide/migration/webpack)),
+leaving `VanillaExtractPlugin` and its loader rules out of the new configuration, and then
+follows the [steps](#steps) above from step 2. Style files do not change. The file scopes come
+from the same `package.json` `name` and paths relative to the project root, so production class
+names should stay the same with the same root; this repository's tests compare with the webpack
+plugin on Rsbuild, not on webpack 5.
+
+## A component library: from the Rollup plugin to Rslib {#rollup}
+
+A library built with Rollup and `@vanilla-extract/rollup-plugin` moves to
+[Rslib](/guide/integrations/rslib) with this plugin. Style files do not change; the output layout
+does.
+
+| Rollup | Rslib with this plugin |
+| --- | --- |
+| `vanillaExtractPlugin()` in `plugins` | `pluginVanillaExtract()` in `plugins`, with `output.target: 'web'` (Rslib's default `'node'` emits no CSS) |
+| `output.preserveModules: true` | `bundle: false`: `button.css.ts` gives `button_css.js` and `button_css.css` (Rollup: `button.css.js` and a `.vanilla.css` file next to it) |
+| `extract: { name }`, one CSS file | `bundle: true`: the CSS of every style file goes to `dist/index.css` |
+| `identifiers` | [`identifiers`](/guide/options#identifiers): `'short'` by default here (Rslib builds in production mode); the Rollup plugin gives debug names unless `NODE_ENV` is `production` |
+| `esbuildOptions` | not needed: style files compile with the Rslib configuration (`source.define`, `resolve.alias`) |
+| `cwd` | the Rslib project root |
+| `unstable_injectFilescopes` | no counterpart: style files are evaluated at build time |
+| `external: [/^@vanilla-extract\//]` | Rslib's autoExternal (`dependencies`, `peerDependencies`) |
+
+Then:
+
+- update `exports` and `sideEffects` of the library's `package.json` for the new file names (see
+  [package.json](/guide/integrations/rslib#package-json));
+- consumers that run a vanilla-extract integration build with both outputs when they use this
+  plugin (it leaves the Rollup output alone, see
+  [Troubleshooting](/guide/troubleshooting#compiled-libraries)); with the official Vite and
+  webpack plugins, only the Rslib output builds;
+- both plugins derive file scopes from the `package.json` `name` and the path relative to the
+  root, but this repository does not compare their output: check the class names consumers
+  depend on.
+
 ## Checklist {#checklist}
 
 - [ ] `rsbuild-plugin-vanilla-extract` installed, `@vanilla-extract/webpack-plugin` removed
@@ -182,6 +245,8 @@ know:
 - [ ] the React Refresh exclude removed
 - [ ] `tools.cssLoader.url: false` removed (the build prints no `url: false` warning)
 - [ ] `externals` of the webpack plugin moved to this plugin's `externals`
+- [ ] `outputCss` and `test` of the webpack plugin replaced by `output.emitCss` and
+  `include` / `exclude` (the build prints no option warning)
 - [ ] `identifiers` carried over, if it was set
 - [ ] selectors or snapshots that match development class names checked against
   [the differences](/guide/differences#debug-names)

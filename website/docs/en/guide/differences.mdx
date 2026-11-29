@@ -34,7 +34,9 @@ generated list below:
   (a recipe variant: `card_size_sm__…`). Local variables, `export default`, nested `style()`
   calls inside a composition, local `createVar()` and `layer()` are in this category.
 - **`escaped-key`**: a `styleVariants` key with characters outside `[A-Za-z0-9_-]` gets them
-  replaced with `_` (`card_width_1_2__…`) instead of escaped (`card_width_1\/2__…`).
+  replaced with `_`, in the exported class name and in the CSS alike (`card_width_1_2__…`).
+  The official plugins keep the character in the exported class name (`card_width_1/2__…`)
+  and escape it in the CSS selector only (`.card_width_1\/2__…`).
 - **`named-by-export`**: an export holds a value vanilla-extract created without an id (a
   recipe without `base`, `sprinkles({...})`, a CommonJS `exports.x = style(...)`). This plugin
   names it after the export (`card_button__…`); Babel names declarations only.
@@ -45,7 +47,7 @@ generated list below:
 | --- | --- | --- |
 | `export const root = style(...)` | `card_root__…` | `card_root__…` |
 | `export const tone = styleVariants({ info })` | `card_tone_info__…` | `card_tone_info__…` |
-| `styleVariants({ '1/2': …, '0.5': … })` | `card_width_1\/2__…` (escaped) | `card_width_1_2__…`, `card_width_0_5__…` |
+| `styleVariants({ '1/2': …, '0.5': … })` | `card_width_1/2__…` in JavaScript, `.card_width_1\/2__…` in CSS | `card_width_1_2__…`, `card_width_0_5__…` in both |
 | `export const [themeClass, vars] = createTheme(...)` | `theme_themeClass__…` | same; contract variables (`--color-brand__…`) kept |
 | `export const accent = createVar()` | `--accent__…` | `--accent__…` |
 | `recipe` base / variant / compound | `card_card__…` / `…_size_sm__…` / `…_compound_0__…` | same |
@@ -97,11 +99,17 @@ recorded production difference (`supplemental/assets` below).
 ## An isolated evaluation pipeline {#isolated}
 
 Modules imported by a `.css.ts` file are compiled by the plugin's own rules
-(TypeScript/JavaScript with a minimal SWC configuration, JSON, everything else as an asset URL),
-not by your loaders or other plugins' rules. As a result:
+(TypeScript/JavaScript with SWC, JSON, everything else as an asset), not by your loaders or
+other plugins' rules. SWC takes the parser, decorator, class field and JSX runtime settings of
+your Rsbuild configuration (`source.decorators`, `tools.swc`), but not its SWC plugins or
+browser targets. As a result:
 
 - an import that needs a custom loader (an `.svg` as a React component, YAML, ...) is treated as
-  an asset and yields its URL;
+  an asset. While the style file runs, its default export is a placeholder string, its named
+  exports are `undefined`, and so is every property read from it (`data.color`); the query
+  (`?react`, `?raw`) is dropped. Used in CSS, the placeholder becomes a `url()` of the file;
+  exported, it becomes an import of the file without the query, compiled by your rules for that
+  file;
 - a plain CSS side-effect import inside a `.css.ts` file (`import './reset.css'`) does not reach
   the output. The official plugins behave the same way: import plain CSS from your app instead;
 - top-level `await` is not supported in `.css.ts` files (an explicit error);
@@ -110,6 +118,15 @@ not by your loaders or other plugins' rules. As a result:
   option;
 - Module Federation `shared` packages cannot be imported by style files (an explicit error, see
   [Troubleshooting](/guide/troubleshooting#module-federation)).
+
+## Libraries compiled by another integration {#compiled-libraries}
+
+A library built with `@vanilla-extract/rollup-plugin` publishes compiled modules named like style
+files (`dist/button.css.js`, importing `./button.css.js.vanilla.css`). This plugin recognizes
+them and leaves them to the normal JS and CSS pipeline, so the library's CSS reaches the app.
+The official Vite and webpack plugins compile them again and fail (tested with
+`@vanilla-extract/vite-plugin` 5.2.6 and `@vanilla-extract/webpack-plugin` 2.3.27). See
+[Troubleshooting](/guide/troubleshooting#compiled-libraries).
 
 ## Where upstream's own expectations differ {#upstream}
 
@@ -122,9 +139,11 @@ the suite asserts that (footnote ² below).
 ## Not supported {#unsupported}
 
 - webpack 4/5 and Next.js: this is an Rsbuild plugin.
-- The `test` and `outputCss` options of `@vanilla-extract/webpack-plugin` have no counterpart,
-  and its `externals` takes strings and RegExps only here: see the
-  [option mapping](/guide/migration#option-mapping).
+- The `outputCss` option of `@vanilla-extract/webpack-plugin` has no counterpart (CSS follows
+  `output.emitCss`), its `test` is replaced by [`include`](/guide/options#include) /
+  [`exclude`](/guide/options#exclude), and its `externals` takes strings and RegExps only here:
+  see the [option mapping](/guide/migration#option-mapping). Passing `outputCss: false` or a
+  `test` other than the default is an error.
 
 ## Conformance results {#conformance}
 
