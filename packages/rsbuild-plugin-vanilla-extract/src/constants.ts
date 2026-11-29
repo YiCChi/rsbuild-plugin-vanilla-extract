@@ -25,14 +25,8 @@ export const LIB_CSS_LOADER: string = resolveHere('./lib-css.js');
 // matches (see paths.ts).
 export const RUNTIME_DIR_RE: RegExp = pathPattern(RUNTIME_DIR, { prefix: true });
 export const ENTRY_RE: RegExp = pathPattern(ENTRY);
-/** The CSS loader in a request or module identifier, followed by its query. */
-export const CSS_LOADER_QUERY_RE: RegExp = new RegExp(
-  `${pathPattern(CSS_LOADER, { embedded: true }).source}\\?([^!]*)`,
-  pathPattern(CSS_LOADER).flags,
-);
 // Per-environment state shared between the Node side and code executed by importModule.
 export const STORE_NAME = '__RSBUILD_VANILLA_EXTRACT__';
 export const STORE = `globalThis.${STORE_NAME}`;
 export const CSS_TS: RegExp = /\.css\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/;
 export const JS: RegExp = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/;
-export const VIRTUAL_CSS: RegExp = /\.vanilla\.css$/;

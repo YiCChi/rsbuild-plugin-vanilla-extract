@@ -1,13 +1,13 @@
 // Evaluates a style file in the eval layer and turns what it collected into
 // renamed per-scope CSS. Shared by the main loader (exports) and the CSS loader
 // (the CSS of one scope), so both see the same result for the same sources.
-import fs from 'node:fs';
 import path from 'node:path';
 
 import type { Rspack } from '@rsbuild/core';
 import type { FileScope } from '@vanilla-extract/css';
 
 import { ENTRY, LAYER } from './constants';
+import { cssResource } from './css-request';
 import { type LibScopeContext, libEntries, linkedStyleFile } from './lib-css';
 import { cssUrl } from './paths';
 import { type EvalResult, type Processed, processEvalResult, type VanillaCssApi } from './process';
@@ -16,19 +16,6 @@ import type { EnvironmentStore } from './store';
 export const ASSET_RE: RegExp = /__ve_asset_([0-9a-f]+)_/g;
 export const assetMarker = (abs: string): string => `__ve_asset_${Buffer.from(abs).toString('hex')}_`;
 export const fromHex = (h: string): string => Buffer.from(h, 'hex').toString();
-
-/**
- * The resource of a scope's virtual CSS module: the scope's own source file when the
- * scope is one of the project's style files, so that every importer produces the same
- * request (dedupe), and chunking / cacheGroups / url() see that file, not a plugin file.
- * A scope set by hand (a library calling setFileScope) is evaluated
- * through the file that reached it.
- */
-export function cssResource(fileScope: FileScope, file: string, root: string, packageName: string): string {
-  const scopeFile = path.resolve(root, fileScope.filePath);
-  const own = (fileScope.packageName ?? '') === packageName && fs.existsSync(scopeFile);
-  return own ? scopeFile : file;
-}
 
 /** Identity of a file scope, as used to group CSS. */
 export const scopeKey = (fileScope: FileScope): string => `${fileScope.filePath}$$$${fileScope.packageName ?? ''}`;

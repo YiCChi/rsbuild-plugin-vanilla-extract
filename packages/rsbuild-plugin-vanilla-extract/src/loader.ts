@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Rspack } from '@rsbuild/core';
 
 import { COLLECTOR, ENTRY, ENTRY_RE, REGISTRY, STORE } from './constants';
-import { cssHash, cssRequest } from './css-loader';
+import { cssHash, cssRequest } from './css-request';
 import { cssStore } from './css-store';
 import { ASSET_RE, assetMarker, type Evaluated, evaluateStyleFile, fromHex } from './evaluate';
 import {
