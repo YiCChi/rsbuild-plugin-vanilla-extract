@@ -11,10 +11,14 @@ import {
   type RsbuildPlugin,
   type Rspack,
 } from '@rsbuild/core';
-import { afterAll, describe, expect, test } from '@rstest/core';
+import { afterAll, describe, expect, rs, test } from '@rstest/core';
 import { build, installed, loadPlugin, makeFixture, readAll, removeFixtures, veLinks } from './helpers/build';
 
 afterAll(removeFixtures);
+
+// These tests run Rsbuild (builds, watchers, dev servers): a loaded runner (Windows CI)
+// takes well over the 5 s default. Waits inside tests fail first, with their own message.
+rs.setConfig({ testTimeout: 120_000 });
 
 const COMP = `import { style, globalStyle } from '@vanilla-extract/css';
 const a = style({ color: 'red' });

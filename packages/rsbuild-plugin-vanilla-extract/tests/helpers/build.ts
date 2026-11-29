@@ -106,10 +106,25 @@ export function writeFileAtomic(file: string, content: string): void {
   fs.renameSync(tmp, file);
 }
 
-/** Resolves once `check()` holds (polled); rejects after `timeout` ms with `describe()` in the message. */
-export async function waitUntil(check: () => boolean, describe: () => string, timeout = 60_000): Promise<void> {
+export interface WaitOptions {
+  timeout?: number;
+  /** A state that `check()` can no longer reach from: a message to fail with right away, else undefined. */
+  fail?: () => string | undefined;
+}
+
+/**
+ * Resolves once `check()` holds (polled); rejects as soon as `fail()` returns a message, or
+ * after `timeout` ms, with `describe()` in the message.
+ */
+export async function waitUntil(
+  check: () => boolean,
+  describe: () => string,
+  { timeout = 60_000, fail }: WaitOptions = {},
+): Promise<void> {
   const start = Date.now();
   while (!check()) {
+    const wrong = fail?.();
+    if (wrong) throw new Error(`${wrong}, waiting for ${describe()}`);
     if (Date.now() - start > timeout) throw new Error(`timed out after ${timeout} ms waiting for ${describe()}`);
     await new Promise((r) => setTimeout(r, 50));
   }

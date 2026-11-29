@@ -147,7 +147,12 @@ The plugin takes such a file for compiled output, also while it evaluates a styl
 imports it: the file runs as it is, without a file scope, and the relative `.css` files it
 imports go into the CSS of that style file, before its own rules. A style file of the app that
 composes a class of an excluded library brings the library's CSS along, even when no JS of the
-app imports the library.
+app imports the library. Rslib bundleless builds are the exception: there the CSS is not carried,
+since the output would import a file of another package.
+
+So `exclude` is for compiled output only. A vanilla-extract source file that matches it (a
+`.css.ts` that calls `style()`) fails with `Styles were unable to be assigned to a file` when a
+style file imports it (see [Troubleshooting](/guide/troubleshooting#unassigned-styles)).
 
 The plugin already leaves alone the compiled output of the official integrations, such as the
 `dist/button.css.js` of a library built with `@vanilla-extract/rollup-plugin`: a style file
