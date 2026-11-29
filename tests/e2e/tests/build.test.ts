@@ -384,6 +384,7 @@ export const box = style({ color: 'red' });
 // reported by Rspack (for the module in the main graph and for its eval-layer copy); the
 // style files importing it do not add their own copy.
 describe('error reporting', () => {
+  // Rsbuild prints `File: ` with the OS separator when the error names an absolute path.
   const syntaxError = (s: string) => s.replace(/export const (\w+) =/, 'export const = ;\nexport const $1 =');
   const files = (rel: string, fn: (s: string) => string) => ({ ...APP, [rel]: fn(APP[rel] as string) });
 
@@ -391,8 +392,8 @@ describe('error reporting', () => {
     const dir = makeFixture('err-style', files('src/theme.css.ts', syntaxError));
     const r = await build(dir);
     expect(r.ok).toBe(false);
-    expect(r.log).toMatch(/File: \.\/src\/theme\.css\.ts:/);
-    expect(r.log).not.toMatch(/File: \.\/src\/button\.css\.ts/);
+    expect(r.log).toMatch(/File: \.[\\/]src[\\/]theme\.css\.ts:/);
+    expect(r.log).not.toMatch(/File: \.[\\/]src[\\/]button\.css\.ts/);
     // The module itself and its eval-layer copy (`|vanilla-extract`).
     expect(count(r.log, 'Syntax Error')).toBe(2);
   });
@@ -404,8 +405,8 @@ describe('error reporting', () => {
     );
     const r = await build(dir);
     expect(r.ok).toBe(false);
-    expect(r.log).toMatch(/src\/tokens\.ts\|vanilla-extract/);
-    expect(r.log).not.toMatch(/File: \.\/src\/button\.css\.ts/);
+    expect(r.log).toMatch(/src[\\/]tokens\.ts\|vanilla-extract/);
+    expect(r.log).not.toMatch(/File: \.[\\/]src[\\/]button\.css\.ts/);
     expect(count(r.log, 'Syntax Error')).toBe(1);
   });
 

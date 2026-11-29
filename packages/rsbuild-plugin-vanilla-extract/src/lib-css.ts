@@ -37,7 +37,7 @@ import type { Rspack } from '@rsbuild/core';
 import type { FileScope } from '@vanilla-extract/css';
 import { CSS_LOADER, CSS_TS } from './constants';
 import type { ExternalData, ExternalsFunction, ExternalValue } from './externals';
-import { pathPattern, relativePosix } from './paths';
+import { pathKey, pathPattern, type ResolveApi, relativePosix } from './paths';
 
 /** Name of the Rsbuild plugin Rslib adds to bundleless environments. */
 export const RSLIB_LIB_CSS_PLUGIN = 'rsbuild:lib-css';
@@ -128,12 +128,6 @@ export function libCssRootDir(rules: Rspack.RuleSetRules | undefined): string | 
   return visit(rules);
 }
 
-/** A path as a key of the entry map: resolved, and case-folded on Windows. */
-const entryKey = (p: string): string => {
-  const abs = path.resolve(p);
-  return path.sep === '\\' ? abs.toLowerCase() : abs;
-};
-
 const realPath = (p: string): string => {
   try {
     return fs.realpathSync(p);
@@ -142,8 +136,39 @@ const realPath = (p: string): string => {
   }
 };
 
-/** Entry modules: real path (as Rspack reports the module) -> path as the entry names it. */
-export type LibEntries = ReadonlyMap<string, string>;
+/**
+ * Entry modules: real path (as Rspack reports the module) -> path as the entry names it.
+ * Keys are paths (`pathKey`), on insert and on lookup: on Windows, Rspack's resource path
+ * and the entry's realpath may differ in case or separators.
+ */
+export class LibEntries {
+  private readonly map = new Map<string, string>();
+
+  constructor(
+    entries: Iterable<readonly [string, string]> = [],
+    private readonly api: ResolveApi = path,
+  ) {
+    for (const [real, named] of entries) this.set(real, named);
+  }
+
+  set(real: string, named: string): this {
+    this.map.set(pathKey(real, this.api), named);
+    return this;
+  }
+
+  /** The path the entry gives for the module at `segments` (resolved, as `path.resolve`). */
+  get(...segments: string[]): string | undefined {
+    return this.map.get(pathKey(this.api.resolve(...segments), this.api));
+  }
+
+  values(): IterableIterator<string> {
+    return this.map.values();
+  }
+
+  get size(): number {
+    return this.map.size;
+  }
+}
 
 type EntryValue = string | string[] | { import?: string | string[] } | undefined;
 const entriesByCompilation = new WeakMap<object, Promise<LibEntries>>();
@@ -159,21 +184,21 @@ export function libEntries(
   ctx: Pick<Rspack.LoaderContext<unknown>, '_compiler' | '_compilation'>,
 ): Promise<LibEntries> {
   const key = ctx._compilation ?? ctx._compiler;
-  if (!key) return Promise.resolve(new Map());
+  if (!key) return Promise.resolve(new LibEntries());
   let found = entriesByCompilation.get(key);
   if (!found) {
     found = (async () => {
       const compiler = ctx._compiler as unknown as { options: { entry: unknown; context?: string } };
       const option = compiler.options.entry;
       const entries = (typeof option === 'function' ? await option() : option) as Record<string, EntryValue>;
-      const out = new Map<string, string>();
+      const out = new LibEntries();
       const context = compiler.options.context ?? process.cwd();
       for (const value of Object.values(entries ?? {})) {
         const raw = typeof value === 'object' && value !== null && !Array.isArray(value) ? value.import : value;
         for (const r of ([] as string[]).concat(raw ?? [])) {
           if (!path.isAbsolute(r) && !r.startsWith('.')) continue;
           const abs = path.resolve(context, r);
-          out.set(entryKey(realPath(abs)), abs);
+          out.set(realPath(abs), abs);
         }
       }
       return out;
@@ -195,7 +220,7 @@ export interface LibScopeContext {
 }
 
 /** Where a style file's output goes: the path its entry gives (a symlink), else its own. */
-export const outputPathOf = (file: string, entries: LibEntries): string => entries.get(entryKey(file)) ?? file;
+export const outputPathOf = (file: string, entries: LibEntries): string => entries.get(file) ?? file;
 
 /**
  * The style file that emits `fileScope`'s CSS in the library output, when it is another
@@ -209,8 +234,7 @@ export function linkedStyleFile(
 ): string | undefined {
   if ((fileScope.packageName ?? '') !== packageName) return undefined;
   if (fileScope.filePath === relativePosix(root, file)) return undefined;
-  const abs = path.resolve(root, fileScope.filePath);
-  return CSS_TS.test(abs) ? entries.get(entryKey(abs)) : undefined;
+  return CSS_TS.test(fileScope.filePath) ? entries.get(root, fileScope.filePath) : undefined;
 }
 
 export interface LibCssImport {

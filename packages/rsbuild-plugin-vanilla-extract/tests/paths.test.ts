@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { describe, expect, test } from '@rstest/core';
 import { CSS_LOADER, CSS_LOADER_QUERY_RE, ENTRY, ENTRY_RE, RUNTIME_DIR, RUNTIME_DIR_RE } from '../src/constants';
-import { cssUrl, pathPattern, relativePosix, toPosix } from '../src/paths';
+import { cssUrl, pathKey, pathPattern, relativePosix, toPosix } from '../src/paths';
 
 const win = path.win32;
 const posix = path.posix;
@@ -28,6 +28,21 @@ describe('toPosix / relativePosix', () => {
     expect(relativePosix('C:\\work\\app', 'C:\\work\\lib\\x.css.ts', win)).toBe('../lib/x.css.ts');
     expect(relativePosix('C:\\work\\app', 'D:\\lib\\x.css.ts', win)).toBe('D:/lib/x.css.ts');
     expect(relativePosix('\\\\server\\share\\app', '\\\\server\\share\\app\\src\\x.css.ts', win)).toBe('src/x.css.ts');
+  });
+});
+
+describe('pathKey', () => {
+  test('Windows: one key for every spelling of a file (case, separators, `.` and `..`)', () => {
+    const key = pathKey('C:\\work\\app\\src\\a.css.ts', win);
+    expect(pathKey('c:/work/app/src/a.css.ts', win)).toBe(key);
+    expect(pathKey('C:\\Work\\App\\src\\.\\x\\..\\A.css.ts', win)).toBe(key);
+    expect(pathKey('C:\\work\\app\\src\\b.css.ts', win)).not.toBe(key);
+    expect(pathKey('D:\\work\\app\\src\\a.css.ts', win)).not.toBe(key);
+  });
+
+  test('POSIX: file names are case-sensitive; the path is resolved', () => {
+    expect(pathKey('/app/src/./x/../a.css.ts', posix)).toBe('/app/src/a.css.ts');
+    expect(pathKey('/app/src/A.css.ts', posix)).not.toBe(pathKey('/app/src/a.css.ts', posix));
   });
 });
 
