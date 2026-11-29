@@ -13,7 +13,7 @@ releases: [CONTRIBUTING.md](./CONTRIBUTING.md).
 | `tests/e2e`                               | `@rsbuild-plugin-vanilla-extract/e2e`          | Rsbuild builds, dev server, watch mode, persistent cache, browser HMR (Playwright)                                      |
 | `tests/conformance`                       | `@rsbuild-plugin-vanilla-extract/conformance`  | vanilla-extract's fixtures built with this plugin and `@vanilla-extract/webpack-plugin`, compared                       |
 | `tests/integrations`                      | `@rsbuild-plugin-vanilla-extract/integrations` | Rslib, Rstest, Rspress, storybook-rsbuild, Modern.js through their CLIs; the docs' snippets, options and links          |
-| `tests/release`                           | `@rsbuild-plugin-vanilla-extract/release`      | tests of `scripts/release.mjs` (`node:test`)                                                                            |
+| `tests/release`                           | `@rsbuild-plugin-vanilla-extract/release`      | tests of `scripts/release.mjs` and of the repository's facts (`node:test`)                                              |
 | `docs`                                    |                                                | user docs, and `design.md` for contributors                                                                             |
 | `scripts`                                 |                                                | `ensure-plugin-dist.mjs` (builds `dist/` when stale), `lint-package.mjs`, `check-compat.mjs`, `release.mjs`, `pnpm.mjs` |
 
@@ -47,10 +47,9 @@ The browser tests need Chromium:
 it they skip on a local machine; with `CI` set they fail.
 
 CI (`.github/workflows/ci.yml`) runs the format check, lint, typecheck, tests and
-`lint:package` on Linux and Windows; on Linux with every Node.js release line that is not
-end-of-life, the oldest at the floor of `engines`. `check:compat` runs on the lowest and
-latest `@rsbuild/core` and `@vanilla-extract/css`. CI also runs once a week. Its last job,
-`CI`, passes when all the others pass; branch protection requires it.
+`lint:package` on Linux and Windows; on Linux with the `engines` floor and newer Node.js
+release lines. `check:compat` runs on the lowest and latest `@rsbuild/core` and
+`@vanilla-extract/css`. CI also runs once a week.
 
 ## Docs
 

@@ -64,17 +64,15 @@ Repository settings:
   pull requests".
 - Environments: create `npm`, with deployment branches and tags limited to the branch
   `main`.
-- Branch protection of `main`: require the check `CI` from GitHub Actions. It is the last
-  job of `ci.yml` and fails when any other job fails or is cancelled, so the required check
-  keeps its name when the matrix versions change. The release pull request gets it from
-  the CI run that the release workflow dispatches on the `release` branch. Do not protect
-  `release`: the workflow force-pushes it.
+- Branch protection of `main`: require the check `CI` (GitHub Actions), the last job of
+  `ci.yml`. The release pull request gets it from the CI run the release workflow
+  dispatches. Do not protect `release`: the workflow force-pushes it.
 
 ### Publishing by hand
 
 npm trusts a workflow only for a package that exists, so the first version of a new package
-is published by hand. Until it is on npm, the release workflow does nothing for it and says
-so in a notice. Step 1 also publishes a version that the workflow cannot.
+is published by hand. Until it is on npm, the release workflow does nothing and says so in
+a notice. Step 1 is also the fallback of "When publishing fails".
 
 1. Check out the commit of the version (clean, on `main`) and publish it, with an npm
    account that has two-factor authentication:

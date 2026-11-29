@@ -57,9 +57,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every Node release line that is not end-of-life, the oldest at the floor of the
-        # plugin's `engines` (exact, checked by tests/release), the others at their latest
-        # release.
+        # The floor of the plugin's `engines` (exact, checked by tests/release), then newer
+        # Node release lines at their latest release.
         node-version: ['22.22.0', 24, 26]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -190,8 +189,8 @@ jobs:
       - run: pnpm check:compat ${{ matrix.rsbuild }} ${{ matrix.vanilla-extract }}
 
   # The one check that branch protection requires (CONTRIBUTING.md): the names of the jobs
-  # above carry versions, which change with the matrix. Fails when a job failed or was
-  # cancelled; a skipped job (`intents` outside pull requests) passes.
+  # above carry versions, which change with the matrix. Passes when every job succeeded,
+  # `intents` may be skipped (outside pull requests); any other result fails.
   ci:
     name: CI
     needs: [intents, test, windows, compat]
@@ -203,7 +202,7 @@ jobs:
       - run: |
           node -e '
             const failed = Object.entries(JSON.parse(process.env.NEEDS))
-              .filter(([, job]) => !["success", "skipped"].includes(job.result));
+              .filter(([id, job]) => job.result !== "success" && !(id === "intents" && job.result === "skipped"));
             for (const [id, job] of failed) console.log(`::error::${id}: ${job.result}`);
             process.exitCode = failed.length ? 1 : 0;
           '
