@@ -1,13 +1,6 @@
 # Differences from @vanilla-extract/webpack-plugin
 
-Compared with `@vanilla-extract/webpack-plugin` registered on Rsbuild as
-Rsbuild's guide describes. The conformance suite builds vanilla-extract's own test fixtures
-(upstream commit `995d1e8`) and four of its own with both plugins, and compares exports,
-DOM, CSS, production JavaScript and screenshots; the compiled-library row comes from
-`tests/integrations`. The generated results and the full list of development-name
-deviations are in [tests/conformance/README.md](../tests/conformance/README.md).
-
-Production output is the same except for the side-effects and exported-asset rows below.
+In production builds, output matches `@vanilla-extract/webpack-plugin` (on Rsbuild) with a few targeted improvements for `"sideEffects": false` packages, dynamic route directories, and precompiled libraries. Development debug class names and build-time module evaluation follow Rspack's export-based and layer-based model instead of Babel and child compilers.
 
 | Case                                                                       | Webpack plugin                                   | This plugin                                        |
 | -------------------------------------------------------------------------- | ------------------------------------------------ | -------------------------------------------------- |
@@ -19,26 +12,16 @@ Production output is the same except for the side-effects and exported-asset row
 | Debug class names                                                          | named after variables (Babel)                    | named after exports (below)                        |
 | webpack 5, Next.js                                                         | supported                                        | not supported                                      |
 
-The `[id]` failure comes from the child compiler's output name: `[id]` is escaped as `[\id\]`
-and Rspack 2.3 keeps the backslashes, so the asset the plugin looks up does not exist.
+The `[id]` failure in the webpack plugin comes from the child compiler's output name: `[id]` is escaped as `[\id\]` and Rspack 2.3 preserves the backslashes, so the asset lookup fails.
 
 ## Debug class names
 
-The official plugins pass each variable name to vanilla-extract through a Babel transform.
-This plugin names identifiers after the export that holds them, once the style file has run.
-`'short'` names and `identifiers` functions are not affected. The differences follow four
-rules:
+The official plugins pass each variable name to vanilla-extract through a Babel transform. This plugin names identifiers after the export that holds them, once the style file has run. `'short'` names and `identifiers` functions are not affected. The differences follow four rules:
 
-- `not-exported`: no export holds the value. It keeps the file name only, or the id
-  vanilla-extract gives it (a recipe variant). Local variables, `export default`, calls
-  nested in a composition, local `createVar()` and `layer()` fall here.
-- `escaped-key`: characters outside `[A-Za-z0-9_-]` in a `styleVariants` key become `_`, in
-  JavaScript and CSS alike. The official plugins keep them in JavaScript and escape them in
-  the selector.
-- `named-by-export`: an export holds a value vanilla-extract created without an id (a recipe
-  without `base`, `sprinkles({...})`, CommonJS `exports.x = style(...)`). It gets the export's
-  name; Babel names declarations only.
-- `array-index`: a value in an exported array gets its index.
+- **Unexported values**: When no export holds a value, it keeps the file name prefix only, or the id vanilla-extract assigns internally (such as a recipe variant). Local variables, `export default`, calls nested inside compositions, local `createVar()`, and `layer()` fall into this category.
+- **Escaped `styleVariants` keys**: Characters outside `[A-Za-z0-9_-]` in a `styleVariants` key become `_` in both JavaScript and CSS. The official plugins keep the raw character in JavaScript and escape it in the CSS selector.
+- **Exports without an internal id**: When an export holds a value created without a Babel variable id (a `recipe` without `base`, `sprinkles({...})`, or CommonJS `exports.x = style(...)`), it receives the export's name rather than only the file prefix.
+- **Exported arrays**: Values inside an exported array receive their numeric array index (for example, `card_list_0__…`).
 
 | Code                                                         | Official                                            | This plugin                 |
 | ------------------------------------------------------------ | --------------------------------------------------- | --------------------------- |
@@ -60,18 +43,15 @@ rules:
 
 ## Evaluation
 
-The webpack plugin starts a child compiler per style file and runs the result with `eval`.
-This plugin runs `importModule` in a layer of the main compilation, which sets these rules
-for the modules a style file imports:
+The webpack plugin starts a child compiler per style file and runs the result with `eval`. This plugin runs `importModule` in a layer of the main compilation, which sets these rules for the modules a style file imports:
 
-- Your loaders and other plugins' rules do not apply. TypeScript, and JavaScript outside
-  `node_modules`, go through SWC with the parser, decorator, class field and JSX settings of
-  your config (no SWC plugins, browser targets or React Refresh); JavaScript in
-  `node_modules` runs as it is; JSON is JSON; anything else is an asset placeholder.
-- `resolve.alias`, tsconfig paths, `source.define` and file watching apply.
-- Your externals apply to the output only. Inside the layer, only `@vanilla-extract/css`,
-  Node built-ins and the plugin's `externals` option are external.
+- Your loaders and other plugins' rules do not apply. TypeScript, and JavaScript outside `node_modules`, go through SWC with the parser, decorator, class field, and JSX settings of your config (no SWC plugins, browser targets, or React Refresh); JavaScript in `node_modules` runs as it is; JSON is JSON; anything else is an asset placeholder.
+- `resolve.alias`, tsconfig paths, `source.define`, and file watching apply.
+- Your externals apply to the output only. Inside the layer, only `@vanilla-extract/css`, Node built-ins, and the plugin's `externals` option are external.
 - Module Federation `shared` packages cannot be imported (a build error).
 
-Both plugins drop `import './reset.css'` inside a style file, and both load
-`@vanilla-extract/css` from the project root, so a library's style files use the app's copy.
+Both plugins drop `import './reset.css'` inside a style file, and both load `@vanilla-extract/css` from the project root, so a library's style files use the app's copy.
+
+## Conformance verification
+
+Compared against `@vanilla-extract/webpack-plugin` registered on Rsbuild as described in Rsbuild's CSS-in-JS guide. The conformance suite builds vanilla-extract's own test fixtures (upstream commit `995d1e8`) and four of its own with both plugins, comparing exports, DOM, CSS, production JavaScript, and screenshots; the compiled-library case is verified separately in the integration suite. See the generated results and full list of development-name deviations in [tests/conformance/README.md](../tests/conformance/README.md).

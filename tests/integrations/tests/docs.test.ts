@@ -57,13 +57,7 @@ const SNIPPET_PAGES = [
     .map((f) => `docs/${f}`),
 ];
 /** The pages whose links are checked. */
-const LINK_PAGES = [
-  ...SNIPPET_PAGES,
-  'README.md',
-  'CONTRIBUTING.md',
-  `${PLUGIN}/CHANGELOG.md`,
-  'tests/conformance/README.md',
-];
+const LINK_PAGES = [...SNIPPET_PAGES, 'CONTRIBUTING.md', `${PLUGIN}/CHANGELOG.md`, 'tests/conformance/README.md'];
 
 const FENCE = /^```(\w*)([^\n]*)\n([\s\S]*?)^```$/gm;
 
@@ -544,5 +538,14 @@ describe('links', () => {
 
   test('the differences page links the conformance results', () => {
     expect(read(REPO, 'docs/differences.md')).toContain('](../tests/conformance/README.md)');
+  });
+
+  test('root README.md links to packages/rsbuild-plugin-vanilla-extract/README.md', () => {
+    const rootReadme = path.join(REPO, 'README.md');
+    const stat = fs.lstatSync(rootReadme);
+    const target = stat.isSymbolicLink()
+      ? posix(fs.readlinkSync(rootReadme))
+      : fs.readFileSync(rootReadme, 'utf8').trim();
+    expect(target).toBe(README);
   });
 });
