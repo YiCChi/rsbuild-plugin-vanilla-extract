@@ -127,10 +127,33 @@ export function link(at: string, target: string): void {
   fs.symlinkSync(target, at, 'junction');
 }
 
+// Shrinking writes (`data.length < prevLen`) write before `ftruncateSync`, leaving trailing
+// old bytes briefly visible; callers asserting zero intermediate errors on a shrinking edit
+// should pass `{ atomic: true }`.
+function writeInPlace(file: string, data: Buffer): void {
+  const prevLen = fs.statSync(file).size;
+  const fd = fs.openSync(file, 'r+');
+  try {
+    let offset = 0;
+    while (offset < data.length) {
+      offset += fs.writeSync(fd, data, offset, data.length - offset, offset);
+    }
+    if (data.length < prevLen) fs.ftruncateSync(fd, data.length);
+    if (data.length === 0) {
+      const now = new Date();
+      fs.futimesSync(fd, now, now);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /**
  * Rewrite a file of the fixture through `fn`. `atomic` saves like many editors do:
  * write a temp file, then rename it over the original (the temp file lives outside
- * the watched sources, so that only the rename is seen).
+ * the watched sources, so that only the rename is seen). In-place writes (`atomic: false`)
+ * overwrite without `O_TRUNC` so concurrent readers never observe a 0-byte truncated file
+ * (for shrinking edits where zero intermediate errors are required, pass `{ atomic: true }`).
  */
 export function edit(dir: string, rel: string, fn: (s: string) => string, { atomic = false } = {}): void {
   const p = path.join(dir, rel);
@@ -138,7 +161,7 @@ export function edit(dir: string, rel: string, fn: (s: string) => string, { atom
   const after = fn(before);
   if (after === before) throw new Error(`edit of ${rel} changed nothing`);
   if (!atomic) {
-    fs.writeFileSync(p, after);
+    writeInPlace(p, Buffer.from(after));
     return;
   }
   const tmp = path.join(dir, '.edits', `${path.basename(p)}.${process.pid}.tmp`);
@@ -147,10 +170,10 @@ export function edit(dir: string, rel: string, fn: (s: string) => string, { atom
   fs.renameSync(tmp, p);
 }
 
-/** Save a file of the fixture without changing it. */
+/** Save a file of the fixture without changing it (in place, without truncating to 0 bytes). */
 export function touch(dir: string, rel: string): void {
   const p = path.join(dir, rel);
-  fs.writeFileSync(p, fs.readFileSync(p));
+  writeInPlace(p, fs.readFileSync(p));
 }
 
 /** One line per finished build (Rsbuild logs `built in` or `build failed in`). */
