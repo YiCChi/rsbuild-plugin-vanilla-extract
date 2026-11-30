@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+### Patch Changes
+
+- Rslib bundleless: a style file that imports a compiled vanilla-extract library now ships that library's CSS in the output.
+
 ## 0.1.1
 
 ### Patch Changes
