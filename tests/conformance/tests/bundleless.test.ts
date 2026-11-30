@@ -13,14 +13,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { childEnv, rmDir, runNode, trackChild } from '@rsbuild-plugin-vanilla-extract/harness';
+import { probeChromium } from '@rsbuild-plugin-vanilla-extract/harness/browser';
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
-import { type Browser, chromium } from 'playwright';
+import type { Browser } from 'playwright';
 
 import { diffPng, launch, openPage, type PageResult } from './helpers/browser';
 import { normalizeCss, topLevelNodes } from './helpers/css';
 import {
   build,
-  childEnv,
   FIXTURES,
   fixtureDir,
   installed,
@@ -32,11 +33,7 @@ import {
   styleFiles,
 } from './helpers/project';
 
-const launchError: Error | undefined = await chromium.launch().then(
-  (b) => b.close().then(() => undefined),
-  (e: Error) => e,
-);
-if (launchError && process.env.CI) throw launchError;
+const launchError = await probeChromium();
 
 const spec = FIXTURES.find((f) => f.name === 'themed');
 if (!spec) throw new Error('no themed fixture');
@@ -70,19 +67,9 @@ export default defineConfig({
 });
 `;
 
-function run(bin: string, args: string[], cwd: string): Promise<{ ok: boolean; log: string }> {
-  return new Promise((resolve, reject) => {
-    const p = spawn(process.execPath, [bin, ...args], { cwd, env: childEnv() });
-    let log = '';
-    p.stdout.on('data', (d) => {
-      log += d;
-    });
-    p.stderr.on('data', (d) => {
-      log += d;
-    });
-    p.on('error', reject);
-    p.on('close', (code) => resolve({ ok: code === 0, log }));
-  });
+async function run(bin: string, args: string[], cwd: string): Promise<{ ok: boolean; log: string }> {
+  const { ok, log } = await runNode([bin, ...args], cwd);
+  return { ok, log };
 }
 
 /** What each style module of the library exports, serialized like the probe pages do, in Node (CSS imports stubbed). */
@@ -101,7 +88,7 @@ ${PROBE_RUNTIME}
 const modules = {\n${files.map((f, i) => `  ${JSON.stringify(f)}: m${i},`).join('\n')}\n};
 process.stdout.write(JSON.stringify(ser(modules, new Set())));`;
   return new Promise((resolve, reject) => {
-    const p = spawn(process.execPath, ['--input-type=module', '-e', script], { cwd: dir, env: childEnv() });
+    const p = trackChild(spawn(process.execPath, ['--input-type=module', '-e', script], { cwd: dir, env: childEnv() }));
     let out = '';
     let err = '';
     p.stdout.on('data', (d) => {
@@ -163,7 +150,7 @@ describe.skipIf(Boolean(launchError))('Rslib bundleless library (themed)', () =>
 
   afterAll(async () => {
     await browser?.close();
-    if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    if (dir) rmDir(dir);
   });
 
   test('builds: the library (one <name>_css.js and one <name>_css.css per style file), the apps, the consumer', () => {
