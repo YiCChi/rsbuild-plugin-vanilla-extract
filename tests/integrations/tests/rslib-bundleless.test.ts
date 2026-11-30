@@ -20,6 +20,8 @@ import {
   BIN,
   childEnv,
   cleanup,
+  cssImports,
+  FIXTURE_PACKAGES,
   installed,
   link,
   list,
@@ -29,6 +31,7 @@ import {
   readAll,
   ruleOf,
   run,
+  selectors,
 } from './helpers/fixture';
 
 afterAll(async () => {
@@ -54,10 +57,6 @@ async function buildLib(v?: object): Promise<{ dir: string; r: RunResult }> {
   if (!r.ok) console.log(r.log);
   return { dir, r };
 }
-
-/** The side-effect imports (`import "x"` / `require("x")`) of a built module, in order. */
-const cssImports = (js: string): string[] =>
-  [...js.matchAll(/\bimport\s*"([^"]+\.css)"|\brequire\("([^"]+\.css)"\)/g)].map((m) => (m[1] ?? m[2]) as string);
 
 /** Point the package at a single-format `dist/` (the variants' layout). */
 function singleDist(dir: string): void {
@@ -875,24 +874,6 @@ export const uses = style([ext, { margin: 5 }]);
 // library again: a recipe failed ("Invalid export"), plain styles lost all their CSS
 // without an error. `<name>_css.js` is outside their filters.
 describe('consumers that run a vanilla-extract integration', () => {
-  const CONSUMER_PACKAGES = [
-    '@rsbuild/core',
-    'rsbuild-plugin-vanilla-extract',
-    '@vanilla-extract/css',
-    '@vanilla-extract/vite-plugin',
-    '@vanilla-extract/webpack-plugin',
-    'vite',
-    'webpack',
-    'css-loader',
-    'mini-css-extract-plugin',
-  ];
-
-  /** Top-level selectors of a stylesheet (unminified or not), whitespace collapsed. */
-  const selectors = (css: string): string[] =>
-    [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(?:^|})\s*([^{}@][^{}]*?)\s*\{/g)].map((m) =>
-      (m[1] as string).replace(/\s+/g, ' '),
-    );
-
   const libraries = {
     'a library with a recipe (rslib-bundleless)': async () => {
       const { dir, r } = await buildLib();
@@ -914,7 +895,7 @@ describe('consumers that run a vanilla-extract integration', () => {
     const wanted = [...new Set(selectors(libBuild.css))];
     expect(wanted.length).toBeGreaterThanOrEqual(3);
     const consumer = makeFixture('rslib-bundleless-ve-consumer', {
-      packages: CONSUMER_PACKAGES,
+      packages: FIXTURE_PACKAGES['rslib-bundleless-ve-consumer'],
       links: { 'node_modules/ui-kit': libBuild.dir },
       parent: path.dirname(libBuild.dir),
     });

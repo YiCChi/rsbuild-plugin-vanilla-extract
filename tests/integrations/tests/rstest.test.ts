@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, expect, test } from '@rstest/core';
 
-import { BIN, cleanup, makeFixture, type RunResult, run } from './helpers/fixture';
+import { BIN, cleanup, FIXTURE_PACKAGES, makeFixture, type RunResult, run } from './helpers/fixture';
 
 afterAll(cleanup);
 
@@ -24,14 +24,7 @@ let r: RunResult;
 
 beforeAll(async () => {
   dir = makeFixture('rstest-project', {
-    packages: [
-      '@rstest/core',
-      'rsbuild-plugin-vanilla-extract',
-      '@vanilla-extract/css',
-      '@vanilla-extract/recipes',
-      'jsdom',
-      'happy-dom',
-    ],
+    packages: FIXTURE_PACKAGES['rstest-project'],
   });
   reports = path.join(dir, '.reports');
   fs.mkdirSync(reports);

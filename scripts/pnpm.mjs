@@ -1,5 +1,5 @@
 // Runs pnpm from a script (scripts/lint-package.mjs, scripts/check-compat.mjs,
-// scripts/release.mjs), on POSIX and on Windows.
+// scripts/release.mjs, scripts/ensure-plugin-dist.mjs), on POSIX and on Windows.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,14 +26,19 @@ export function pnpmCommand() {
 /** One argument for cmd.exe: quoted when it has anything but plain path characters. */
 export const quote = (arg) => (/^[\w@.,/:\\=+-]+$/.test(arg) ? arg : `"${arg.replace(/"/g, '""')}"`);
 
-/** Run pnpm with `args` in `cwd`; throws when pnpm fails. */
-export function pnpm(args, cwd) {
+/** Run pnpm with `args` and `spawnSync` `options`, returning its result. */
+export function spawnPnpm(args, options = {}) {
   const { file, args: prefix, shell = false } = pnpmCommand();
   const argv = [...prefix, ...args];
   // With a shell, Node joins the command and its arguments unquoted: quote them here.
-  const r = shell
-    ? spawnSync([file, ...argv].map(quote).join(' '), { cwd, stdio: 'inherit', shell: true })
-    : spawnSync(file, argv, { cwd, stdio: 'inherit' });
+  return shell
+    ? spawnSync([file, ...argv].map(quote).join(' '), { ...options, shell: true })
+    : spawnSync(file, argv, options);
+}
+
+/** Run pnpm with `args` in `cwd`; throws when pnpm fails. */
+export function pnpm(args, cwd) {
+  const r = spawnPnpm(args, { cwd, stdio: 'inherit' });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error(`pnpm ${args.join(' ')} failed with exit code ${r.status}`);
 }

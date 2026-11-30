@@ -965,7 +965,7 @@ describe('include / exclude', () => {
     ['include', { include: /[\\/]in[\\/]/ }],
   ] as const)('%s: the other style files are left to the JS pipeline', async (_, options) => {
     const dir = makeFixture('include-exclude', files, veLinks());
-    const out = await build(dir, { mode: 'production' }, options as never);
+    const out = await build(dir, { mode: 'production' }, options);
     expect(compiled(out.js())).toBe(1);
     expect(out.js()).toContain('"build"');
   });
@@ -1041,7 +1041,7 @@ describe('include / exclude', () => {
         composing(legacyUi(`import './assets/8f9a1b.css';\nvar btn = 'legacy_btn__x0';\nexport { btn };\n`)),
         veLinks(),
       );
-      const out = await build(dir, { mode }, { exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/ } as never);
+      const out = await build(dir, { mode }, { exclude: /[\\/]node_modules[\\/]legacy-ui[\\/]/ });
       const css = out.css();
       expect(css).toMatch(/\.legacy_btn__x0\s*\{\s*color: (?:#090807|rgb\(9, 8, 7\))/);
       expect(css.indexOf('legacy_btn__x0')).toBeLessThan(css.indexOf('padding: 3px'));
@@ -1073,7 +1073,7 @@ describe('include / exclude', () => {
       },
       veLinks(),
     );
-    const out = await build(dir, { mode: 'production' }, { include: /[\\/]src[\\/]/ } as never);
+    const out = await build(dir, { mode: 'production' }, { include: /[\\/]src[\\/]/ });
     const css = out.css();
     expect(css).toMatch(/--\w+: #010203/);
     expect(css).toContain('margin: 5px');

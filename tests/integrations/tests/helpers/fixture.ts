@@ -103,9 +103,69 @@ export function link(at: string, target: string): void {
   fs.symlinkSync(target, at, 'junction');
 }
 
+const REACT = ['react', 'react-dom', '@types/react'] as const;
+
+/** Shared package lists per fixture (used across tool tests and `docs.test.ts`). */
+export const FIXTURE_PACKAGES = {
+  'getting-started': ['@rsbuild/core', 'rsbuild-plugin-vanilla-extract', '@vanilla-extract/css'],
+  'rslib-lib': ['@rslib/core', 'rsbuild-plugin-vanilla-extract', '@vanilla-extract/css', '@vanilla-extract/recipes'],
+  'rslib-bundleless-dts': ['@rslib/core', 'rsbuild-plugin-vanilla-extract', '@vanilla-extract/css', 'typescript'],
+  'rstest-project': [
+    '@rstest/core',
+    'rsbuild-plugin-vanilla-extract',
+    '@vanilla-extract/css',
+    '@vanilla-extract/recipes',
+    'jsdom',
+    'happy-dom',
+  ],
+  'rspress-site': [
+    '@rspress/core',
+    'rsbuild-plugin-vanilla-extract',
+    '@vanilla-extract/css',
+    '@vanilla-extract/recipes',
+    ...REACT,
+  ],
+  storybook: [
+    'storybook',
+    'storybook-react-rsbuild',
+    '@rsbuild/core',
+    '@rsbuild/plugin-react',
+    'rsbuild-plugin-vanilla-extract',
+    '@vanilla-extract/css',
+    '@vanilla-extract/recipes',
+    'react',
+    'react-dom',
+    'typescript',
+  ],
+  'modern-app': [
+    '@modern-js/app-tools',
+    '@modern-js/runtime',
+    'rsbuild-plugin-vanilla-extract',
+    '@vanilla-extract/css',
+    '@vanilla-extract/recipes',
+    ...REACT,
+    'typescript',
+  ],
+  'rollup-lib': ['@vanilla-extract/css', '@vanilla-extract/recipes', '@vanilla-extract/rollup-plugin', 'rollup'],
+  'rslib-bundleless-ve-consumer': [
+    '@rsbuild/core',
+    'rsbuild-plugin-vanilla-extract',
+    '@vanilla-extract/css',
+    '@vanilla-extract/vite-plugin',
+    '@vanilla-extract/webpack-plugin',
+    'vite',
+    'webpack',
+    'css-loader',
+    'mini-css-extract-plugin',
+  ],
+} as const satisfies Record<string, readonly string[]>;
+
+export const STORYBOOK_ENV = { STORYBOOK_DISABLE_TELEMETRY: '1' };
+export const STORYBOOK_BUILD_ARGS = ['build', '--output-dir', 'storybook-static', '--disable-telemetry'] as const;
+
 export interface FixtureOptions {
   /** Packages installed for this package to link into `<fixture>/node_modules`. */
-  packages: string[];
+  packages: readonly string[];
   /** Extra links: `node_modules/<name>` (or any relative path) to an absolute directory. */
   links?: Record<string, string>;
   /** Parent directory (default: a new temp directory). */
@@ -132,7 +192,12 @@ export interface RunResult {
 }
 
 /** Run `node <bin> ...args` in `cwd` and collect its output. */
-export function run(bin: string, args: string[], cwd: string, env: Record<string, string> = {}): Promise<RunResult> {
+export function run(
+  bin: string,
+  args: readonly string[],
+  cwd: string,
+  env: Record<string, string> = {},
+): Promise<RunResult> {
   const start = Date.now();
   return new Promise((resolve, reject) => {
     const p = track(spawn(process.execPath, [bin, ...args], { cwd, env: childEnv(env) }));
@@ -231,3 +296,26 @@ export function ruleOf(css: string, className: string): string | undefined {
     .replace(/\s+/g, ' ')
     .trim();
 }
+
+/** The rules of a CSS text, comments stripped, one string each, sorted. */
+export const rules = (css: string): string[] =>
+  css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('}')
+    .map((r) => r.trim())
+    .filter(Boolean)
+    .sort();
+
+/** Classes of the element with `data-testid` in `html`. */
+export const classOf = (html: string, testId: string): string[] =>
+  (new RegExp(`<\\w+ class="([^"]+)" data-testid="${testId}"`).exec(html)?.[1] ?? '').split(' ').filter(Boolean);
+
+/** Top-level selectors of a stylesheet (unminified or not), whitespace collapsed. */
+export const selectors = (css: string): string[] =>
+  [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(?:^|})\s*([^{}@][^{}]*?)\s*\{/g)].map((m) =>
+    (m[1] as string).replace(/\s+/g, ' '),
+  );
+
+/** The side-effect imports (`import "x"` / `require("x")`) of a built module, in order. */
+export const cssImports = (js: string): string[] =>
+  [...js.matchAll(/\bimport\s*"([^"]+\.css)"|\brequire\("([^"]+\.css)"\)/g)].map((m) => (m[1] ?? m[2]) as string);
