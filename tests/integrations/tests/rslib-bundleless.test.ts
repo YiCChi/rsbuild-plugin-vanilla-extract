@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { trackChild } from '@rsbuild-plugin-vanilla-extract/harness';
+import { type ManagedProcess, sleep, startNode, trackChild } from '@rsbuild-plugin-vanilla-extract/harness';
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
 
 import { closeBrowser, launchError, type Probe, probe, serveStatic } from './helpers/browser';
@@ -920,5 +920,81 @@ describe('consumers that run a vanilla-extract integration', () => {
       // The consumer's own style file went through its integration.
       expect(css, out).toMatch(/display:\s*grid/);
     }
+  });
+});
+
+describe('watch mode (rslib build --watch)', () => {
+  const DONE = /built in|build failed in/;
+  const atomicEdit = (dir: string, rel: string, fn: (s: string) => string) => {
+    const target = path.join(dir, rel);
+    const next = fn(fs.readFileSync(target, 'utf8'));
+    const tmp = path.join(dir, '.edits', `${path.basename(target)}.${process.pid}.tmp`);
+    fs.mkdirSync(path.dirname(tmp), { recursive: true });
+    fs.writeFileSync(tmp, next);
+    fs.renameSync(tmp, target);
+  };
+  const step = async (
+    proc: ManagedProcess,
+    dir: string,
+    rel: string,
+    fn: (s: string) => string,
+    check: () => boolean,
+  ) => {
+    const before = proc.count(DONE);
+    atomicEdit(dir, rel, fn);
+    const t = Date.now();
+    while (Date.now() - t < 30_000) {
+      if (proc.count(DONE) > before && check()) return true;
+      await sleep(50);
+    }
+    return false;
+  };
+
+  let dir: string;
+  let proc: ManagedProcess;
+
+  beforeAll(async () => {
+    dir = makeFixture('rslib-bundleless', { packages: LIB_PACKAGES });
+    proc = startNode([BIN.rslib(), 'build', '--watch'], dir, variant({ lib: esmOnly() }));
+  });
+  afterAll(async () => {
+    await proc?.stop();
+  });
+
+  test('initial build emits bundleless style modules and CSS', async () => {
+    expect(await proc.waitFor(DONE, { count: 1, timeout: 60_000 }), proc.log).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'dist/theme/theme_css.css'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'dist/button/button_css.css'))).toBe(true);
+    expect(cssImports(read(dir, 'dist/button/button_css.js'))).toEqual([
+      '../theme/theme_css.css',
+      '../shared_css.css',
+      './button_css.css',
+    ]);
+    expect(read(dir, 'dist/theme/theme_css.css')).toMatch(/hotpink|rgb\(255,\s*105,\s*180\)|#ff69b4/);
+    expect(read(dir, 'dist/button/button_css.css')).toMatch(/font-weight:\s*700/);
+  });
+
+  test('editing a style file updates only its CSS output', async () => {
+    const ok = await step(
+      proc,
+      dir,
+      'src/button/button.css.ts',
+      (s) => s.replace('fontWeight: 700', 'fontWeight: 600'),
+      () => /font-weight:\s*600/.test(read(dir, 'dist/button/button_css.css')),
+    );
+    expect(ok, proc.log.slice(-2000)).toBe(true);
+    expect(proc.log).not.toMatch(/importModule|Module executor stopped/);
+  });
+
+  test('editing an imported plain ts dependency updates the defining scope CSS', async () => {
+    const ok = await step(
+      proc,
+      dir,
+      'src/theme/tokens.ts',
+      (s) => s.replace('rgb(255, 105, 180)', 'rgb(0, 128, 0)'),
+      () => /: green;|rgb\(0,\s*128,\s*0\)/.test(read(dir, 'dist/theme/theme_css.css')),
+    );
+    expect(ok, proc.log.slice(-2000)).toBe(true);
+    expect(proc.log).not.toMatch(/importModule|Module executor stopped/);
   });
 });

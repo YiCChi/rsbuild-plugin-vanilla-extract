@@ -217,7 +217,7 @@ Alongside `pluginVanillaExtract`, the package exports `PLUGIN_NAME` (`'rsbuild:v
 - **Development class names follow exports**: Values not assigned to an export keep the file name prefix only (`card__…` instead of `card_internal__…`). Production (`'short'`) names are identical.
 - **Evaluation layer rules and assets**: Modules imported by style files use the plugin's evaluation rules rather than your custom loaders. TypeScript and non-`node_modules` JS run through SWC using your config's parser, decorator, class field, and JSX settings (without SWC plugins, browser targets, or React Refresh); `node_modules` JS runs as-is; JSON loads as JSON; other imports resolve to placeholder URL strings in CSS (queries like `?react` are dropped) and `undefined` for named exports.
 - **No plain CSS or top-level `await` in style files**: `import './reset.css'` inside a style file does not reach output — import plain CSS from app code instead. Top-level `await` in style files is not supported.
-- **No Module Federation `shared` imports**: Style files cannot import packages configured as Module Federation `shared`.
+- **No Module Federation `shared` imports; Module Federation and UMD untested**: Style files cannot import packages configured as Module Federation `shared`. Module Federation and UMD output formats are not tested.
 - **Rspack 2.3 CSS HMR**: Editing a style file reloads all stylesheets on the page, and two updates within 50 ms can fall back to a full page reload (same behavior as `@vanilla-extract/webpack-plugin` on Rspack 2.3).
 
 For error messages and fixes, see [troubleshooting.md](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/blob/main/docs/troubleshooting.md).
