@@ -50,19 +50,21 @@ interface Session {
 function editSession(label: string, s: Session) {
   const step = async (rel: string, fn: (src: string) => string, expected: string, atomic: boolean) => {
     const p = s.proc();
+    const before = p.count(BUILD_DONE);
     edit(s.dir(), rel, fn, { atomic });
-    // Wait for the new CSS (an edit may take more than one build to settle), then
-    // check that no build failed on the way.
+    // Wait for a build finished after this edit and for the new CSS (an edit may take
+    // more than one build to settle), then check that no build failed on the way.
     const t = Date.now();
     let text = '';
     while (Date.now() - t < 30_000) {
+      if (p.count(BUILD_FAILED) > 0) break;
       text = await s.readCss();
-      if (text.includes(expected) || p.count(BUILD_FAILED) > 0) break;
+      if (p.count(BUILD_DONE) > before && text.includes(expected)) break;
       await sleep(50);
     }
-    expect(p.count(BUILD_FAILED), p.log.slice(-3000)).toBe(0);
+    expect(p.count(BUILD_FAILED), p.log).toBe(0);
     expect(p.log).not.toMatch(/Module executor stopped|\berror\b/);
-    expect(text, p.log.slice(-1500)).toContain(expected);
+    expect(text, p.log).toContain(expected);
   };
 
   test(`${label}: initial build`, async () => {
@@ -100,8 +102,8 @@ function editSession(label: string, s: Session) {
     const p = s.proc();
     const before = p.count(BUILD_DONE);
     touch(s.dir(), 'src/card.css.ts');
-    expect(await p.waitFor(BUILD_DONE, before + 1, 30_000), p.log.slice(-2000)).toBe(true);
-    expect(p.count(BUILD_FAILED), p.log.slice(-3000)).toBe(0);
+    expect(await p.waitFor(BUILD_DONE, before + 1, 30_000), p.log).toBe(true);
+    expect(p.count(BUILD_FAILED), p.log).toBe(0);
     expect(await s.readCss()).toContain('border-width: 1px');
     await step('src/card.css.ts', (src) => src.replace('borderWidth: 1', 'borderWidth: 3'), 'border-width: 3px', false);
   });
@@ -128,18 +130,24 @@ function editSession(label: string, s: Session) {
     edit(s.dir(), 'src/button.css.ts', (src) =>
       src.replace('export const base', 'export const base = ;\nexport const base2'),
     );
-    expect(await until(() => p.count(BUILD_FAILED) > failed), p.log.slice(-2000)).toBe(true);
+    expect(await until(() => p.count(BUILD_FAILED) > failed), p.log).toBe(true);
     const done = p.count(BUILD_DONE);
     touch(s.dir(), 'src/card.css.ts');
-    expect(await until(() => p.count(BUILD_DONE) > done), p.log.slice(-2000)).toBe(true);
+    expect(await until(() => p.count(BUILD_DONE) > done), p.log).toBe(true);
+    const afterTouch = p.count(BUILD_DONE);
     edit(s.dir(), 'src/button.css.ts', (src) =>
       src.replace('export const base = ;\nexport const base2', 'export const base'),
     );
     const fixed = await until(async () => {
       const text = await s.readCss();
-      return text.includes('font-size: 40px') && text.includes('border-width: 3px') && lastBuild(p) === 'ok';
+      return (
+        p.count(BUILD_DONE) > afterTouch &&
+        text.includes('font-size: 40px') &&
+        text.includes('border-width: 3px') &&
+        lastBuild(p) === 'ok'
+      );
     });
-    expect(fixed, p.log.slice(-3000)).toBe(true);
+    expect(fixed, p.log).toBe(true);
     expect(p.log).not.toMatch(/Module executor stopped/);
   });
 }
