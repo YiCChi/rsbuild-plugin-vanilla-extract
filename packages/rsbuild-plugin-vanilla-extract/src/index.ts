@@ -33,6 +33,7 @@ import {
   unmatchedDtsShim,
 } from './lib-css';
 import type { LoaderOptions } from './loader';
+import { isOwnRule, markOwnRule } from './own-rules';
 import { findPackageName, relativePosix } from './paths';
 import { acquireEnvironmentStore, type EnvironmentStore, resolveVanillaExtract } from './store';
 import { baseEvalSwcOptions, findSwcOptions, inheritSwcOptions } from './swc-options';
@@ -167,19 +168,6 @@ const stableStringify = (value: unknown): string =>
 
 type LoaderMode = LoaderOptions['mode'];
 
-// Rules added by any instance of the plugin, and the fences around foreign rules. One
-// set for all instances: with environment-level plugins (`environments.<name>.plugins`,
-// Rstest projects) every instance sees the compilers of all environments, and must
-// neither fence another instance's rules (its runtime rule would never apply) nor
-// fence a fence again.
-const OWN_RULES = Symbol.for('rsbuild-plugin-vanilla-extract.rules');
-type GlobalWithRules = typeof globalThis & { [OWN_RULES]?: WeakSet<object> };
-function ownRules(): WeakSet<object> {
-  const g = globalThis as GlobalWithRules;
-  g[OWN_RULES] ??= new WeakSet();
-  return g[OWN_RULES];
-}
-
 // The key ends up in generated code and module identifiers, so it must be the same on every
 // run (persistent cache) and must not depend on where the project is: published library
 // output would differ between checkouts (module ids are hashes of identifiers). It is the
@@ -268,7 +256,7 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
         // Two registrations for one environment would evaluate every style file twice,
         // the last one winning. A plugin in `plugins` applies to every environment, one in
         // `environments.<name>.plugins` to that environment: use one or the other.
-        if ((config.module?.rules ?? []).some((r) => !!r && typeof r === 'object' && ownRules().has(r))) {
+        if ((config.module?.rules ?? []).some(isOwnRule)) {
           throw new Error(
             `[vanilla-extract] pluginVanillaExtract() is registered more than once for environment "${environment.name}". Register it once: in \`plugins\` (all environments) or in \`environments.${environment.name}.plugins\`.`,
           );
@@ -381,7 +369,7 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
           const libOptions: LibCssLoaderOptions = rootDir === undefined ? {} : { rootDir, root };
           rules.push({ test: VIRTUAL_CSS, enforce: 'post', use: [{ loader: LIB_CSS_LOADER, options: libOptions }] });
         }
-        for (const r of rules) ownRules().add(r);
+        for (const r of rules) markOwnRule(r);
         config.module ??= {};
         config.module.rules ??= [];
         config.module.rules.unshift(...rules);
@@ -402,7 +390,7 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
             guardCssModules(config.module?.rules);
             const evalSwc = evalSwcOptions.get(config.name as string);
             if (evalSwc) {
-              inheritSwcOptions(evalSwc, findSwcOptions(config.module?.rules, ownRules()));
+              inheritSwcOptions(evalSwc, findSwcOptions(config.module?.rules, isOwnRule));
               // The persistent cache does not see the eval layer's options change (style
               // modules reach them through importModule), e.g. `source.decorators` set from an
               // environment variable: they are part of the cache version, like the digest above.
@@ -467,7 +455,6 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
       // Some plugins insert rules from apply() (e.g. ReactRefreshRspackPlugin), after
       // modifyRspackConfig. Fence every foreign rule off from the eval layer and the runtime.
       api.onAfterCreateCompiler(({ compiler }) => {
-        const own = ownRules();
         const compilers = 'compilers' in compiler ? compiler.compilers : [compiler];
         for (const c of compilers) {
           // The compiler holds its store entry until it closes (dev servers restart with new
@@ -480,10 +467,8 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
             c.hooks.shutdown.tap(PLUGIN_NAME, release);
           }
           c.options.module.rules = c.options.module.rules.map((r) => {
-            if (!r || typeof r !== 'object' || own.has(r)) return r;
-            const fenced = { oneOf: [{ issuerLayer: LAYER }, { test: RUNTIME_DIR_RE }, { rules: [r] }] };
-            own.add(fenced);
-            return fenced;
+            if (!r || typeof r !== 'object' || isOwnRule(r)) return r;
+            return markOwnRule({ oneOf: [{ issuerLayer: LAYER }, { test: RUNTIME_DIR_RE }, { rules: [r] }] });
           });
         }
       });

@@ -430,6 +430,70 @@ describe('one plugin instance per environment (Rstest projects)', () => {
   });
 });
 
+describe('rules copied by another plugin before the compiler is created (Rsdoctor)', () => {
+  // Rsdoctor (`RSDOCTOR=true`) maps the rules in afterPlugins: every rule with `use`,
+  // `loaders`, `oneOf` or `rules` becomes a copy. The plugin took the copies of its own
+  // rules for foreign ones and fenced them off the eval layer and the runtime modules: the
+  // evaluation ran the placeholder entry ("Cannot read properties of undefined (reading 'css')").
+  const files = {
+    'src/a.css.ts': `import { style, globalStyle } from '@vanilla-extract/css';
+export const a = style({ color: 'plum', ':hover': { color: 'teal' } });
+globalStyle(\`\${a} span\`, { margin: 2 });
+`,
+    'src/index.ts': `import { a } from './a.css';\nconsole.log(a);\n`,
+    'pass-through-loader.cjs': `module.exports = function (source, map, meta) {
+  this.callback(null, source, map, meta);
+};
+`,
+  };
+  /** Copies every rule (spread, or a deep copy of string keys only) and wraps its loaders in pass-through ones. */
+  const copyRules = (dir: string, deep = false): Rspack.RspackPluginInstance => ({
+    apply(compiler) {
+      const loader = path.join(dir, 'pass-through-loader.cjs');
+      const wrap = (use: unknown): unknown =>
+        Array.isArray(use) ? use.flatMap((u: unknown) => [{ loader }, u, { loader }]) : use;
+      const copy = (rules: unknown[]): unknown[] =>
+        rules.map((r) => {
+          if (!r || typeof r !== 'object') return r;
+          const { use, oneOf, rules: nested, ...rest } = r as Rspack.RuleSetRule;
+          return {
+            ...(deep ? Object.fromEntries(Object.entries(rest)) : rest),
+            ...(use === undefined ? {} : { use: wrap(use) }),
+            ...(oneOf ? { oneOf: copy(oneOf) } : {}),
+            ...(nested ? { rules: copy(nested) } : {}),
+          };
+        });
+      compiler.hooks.afterPlugins.tap('copy-rules', () => {
+        compiler.options.module.rules = copy(compiler.options.module.rules) as Rspack.RuleSetRules;
+      });
+    },
+  });
+  test.each(['production', 'development'] as const)('%s: the same output as without the copies', async (mode) => {
+    const plain = await build(makeFixture('copied-rules', files, veLinks()), { mode });
+    const dir = makeFixture('copied-rules', files, veLinks());
+    const copied = await build(dir, { mode, tools: { rspack: { plugins: [copyRules(dir)] } } });
+    expect(plain.css()).toMatch(/color: plum/);
+    expect(copied.css()).toBe(plain.css());
+    expect(copied.js()).toMatch(mode === 'production' ? /var a = "\w+";/ : /var a = "a_a__\w+";/);
+  });
+  test('copies without the marker fail with the reason', async () => {
+    const dir = makeFixture('copied-rules', files, veLinks());
+    const errors: string[] = [];
+    const capture: RsbuildPlugin = {
+      name: 'capture',
+      setup(api) {
+        api.onAfterBuild(({ stats }) => {
+          for (const e of stats?.toJson({ errors: true }).errors ?? []) errors.push(e.message);
+        });
+      },
+    };
+    await expect(
+      build(dir, { mode: 'production', plugins: [capture], tools: { rspack: { plugins: [copyRules(dir, true)] } } }),
+    ).rejects.toThrow();
+    expect(errors.join('\n')).toMatch(/RuntimeRuleNotAppliedError: \[vanilla-extract\] src\/a\.css\.ts was evaluated/);
+  });
+});
+
 describe('externals added after the plugin are fenced too', () => {
   // Rsbuild applies `tools.rspack` and later plugin hooks after the plugin's own
   // modifyRspackConfig; the plugin fences the final config (onBeforeCreateCompiler).

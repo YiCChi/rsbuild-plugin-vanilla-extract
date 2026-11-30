@@ -12,6 +12,7 @@
     "@modern-js/runtime": "3.13.0",
     "@rsbuild/core": "catalog:",
     "@rsbuild/plugin-react": "catalog:",
+    "@rsdoctor/rspack-plugin": "1.6.5",
     "@rslib/core": "catalog:",
     "@rspress/core": "2.1.5",
     "@rstest/core": "catalog:",
