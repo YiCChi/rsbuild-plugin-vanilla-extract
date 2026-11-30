@@ -568,7 +568,6 @@ describe('prepare', () => {
       // An empty lease: the branch must not exist yet.
       'git push --force-with-lease=refs/heads/release: origin HEAD:refs/heads/release',
       'gh pr create --base main --head release --title chore: release v0.2.0 --body-file /tmp/release-pr.md',
-      'gh workflow run ci.yml --ref release',
     ]);
     assert.match(
       ctx.temp['release-pr.md'],
@@ -584,11 +583,10 @@ describe('prepare', () => {
       'git fetch --depth=1 origin old',
       'git push --force-with-lease=refs/heads/release:old origin HEAD:refs/heads/release',
       'gh pr edit 7 --title chore: release v0.2.0 --body-file /tmp/release-pr.md',
-      'gh workflow run ci.yml --ref release',
     ]);
   });
 
-  test('the same content as the pushed branch: no push, no CI run', async () => {
+  test('the same content as the pushed branch: no push, no pull request update', async () => {
     const ctx = fakeContext({
       plan: [bumped],
       openPrs: [7],
@@ -599,7 +597,6 @@ describe('prepare', () => {
     await prepare(ctx);
     assert.deepEqual(ran(ctx, 'git push'), []);
     assert.deepEqual(ran(ctx, 'gh pr edit'), []);
-    assert.deepEqual(ran(ctx, 'gh workflow'), []);
     assert.match(ctx.messages.log.at(-1), /#7 is up to date/);
   });
 
@@ -608,7 +605,6 @@ describe('prepare', () => {
     await prepare(ctx);
     assert.deepEqual(ran(ctx, 'git push'), []);
     assert.equal(ran(ctx, 'gh pr create').length, 1);
-    assert.equal(ran(ctx, 'gh workflow run').length, 1);
   });
 
   test('a fork pull request from a `release` branch is left alone', async () => {
