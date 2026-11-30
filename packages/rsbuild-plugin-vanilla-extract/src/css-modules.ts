@@ -7,9 +7,12 @@
 // that uses this plugin). A style file never reaches css-loader otherwise.
 import type { Rspack } from '@rsbuild/core';
 
+import { VIRTUAL_CSS_SUFFIX_SOURCE } from './css-request';
+
 /** Paths css-loader must treat as global CSS whatever `modules.auto` says. */
-const NEVER_CSS_MODULES: RegExp =
-  /\.vanilla\.css(?:$|[?#])|_css\.css$|\.css\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)(?:$|[?#])/;
+const NEVER_CSS_MODULES: RegExp = new RegExp(
+  `${VIRTUAL_CSS_SUFFIX_SOURCE}(?:$|[?#])|_css\\.css$|\\.css\\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)(?:$|[?#])`,
+);
 
 type Auto = boolean | RegExp | ((resourcePath: string, resourceQuery: string, resourceFragment: string) => boolean);
 

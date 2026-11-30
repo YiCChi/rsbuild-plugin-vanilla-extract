@@ -73,6 +73,9 @@ scope with CSS:
 <scope file>.vanilla.css!=!<plugin>/css-loader.js?key=<store key>&hash=<CSS hash>!<scope file>
 ```
 
+`css-request.ts` writes and parses it. `scope` and `pkg` name the file scope when the
+resource is another file; `out` gives the output path in bundleless mode (§5).
+
 `!=!` lets Rsbuild's CSS rule match it. The resource is the scope's own source file, so every
 importer produces the same request (one module, emitted once), and `url()` resolves from it.
 The CSS text waits in `css-store.ts`, one store per compiler, pruned after each successful
