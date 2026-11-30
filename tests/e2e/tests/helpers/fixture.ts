@@ -3,16 +3,25 @@
 // for this package, the plugin included (its workspace dependency, so the built
 // `dist/` is what runs). Builds go through the real `rsbuild` CLI in a child process
 // with the fixture's own `rsbuild.config.mjs`, as a user project would run them.
-import { type ChildProcess, spawn } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// The long, real path of the temp directory. GitHub's Windows runners report an 8.3 TEMP
-// (C:\Users\RUNNER~1\...): the same directory in two spellings does not compare equal.
-const TMP = fs.realpathSync.native(os.tmpdir());
+import {
+  childEnv,
+  cleanup,
+  freePort,
+  link,
+  makeTempDir,
+  readAll,
+  removeTempDirs as removeFixtures,
+  rmDir,
+  runNode as harnessRunNode,
+  sleep,
+  startNode,
+} from '@rsbuild-plugin-vanilla-extract/harness';
+
+export { childEnv, cleanup, freePort, link, removeFixtures, sleep };
 
 const E2E_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -39,20 +48,6 @@ const LINKED = [
   'rsbuild-plugin-vanilla-extract',
 ];
 
-// pnpm runs scripts with NODE_PATH pointing at its virtual store, which makes every
-// package resolvable from anywhere and hides resolution bugs. Child processes must
-// resolve like a user's project does.
-export function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  delete env.NODE_PATH;
-  // Rstest sets NODE_ENV=test, which Rsbuild would take as the build mode.
-  delete env.NODE_ENV;
-  // Rsbuild prints the progress bar and colors only on a TTY; keep the log parseable.
-  env.NO_COLOR = '1';
-  env.FORCE_COLOR = '0';
-  return Object.assign(env, extra);
-}
-
 export type Files = Record<string, string | Buffer>;
 
 /** `rsbuild.config.mjs` with the plugin last. `body` is an expression for the rest of the config. */
@@ -70,37 +65,6 @@ export interface FixtureOptions {
   config?: string;
 }
 
-const created: string[] = [];
-const live = new Set<ChildProcess>();
-
-/** Remove every fixture directory created by this test file. */
-export function removeFixtures(): void {
-  for (const dir of created.splice(0))
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-}
-
-/** Kill every child process still running, then remove the fixtures. For afterAll(). */
-export function cleanup(): void {
-  for (const p of live) p.kill('SIGKILL');
-  live.clear();
-  removeFixtures();
-}
-
-// Also when the run is interrupted or the worker exits without running afterAll.
-process.once('exit', cleanup);
-for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-  process.once(signal, () => {
-    cleanup();
-    process.kill(process.pid, signal);
-  });
-}
-
-function track<T extends ChildProcess>(p: T): T {
-  live.add(p);
-  p.once('exit', () => live.delete(p));
-  return p;
-}
-
 export function writeFiles(dir: string, files: Files): void {
   for (const [rel, content] of Object.entries(files)) {
     const p = path.join(dir, rel);
@@ -110,8 +74,7 @@ export function writeFiles(dir: string, files: Files): void {
 }
 
 export function makeFixture(name: string, files: Files, { pkg = {}, config }: FixtureOptions = {}): string {
-  const dir = fs.mkdtempSync(path.join(TMP, `ve-e2e-${name}-`));
-  created.push(dir);
+  const dir = makeTempDir(`ve-e2e-${name}-`);
   writeFiles(dir, {
     'package.json': JSON.stringify({ name, private: true, type: 'module', ...pkg }, null, 2),
     'rsbuild.config.mjs': config ?? CONFIG(),
@@ -119,12 +82,6 @@ export function makeFixture(name: string, files: Files, { pkg = {}, config }: Fi
   });
   for (const name of LINKED) link(path.join(dir, 'node_modules', name), installed(name));
   return dir;
-}
-
-/** Symlink a directory at `at` (absolute paths): a junction on Windows, which needs no privilege. */
-export function link(at: string, target: string): void {
-  fs.mkdirSync(path.dirname(at), { recursive: true });
-  fs.symlinkSync(target, at, 'junction');
 }
 
 // Shrinking writes (`data.length < prevLen`) write before `ftruncateSync`, leaving trailing
@@ -191,46 +148,16 @@ export interface BuildResult {
 }
 
 /** `rsbuild build` in a child process, after removing dist/. */
-export function build(dir: string, args: string[] = [], env: Record<string, string> = {}): Promise<BuildResult> {
-  fs.rmSync(path.join(dir, 'dist'), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  return new Promise((resolve, reject) => {
-    const p = track(spawn(process.execPath, [RSBUILD_BIN, 'build', ...args], { cwd: dir, env: childEnv(env) }));
-    let log = '';
-    p.stdout.on('data', (d) => {
-      log += d;
-    });
-    p.stderr.on('data', (d) => {
-      log += d;
-    });
-    p.on('error', reject);
-    p.on('close', (code) => resolve({ ok: code === 0, log }));
-  });
+export async function build(dir: string, args: string[] = [], env: Record<string, string> = {}): Promise<BuildResult> {
+  rmDir(path.join(dir, 'dist'));
+  const { ok, log } = await harnessRunNode([RSBUILD_BIN, 'build', ...args], dir, env);
+  return { ok, log };
 }
 
 /** Run a Node script of the fixture (resolving from the fixture's node_modules). */
-export function runNode(dir: string, script: string, env: Record<string, string> = {}): Promise<BuildResult> {
-  return new Promise((resolve, reject) => {
-    const p = track(spawn(process.execPath, [script], { cwd: dir, env: childEnv(env) }));
-    let log = '';
-    p.stdout.on('data', (d) => {
-      log += d;
-    });
-    p.stderr.on('data', (d) => {
-      log += d;
-    });
-    p.on('error', reject);
-    p.on('close', (code) => resolve({ ok: code === 0, log }));
-  });
-}
-
-function readAll(dir: string, ext: string): string {
-  if (!fs.existsSync(dir)) return '';
-  const out: string[] = [];
-  for (const entry of fs.readdirSync(dir, { recursive: true, withFileTypes: true })) {
-    if (entry.isFile() && entry.name.endsWith(ext))
-      out.push(fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8'));
-  }
-  return out.join('\n');
+export async function runNode(dir: string, script: string, env: Record<string, string> = {}): Promise<BuildResult> {
+  const { ok, log } = await harnessRunNode([script], dir, env);
+  return { ok, log };
 }
 
 /** All emitted CSS under `<dir>/<sub>`. */
@@ -238,7 +165,6 @@ export const css = (dir: string, sub = 'dist'): string => readAll(path.join(dir,
 /** All emitted JS under `<dir>/<sub>`. */
 export const js = (dir: string, sub = 'dist'): string => readAll(path.join(dir, sub), '.js');
 export const count = (s: string, needle: string): number => s.split(needle).length - 1;
-export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /** A long-running `rsbuild` process (watch or dev server) with a log to wait on. */
 export interface Proc {
@@ -251,47 +177,13 @@ export interface Proc {
 }
 
 export function startProc(dir: string, args: string[], env: Record<string, string> = {}): Proc {
-  const p = track(spawn(process.execPath, [RSBUILD_BIN, ...args], { cwd: dir, env: childEnv(env) }));
-  let log = '';
-  p.stdout.on('data', (d) => {
-    log += d;
-  });
-  p.stderr.on('data', (d) => {
-    log += d;
-  });
-  const matches = (re: RegExp | string) => (log.match(new RegExp(re, 'g')) ?? []).length;
+  const proc = startNode([RSBUILD_BIN, ...args], dir, env);
   return {
     get log() {
-      return log;
+      return proc.log;
     },
-    count: matches,
-    async waitFor(re, n, timeout = 30_000) {
-      const t = Date.now();
-      while (Date.now() - t < timeout) {
-        if (matches(re) >= n) return true;
-        if (p.exitCode !== null) return matches(re) >= n;
-        await sleep(50);
-      }
-      return false;
-    },
-    stop: () =>
-      new Promise((resolve) => {
-        if (p.exitCode !== null) return resolve();
-        p.once('exit', () => resolve());
-        p.kill('SIGKILL');
-      }),
+    count: proc.count,
+    waitFor: (re, n, timeout = 30_000) => proc.waitFor(re, { count: n, timeout, interval: 50 }),
+    stop: proc.stop,
   };
-}
-
-/** A TCP port that was free a moment ago. */
-export function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address() as net.AddressInfo;
-      srv.close(() => resolve(port));
-    });
-  });
 }
