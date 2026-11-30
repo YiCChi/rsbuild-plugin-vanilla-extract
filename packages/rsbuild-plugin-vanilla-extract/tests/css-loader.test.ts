@@ -8,7 +8,7 @@ import type { FileScope } from '@vanilla-extract/css';
 
 import { PLUGIN_NAME as CONSTANT_NAME, ENTRY, REGISTRY, RUNTIME_DIR } from '../src/constants';
 import vanillaCssLoader from '../src/css-loader';
-import { cssHash, cssQueryIn, cssRequest } from '../src/css-request';
+import { compiledCssRequest, cssHash, cssQueryIn, cssRequest } from '../src/css-request';
 import { cssStore } from '../src/css-store';
 import { PLUGIN_NAME, pluginVanillaExtract } from '../src/index';
 import type { EvalResult } from '../src/process';
@@ -128,6 +128,34 @@ describe('virtual CSS loader', () => {
     expect(css).toMatch(/\.box_b \{\s*color: blue;\s*\}/);
     expect(css).not.toMatch(/x_a/);
     expect(c.warnings).toEqual([]);
+  });
+
+  test('a copy of a compiled output’s CSS file: the resource itself when the store has no entry', async () => {
+    const cssFile = path.join(root, 'node_modules/ui-kit/dist/a.css.js.vanilla.css');
+    const source = '.k_a { color: red; }\n/*# sourceMappingURL=a.css.js.vanilla.css.map */\n';
+    const request = compiledCssRequest({ key, root, file, resource: cssFile, name: cssFile, hash: 'none', out: 'x' });
+    let imports = 0;
+    let cacheable = true;
+    const css = await new Promise<string>((resolve, reject) => {
+      (vanillaCssLoader as unknown as (this: unknown, source: string) => void).call(
+        {
+          query: `?${cssQueryIn(request)}`,
+          resourcePath: cssFile,
+          _compiler: {},
+          importModule: async () => {
+            imports++;
+          },
+          cacheable: (v = true) => {
+            cacheable = v;
+          },
+          async: () => (err: Error | null, out?: string) => (err ? reject(err) : resolve(out ?? '')),
+        },
+        source,
+      );
+    });
+    expect(css).toBe('.k_a { color: red; }\n\n');
+    expect(imports).toBe(0);
+    expect(cacheable).toBe(false);
   });
 
   test('warns when the scope no longer produces CSS', async () => {

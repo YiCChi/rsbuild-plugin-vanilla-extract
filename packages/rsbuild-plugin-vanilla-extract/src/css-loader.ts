@@ -18,34 +18,37 @@
 import type { Rspack } from '@rsbuild/core';
 import type { FileScope } from '@vanilla-extract/css';
 
-import { cssHash, parseCssQuery } from './css-request';
+import { compiledCssText, cssHash, parseCssQuery } from './css-request';
 import { cssStore } from './css-store';
 import { evaluateStyleFile, scopeKey } from './evaluate';
 import { relativePosix } from './paths';
 import { type EnvironmentStore, getEnvironmentStore } from './store';
 
-export default function vanillaCssLoader(this: Rspack.LoaderContext): void {
+export default function vanillaCssLoader(this: Rspack.LoaderContext, source: string): void {
   const callback = this.async();
-  run(this).then(
+  run(this, source).then(
     (css) => callback(null, css),
     (err: Error) => callback(err),
   );
 }
 
-async function run(ctx: Rspack.LoaderContext): Promise<string> {
+async function run(ctx: Rspack.LoaderContext, source: string): Promise<string> {
   const query = parseCssQuery(typeof ctx.query === 'string' ? ctx.query : '');
-  const store = getEnvironmentStore(query.key);
   const css = cssStore(ctx._compiler);
   const stored = css.get(query.hash);
   if (stored !== undefined) return stored;
 
   const file = ctx.resourcePath;
-  const text = await scopeCss(ctx, file, store, query.fileScope);
+  // A copy of a compiled output's CSS file (Rslib bundleless): the resource itself.
+  const text =
+    query.from !== undefined
+      ? compiledCssText(source)
+      : await scopeCss(ctx, file, getEnvironmentStore(query.key), query.fileScope);
   const hash = cssHash(text);
   css.set(hash, text);
-  // The sources changed since the importing module was built: this module is about to
-  // be dropped (the importer's new request names the new hash). Do not cache it under
-  // a hash it does not match.
+  // The sources changed since the importing module was built (for a copy: the copied
+  // file, a dependency of the importer too, which rebuilds and names the new hash). Do
+  // not cache this module under a hash it does not match.
   if (hash !== query.hash) ctx.cacheable(false);
   return text;
 }

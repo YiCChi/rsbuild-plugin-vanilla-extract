@@ -6,11 +6,14 @@ import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
 
 import { CSS_LOADER } from '../src/constants';
 import {
+  compiledCssRequest,
+  compiledCssText,
   cssHash,
   cssHashIn,
   cssRequest,
   isCssLoader,
   parseCssQuery,
+  relativeCssImport,
   VIRTUAL_CSS,
   VIRTUAL_CSS_SUFFIX,
 } from '../src/css-request';
@@ -88,6 +91,36 @@ describe('virtual CSS request', () => {
     expect(r.match).toBe(path.join(root, 'src/button.css.ts.vanilla.css'));
     expect(r.resource).toBe(file);
     expect(parseCssQuery(r.query).fileScope).toEqual({ filePath: 'src/button.css.ts', packageName: 'app' });
+  });
+
+  test('a copy of a compiled output’s CSS file: that file is the resource, named after the copy', () => {
+    const cssFile = path.join(root, 'node_modules/ui-kit/dist/button.css.js.vanilla.css');
+    const copy = path.join(root, 'src/_vanilla-extract/button-x_css.css');
+    const out = '_vanilla-extract/button-x_css.css';
+    const r = parts(compiledCssRequest({ key: 'k1', root, file, resource: cssFile, name: copy, hash: 'h1', out }));
+    expect(r.match).toBe(`${copy}.vanilla.css`);
+    expect(r.loaderPath).toBe(CSS_LOADER);
+    expect(r.resource).toBe(cssFile);
+    // `from`: one module per importing style file, named relative to the root.
+    expect(parseCssQuery(r.query)).toEqual({ key: 'k1', hash: 'h1', from: 'src/app.css.ts', out });
+  });
+
+  test('a copied CSS file loses its sourceMappingURL comment', () => {
+    expect(compiledCssText('.a{color:red}\n/*# sourceMappingURL=a.css.map */\n')).toBe('.a{color:red}\n\n');
+    expect(compiledCssText('.a{}/*@ sourceMappingURL=data:application/json;base64,e30= */')).toBe('.a{}');
+    expect(compiledCssText('.a{background:url(a.png)}')).toBe('.a{background:url(a.png)}');
+  });
+
+  test('relative @imports of a copied CSS file; URLs and commented-out ones are not', () => {
+    expect(relativeCssImport('@import "./base.css";\n.a{}')).toBe('./base.css');
+    expect(relativeCssImport("@import url('../x.css') screen;")).toBe('../x.css');
+    expect(relativeCssImport('@import url(x.css);')).toBe('x.css');
+    expect(relativeCssImport('@IMPORT "/abs.css";')).toBe('/abs.css');
+    expect(relativeCssImport('@import "https://fonts.example/a.css";\n@import url(//cdn.example/b.css);')).toBe(
+      undefined,
+    );
+    expect(relativeCssImport('/* @import "./x.css"; */ .a { color: red }')).toBe(undefined);
+    expect(relativeCssImport('.a{background:url(a.png)}')).toBe(undefined);
   });
 
   test('a query without environment key or hash is rejected', () => {

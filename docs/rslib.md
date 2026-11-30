@@ -82,6 +82,10 @@ src/button/button.css.ts  ->  dist/esm/button/button_css.js   imports ../theme/t
   `_vanilla-extract/<name>-<hash>_css.css`. Each style module imports the CSS of every scope
   it uses, in cascade order, so consumers get each rule once.
 - `output.cssModules.auto` does not apply to these CSS files.
+- A style file that imports a compiled vanilla-extract library (built by
+  `@vanilla-extract/rollup-plugin`) gets copies of the CSS files it used in
+  `_vanilla-extract/`, imported in cascade order. A consumer that also imports that library
+  gets those rules twice.
 
 ### Declarations
 
