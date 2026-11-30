@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { Rspack } from '@rsbuild/core';
 import type { FileScope } from '@vanilla-extract/css';
 
-import { ENTRY, LAYER } from './constants';
+import { evalEntryRequest, LAYER } from './constants';
 import { cssResource } from './css-request';
 import { type LibScopeContext, libEntries, linkedStyleFile } from './lib-css';
 import { cssUrl, relativePosix } from './paths';
@@ -115,7 +115,7 @@ export async function evaluateStyleFile(
 ): Promise<Evaluated> {
   let result: unknown;
   try {
-    result = await ctx.importModule(`${ENTRY}?ve-entry&file=${encodeURIComponent(file)}`, { layer: LAYER });
+    result = await ctx.importModule(evalEntryRequest(file), { layer: LAYER });
   } catch (err) {
     throw friendlyError(err, file);
   } finally {
