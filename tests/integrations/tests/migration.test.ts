@@ -10,7 +10,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
 
 import { closeBrowser, getBrowser, launchError, serveStatic } from './helpers/browser';
-import { BIN, cleanup, makeFixture, type RunResult, readAll, run } from './helpers/fixture';
+import { BIN, cleanup, makeFixture, type RunResult, readAll, rules, run } from './helpers/fixture';
 
 const PACKAGES = [
   '@rsbuild/core',
@@ -44,15 +44,6 @@ async function build(config: string, mode: 'production' | 'development'): Promis
   const args = ['build', '-c', config, ...(mode === 'development' ? ['--mode', 'development'] : [])];
   return { dir, out, r: await run(BIN.rsbuild(), args, dir) };
 }
-
-/** The rules of a CSS text, one string each, sorted (chunking may order files differently). */
-const rules = (css: string): string[] =>
-  css
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .split('}')
-    .map((r) => r.trim())
-    .filter(Boolean)
-    .sort();
 
 interface Rendered {
   errors: string[];

@@ -7,17 +7,11 @@ import path from 'node:path';
 
 import { afterAll, describe, expect, test } from '@rstest/core';
 
-import { BIN, cleanup, makeFixture, readAll, run } from './helpers/fixture';
+import { BIN, cleanup, FIXTURE_PACKAGES, makeFixture, readAll, rules, run } from './helpers/fixture';
 
 afterAll(cleanup);
 
-const PACKAGES = [
-  '@rsbuild/core',
-  '@vanilla-extract/css',
-  '@vanilla-extract/webpack-plugin',
-  'webpack',
-  'rsbuild-plugin-vanilla-extract',
-];
+const PACKAGES = [...FIXTURE_PACKAGES['getting-started'], '@vanilla-extract/webpack-plugin', 'webpack'];
 
 type Files = Record<string, string>;
 type Mode = 'production' | 'development';
@@ -57,15 +51,6 @@ async function build(
   if (!r.ok) throw new Error(`build failed in ${dir}:\n${r.log}`);
   return readAll(path.join(dir, 'dist'), '.css');
 }
-
-/** CSS rules, sorted. */
-const rules = (css: string) =>
-  css
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .split('}')
-    .map((r) => r.trim())
-    .filter(Boolean)
-    .sort();
 
 describe('externals: a package that reads a file next to its own code', () => {
   const files: Files = {

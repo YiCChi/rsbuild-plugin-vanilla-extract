@@ -8,7 +8,17 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
 
-import { BIN, cleanup, installed, link, makeFixture, type RunResult, read, run } from './helpers/fixture';
+import {
+  BIN,
+  cleanup,
+  FIXTURE_PACKAGES,
+  installed,
+  link,
+  makeFixture,
+  type RunResult,
+  read,
+  run,
+} from './helpers/fixture';
 
 afterAll(cleanup);
 
@@ -17,7 +27,7 @@ describe('declaration shims of bundleless output with a default export', () => {
   let built: RunResult;
   beforeAll(async () => {
     lib = makeFixture('rslib-bundleless-dts', {
-      packages: ['@rslib/core', 'rsbuild-plugin-vanilla-extract', '@vanilla-extract/css', 'typescript'],
+      packages: FIXTURE_PACKAGES['rslib-bundleless-dts'],
     });
     built = await run(BIN.rslib(), ['build'], lib);
   });
@@ -32,7 +42,7 @@ describe('declaration shims of bundleless output with a default export', () => {
   // `./button.css.cjs`, whose declarations TypeScript looks for in `button.css.d.cts`.
   test('CommonJS declarations without dts.autoExtension: a warning naming the option', async () => {
     const copy = makeFixture('rslib-bundleless-dts', {
-      packages: ['@rslib/core', 'rsbuild-plugin-vanilla-extract', '@vanilla-extract/css', 'typescript'],
+      packages: FIXTURE_PACKAGES['rslib-bundleless-dts'],
     });
     const r = await run(BIN.rslib(), ['build'], copy, { DTS_NO_AUTO_EXTENSION: '1' });
     expect(r.ok, r.log).toBe(true);

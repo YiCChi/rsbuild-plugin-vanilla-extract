@@ -7,19 +7,25 @@ import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
 
 import { closeBrowser, launchError, probe, serveStatic } from './helpers/browser';
-import { BIN, cleanup, list, makeFixture, type RunResult, read, readAll, ruleOf, run } from './helpers/fixture';
+import {
+  BIN,
+  cleanup,
+  FIXTURE_PACKAGES,
+  list,
+  makeFixture,
+  type RunResult,
+  read,
+  readAll,
+  ruleOf,
+  run,
+} from './helpers/fixture';
 
 afterAll(async () => {
   await closeBrowser();
   cleanup();
 });
 
-const LIB_PACKAGES = [
-  '@rslib/core',
-  'rsbuild-plugin-vanilla-extract',
-  '@vanilla-extract/css',
-  '@vanilla-extract/recipes',
-];
+const LIB_PACKAGES = FIXTURE_PACKAGES['rslib-lib'];
 
 interface LibExports {
   themeClass: string;

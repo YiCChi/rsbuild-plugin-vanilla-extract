@@ -9,7 +9,9 @@ import { afterAll, beforeAll, expect, test } from '@rstest/core';
 import { closeBrowser, launchError, probe } from './helpers/browser';
 import {
   BIN,
+  classOf,
   cleanup,
+  FIXTURE_PACKAGES,
   freePort,
   makeFixture,
   type RunResult,
@@ -20,18 +22,7 @@ import {
   startServer,
 } from './helpers/fixture';
 
-const PACKAGES = [
-  '@modern-js/app-tools',
-  '@modern-js/runtime',
-  'rsbuild-plugin-vanilla-extract',
-  '@vanilla-extract/css',
-  '@vanilla-extract/recipes',
-  'react',
-  'react-dom',
-  '@types/react',
-  // Modern.js type-checks the build.
-  'typescript',
-];
+const PACKAGES = FIXTURE_PACKAGES['modern-app'];
 
 let dir: string;
 let r: RunResult;
@@ -48,10 +39,6 @@ afterAll(async () => {
   await closeBrowser();
   cleanup();
 });
-
-/** Classes of the element with `data-testid` in `html`. */
-const classOf = (html: string, testId: string): string[] =>
-  (new RegExp(`<\\w+ class="([^"]+)" data-testid="${testId}"`).exec(html)?.[1] ?? '').split(' ').filter(Boolean);
 
 test('modern build (client + SSR bundle)', () => {
   if (!r.ok) console.log(r.log);
