@@ -3,7 +3,7 @@
 import { describe, expect, test } from '@rstest/core';
 import { globalStyle, style } from '@vanilla-extract/css';
 
-import { inCascade } from '../src/process';
+import { inCascade, scopeKey } from '../src/process';
 import { evaluate } from './helpers/evaluate';
 
 const comp = () => {
@@ -85,4 +85,9 @@ describe('CSS files of compiled output in the cascade', () => {
     expect(ids(inCascade(scopes, undefined))).toEqual(['a', 'b', 'c']);
     expect(ids(inCascade([], [{ at: 0, files: ['/k/x.css'] }]))).toEqual(['/k/x.css']);
   });
+});
+
+test('scopeKey formats filePath and optional packageName', () => {
+  expect(scopeKey({ filePath: 'src/a.css.ts', packageName: 'app' })).toBe('src/a.css.ts$$$app');
+  expect(scopeKey({ filePath: 'src/a.css.ts' })).toBe('src/a.css.ts$$$');
 });

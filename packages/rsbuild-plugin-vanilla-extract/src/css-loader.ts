@@ -20,8 +20,9 @@ import type { FileScope } from '@vanilla-extract/css';
 
 import { compiledCssText, cssHash, parseCssQuery } from './css-request';
 import { cssStore } from './css-store';
-import { evaluateStyleFile, scopeKey } from './evaluate';
+import { evaluateStyleFile } from './evaluate';
 import { relativePosix } from './paths';
+import { scopeKey } from './process';
 import { type EnvironmentStore, getEnvironmentStore } from './store';
 
 export default function vanillaCssLoader(this: Rspack.LoaderContext, source: string): void {
