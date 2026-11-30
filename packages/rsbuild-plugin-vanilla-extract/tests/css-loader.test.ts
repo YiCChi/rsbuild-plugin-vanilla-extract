@@ -3,14 +3,16 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
+import { afterAll, beforeAll, describe, expect, rs, test } from '@rstest/core';
 import type { FileScope } from '@vanilla-extract/css';
 
 import { PLUGIN_NAME as CONSTANT_NAME, ENTRY, REGISTRY, RUNTIME_DIR } from '../src/constants';
 import vanillaCssLoader from '../src/css-loader';
 import { compiledCssRequest, cssHash, cssQueryIn, cssRequest } from '../src/css-request';
 import { cssStore } from '../src/css-store';
+import { assetMarker } from '../src/evaluate';
 import { PLUGIN_NAME, pluginVanillaExtract } from '../src/index';
+import loader, { type LoaderOptions } from '../src/loader';
 import type { EvalResult } from '../src/process';
 import { environmentStores } from '../src/store';
 
@@ -164,5 +166,113 @@ describe('virtual CSS loader', () => {
     expect(c.warnings.map(String).join('\n')).toMatch(
       /src\/x\.css\.ts produced no CSS for file scope "src\/x\.css\.ts"/,
     );
+  });
+});
+
+describe('loader options from EnvironmentStore', () => {
+  const debugKey = 'unit-loader-debug';
+  const shortKey = 'unit-loader-short';
+  let root: string;
+  let file: string;
+
+  beforeAll(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 've-loader-opts-'));
+    fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+    file = path.join(root, 'src/card.css.ts');
+    fs.writeFileSync(file, 'export const box = "x";\n');
+    const req = createRequire(path.join(process.cwd(), 'package.json'));
+    req('@vanilla-extract/css/transformCss');
+    req('@vanilla-extract/css/adapter');
+    environmentStores()[debugKey] = {
+      identifiers: 'debug',
+      root,
+      packageName: 'my-pkg',
+      require: req,
+      requireExternal: createRequire(path.join(root, 'package.json')),
+    };
+    environmentStores()[shortKey] = {
+      identifiers: 'short',
+      root,
+      packageName: 'my-pkg',
+      require: req,
+      requireExternal: createRequire(path.join(root, 'package.json')),
+    };
+  });
+
+  afterAll(() => {
+    delete environmentStores()[debugKey];
+    delete environmentStores()[shortKey];
+    if (root) fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const runLoader = (opts: LoaderOptions, source: string, resourcePath = file, result?: EvalResult) => {
+    const compiler = {};
+    return new Promise<string>((resolve, reject) => {
+      (loader as unknown as (this: unknown, source: string) => void).call(
+        {
+          getOptions: () => opts,
+          resourcePath,
+          resource: resourcePath,
+          _compiler: compiler,
+          importModule: async () => result,
+          async: () => (err: Error | null, code?: string) => (err ? reject(err) : resolve(code ?? '')),
+        },
+        source,
+      );
+    });
+  };
+
+  test('scoped mode reads root, packageName, and debug flag from EnvironmentStore', async () => {
+    const src = 'import { style } from "@vanilla-extract/css";\nexport const box = style({ color: "red" });\n';
+    const debugOut = await runLoader({ mode: 'scoped', key: debugKey }, src);
+    expect(debugOut).toContain('setFileScope("src/card.css.ts", "my-pkg")');
+    expect(debugOut).toContain('__ve_register(');
+
+    const shortOut = await runLoader({ mode: 'scoped', key: shortKey }, src);
+    expect(shortOut).toContain('setFileScope("src/card.css.ts", "my-pkg")');
+    expect(shortOut).not.toContain('__ve_register(');
+  });
+
+  test('main mode reads root/packageName from store and passes scope resource to cssRequest', async () => {
+    const icon = path.join(root, 'src/icon.png');
+    const marker = assetMarker(icon);
+    const result: EvalResult = {
+      collector: {
+        css: [
+          {
+            css: { type: 'local', selector: '.card_box', rule: { background: `url(${marker})` } },
+            fileScope: { filePath: 'src/card.css.ts', packageName: 'my-pkg' },
+          },
+          {
+            css: { type: 'local', selector: '.card_btn', rule: { mask: `url(${marker})` } },
+            fileScope: { filePath: 'src/card.css.ts', packageName: 'my-pkg' },
+          },
+        ],
+        localClassNames: [],
+        composed: [],
+        used: [],
+      },
+      registry: [],
+      exportsNs: {
+        box: 'card_box',
+        bg: `url(${marker})`,
+      },
+    };
+    const existsSpy = rs.spyOn(fs, 'existsSync');
+    try {
+      const code = await runLoader(
+        { mode: 'main', key: shortKey, outputCss: true },
+        'export const box = 1; export const bg = "";',
+        file,
+        result,
+      );
+      expect(code).toContain('card.css.ts.vanilla.css');
+      expect(code).toContain('import __ve_asset_0 from ');
+      expect(code).not.toContain('scope=src');
+      // One fs.existsSync check for the scope across evaluateStyleFile + cssRequest.
+      expect(existsSpy.mock.calls.filter(([p]) => p === file)).toHaveLength(1);
+    } finally {
+      existsSpy.mockRestore();
+    }
   });
 });

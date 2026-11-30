@@ -9,6 +9,7 @@
 // only on that file's own exports and is the same no matter which entry evaluated it.
 import hash from '@emotion/hash';
 
+import { escapeRegExp } from './paths';
 import { getFunctionSerializer } from './serialize';
 
 /**
@@ -137,7 +138,7 @@ export function buildRenameMap(registry: Iterable<RegistryEntry>, packageName: s
 
 export function createStringRenamer(map: RenameMap): (s: string) => string {
   if (map.size === 0) return (s) => s;
-  const keys = [...map.keys()].sort((a, b) => b.length - a.length).map((k) => k.replace(/[$()*+.?[\\\]^{|}]/g, '\\$&'));
+  const keys = [...map.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp);
   // Boundaries: not inside another identifier, but allow the `--` of a custom property.
   const re = new RegExp(`(?:(?<![\\w-])|(?<=--))(?:${keys.join('|')})(?![\\w-])`, 'g');
   return (s) => s.replace(re, (t) => map.get(t) ?? t);

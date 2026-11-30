@@ -6,7 +6,7 @@ import type { Rspack } from '@rsbuild/core';
 import { COLLECTOR, ENTRY, ENTRY_RE, REGISTRY, STORE } from './constants';
 import { compiledCssRequest, compiledCssText, cssHash, cssRequest, relativeCssImport } from './css-request';
 import { cssStore } from './css-store';
-import { ASSET_RE, assetMarker, type Evaluated, evaluateStyleFile, fromHex } from './evaluate';
+import { assetMarker, type Evaluated, evaluateStyleFile, matchAssets } from './evaluate';
 import {
   addFileScope,
   compiledCssImports,
@@ -33,18 +33,15 @@ import { getEnvironmentStore } from './store';
 interface BaseOptions {
   /** Store key of the current environment. */
   key: string;
-  root: string;
-  packageName: string;
 }
 
-export type ScopedOptions = BaseOptions & { mode: 'scoped'; debug: boolean };
 export type MainOptions = BaseOptions & {
   mode: 'main';
   outputCss: boolean;
   /** Rslib bundleless output: a published file of its own. */
   bundleless?: boolean;
 };
-export type LoaderOptions = (BaseOptions & { mode: 'runtime' | 'asset' | 'compiled' }) | ScopedOptions | MainOptions;
+export type LoaderOptions = (BaseOptions & { mode: 'runtime' | 'scoped' | 'asset' | 'compiled' }) | MainOptions;
 
 type Context = Rspack.LoaderContext<LoaderOptions>;
 
@@ -72,7 +69,7 @@ async function run(ctx: Context, source: string, opts: LoaderOptions): Promise<s
       return runtime(ctx, source, opts.key);
     case 'scoped':
       // Compiled output of another integration (a library's dist/): a plain module.
-      return isCompiledStyleModule(source) ? compiledInLayer(ctx, source) : scoped(ctx, source, opts);
+      return isCompiledStyleModule(source) ? compiledInLayer(ctx, source) : scoped(ctx, source, opts.key);
     case 'compiled':
       // A style file the `exclude` option names, run during an evaluation.
       return compiledInLayer(ctx, source);
@@ -118,11 +115,12 @@ export { exportsNs };`;
   throw new Error(`unexpected runtime request ${ctx.resource}`);
 }
 
-function scoped(ctx: Context, source: string, { key, root, packageName, debug }: ScopedOptions): string {
+function scoped(ctx: Context, source: string, key: string): string {
+  const { root, packageName, identifiers } = getEnvironmentStore(key);
   const filePath = relativePosix(root, ctx.resourcePath);
   // File scopes are counted like adapters (`?ve-setup`): see releaseAdapters in evaluate.ts.
   const counter = `${STORE}[${JSON.stringify(key)}]`;
-  if (!debug) return addFileScope({ source, filePath, packageName, counter });
+  if (identifiers !== 'debug') return addFileScope({ source, filePath, packageName, counter });
   const args = [filePath, declaredExportNames(source), exportLocalNames(source)]
     .map((v) => JSON.stringify(v))
     .join(', ');
@@ -224,9 +222,10 @@ function moduleExports(ns: Record<string, unknown>, esm: boolean): Record<string
   return Object.fromEntries(Object.entries(cjs as Record<string, unknown>));
 }
 
-async function main(ctx: Context, source: string, { key, root, packageName, outputCss }: MainOptions): Promise<string> {
+async function main(ctx: Context, source: string, { key, outputCss }: MainOptions): Promise<string> {
   const file = ctx.resourcePath;
   const store = getEnvironmentStore(key);
+  const { root, packageName } = store;
   let evaluated: Evaluated;
   try {
     evaluated = await evaluateStyleFile(ctx, file, store);
@@ -286,28 +285,29 @@ async function main(ctx: Context, source: string, { key, root, packageName, outp
           cssImports.push(`import ${JSON.stringify(item)};`);
           continue;
         }
-        const { fileScope, css } = item;
+        const { fileScope, css, resource } = item;
         const hash = cssHash(css);
         stored.set(hash, css);
-        cssImports.push(`import ${JSON.stringify(cssRequest({ key, root, packageName, fileScope, file, hash }))};`);
+        cssImports.push(
+          `import ${JSON.stringify(cssRequest({ key, root, packageName, fileScope, file, hash, resource }))};`,
+        );
       }
     }
   }
   const assetImports = new Map<string, string>();
   const mapString: StringMapper = (s) => {
-    if (!ASSET_RE.test(s)) return s;
-    ASSET_RE.lastIndex = 0;
+    const matches = matchAssets(s);
+    if (!matches.length) return s;
     const parts: string[] = [];
     let last = 0;
-    for (const m of s.matchAll(ASSET_RE)) {
-      const abs = fromHex(m[1] as string);
-      let id = assetImports.get(abs);
+    for (const m of matches) {
+      let id = assetImports.get(m.abs);
       if (!id) {
         id = `__ve_asset_${assetImports.size}`;
-        assetImports.set(abs, id);
+        assetImports.set(m.abs, id);
       }
       parts.push(JSON.stringify(s.slice(last, m.index)), id);
-      last = m.index + m[0].length;
+      last = m.index + m.length;
     }
     parts.push(JSON.stringify(s.slice(last)));
     return { code: `(${parts.join(' + ')})` };
