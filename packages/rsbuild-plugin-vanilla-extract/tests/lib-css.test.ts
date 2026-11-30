@@ -587,6 +587,12 @@ describe('vanilla-extract CSS is never a CSS Module', () => {
     expect(autoWithout(true)).toBe(true);
     expect(autoWithout(false)).toBe(false);
     expect(autoWithout(fn)).toBe(fn);
+    const undef = autoWithout(undefined) as (p: string) => boolean;
+    expect(undef('/p/a.css')).toBe(true);
+    expect(undef('/p/a.css.ts.vanilla.css')).toBe(false);
+    expect(undef('/p/dist/a_css.css')).toBe(false);
+    expect(undef('/p/src/a.css.ts')).toBe(false);
+    expect(autoWithout(undef)).toBe(undef);
   });
 
   test('every css-loader of the rules gets the guard', () => {
@@ -598,6 +604,29 @@ describe('vanilla-extract CSS is never a CSS Module', () => {
     expect(
       guardCssModules([{ use: [{ loader: '/x/css-loader/index.js', options: { modules: { auto: true } } }] }]),
     ).toBe(0);
+    expect(guardCssModules([{ use: [{ loader: '/x/css-loader/index.js', options: { modules: false } }] }])).toBe(0);
+    expect(guardCssModules([{ use: [{ loader: '/x/css-loader/index.js', options: {} }] }])).toBe(0);
+  });
+
+  test('guards modules: true, modules: string, and modules objects without auto', () => {
+    const boolOpts: { modules: unknown } = { modules: true };
+    const strOpts: { modules: unknown } = { modules: 'local' };
+    const noAutoOpts: { modules: { auto?: unknown; localIdentName: string } } = {
+      modules: { localIdentName: '[hash]' },
+    };
+    const undefAutoOpts: { modules: { auto?: unknown } } = { modules: { auto: undefined } };
+    const rules = [
+      { use: [{ loader: '/x/css-loader/index.js', options: boolOpts }] },
+      { use: [{ loader: '/x/css-loader/index.js', options: strOpts }] },
+      { use: [{ loader: '/x/css-loader/index.js', options: noAutoOpts }] },
+      { use: [{ loader: '/x/css-loader/index.js', options: undefAutoOpts }] },
+    ];
+    expect(guardCssModules(rules)).toBe(4);
+    expect(boolOpts.modules).toEqual({ auto: expect.any(Function) });
+    expect(strOpts.modules).toEqual({ mode: 'local', auto: expect.any(Function) });
+    expect(typeof noAutoOpts.modules.auto).toBe('function');
+    expect(typeof undefAutoOpts.modules.auto).toBe('function');
+    expect(guardCssModules(rules)).toBe(0);
   });
 
   test('guards css-loader with loader+options shorthand, single-object use, and nested use arrays', () => {

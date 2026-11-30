@@ -261,7 +261,11 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
         // per file scope.
         const bundleless = api.isPluginExists(RSLIB_LIB_CSS_PLUGIN, { environment: environment.name });
         const rootDir = bundleless && outputCss ? libCssRootDir(config.module?.rules) : undefined;
-        if (bundleless && outputCss && !environment.config.output.injectStyles && rootDir === undefined) {
+        if (bundleless && outputCss && environment.config.output.injectStyles) {
+          api.logger.warn(
+            `[vanilla-extract] environment "${environment.name}" is an Rslib bundleless build with \`output.injectStyles: true\`, which is not supported in bundleless mode: CSS of shared style files is injected from generated chunks. Disable \`output.injectStyles\` or use bundle mode.`,
+          );
+        } else if (bundleless && outputCss && rootDir === undefined) {
           api.logger.warn(
             `[vanilla-extract] environment "${environment.name}" is an Rslib bundleless build, but its CSS rules have no Rslib libCssExtractLoader: style files keep the bundle-mode layout (CSS of shared style files in generated chunks).`,
           );
