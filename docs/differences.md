@@ -52,6 +52,23 @@ The webpack plugin starts a child compiler per style file and runs the result wi
 
 Both plugins drop `import './reset.css'` inside a style file, and both load `@vanilla-extract/css` from the project root, so a library's style files use the app's copy.
 
+## Performance
+
+Synthetic benchmark comparing this plugin against `@vanilla-extract/webpack-plugin` on Rsbuild across 303 style files (300 component `.css.ts` modules plus `theme`, `sprinkles`, and `shared` styles using themes, recipes, sprinkles, compositions, global styles, and keyframes; median of 3 runs / 3 watch edits; reproducible with `pnpm bench` via [scripts/bench.mjs](../scripts/bench.mjs)). Real-world numbers vary with project size and module graph.
+
+Measured on Node `v26.13.1`, Linux x64, Intel i7-12700F, `@rsbuild/core@2.3.5`, `@vanilla-extract/css@1.21.3`, and `@vanilla-extract/webpack-plugin@2.3.27`:
+
+| Scenario                      | This plugin | Webpack plugin | Speedup | This plugin Peak RSS | Webpack plugin Peak RSS |
+| ----------------------------- | ----------: | -------------: | ------: | -------------------: | ----------------------: |
+| Cold build (prod)             |     1836 ms |        4482 ms |   2.44x |            465.1 MiB |              1146.6 MiB |
+| Cold build (dev)              |     2104 ms |        7884 ms |   3.75x |            426.0 MiB |              1278.4 MiB |
+| Warm build (prod, cache)      |      253 ms |         386 ms |   1.53x |            315.9 MiB |               360.3 MiB |
+| Watch initial (dev)           |     2141 ms |        6656 ms |   3.11x |            576.0 MiB |              2871.9 MiB |
+| Watch edit (leaf `.css.ts`)   |      142 ms |         687 ms |   4.85x |                    — |                       — |
+| Watch edit (root `tokens.ts`) |     1091 ms |        6373 ms |   5.84x |                    — |                       — |
+
+Development JS output for the 303-file fixture is also smaller (`1443.0 KiB` vs `4678.8 KiB`) because virtual CSS requests carry a content hash rather than embedding the CSS text inside module identifiers. An Rslib bundleless cold build (`bundle: false`) of the same 303 style files takes `2670 ms` with `500.4 MiB` peak RSS.
+
 ## Conformance verification
 
 Compared against `@vanilla-extract/webpack-plugin` registered on Rsbuild as described in Rsbuild's CSS-in-JS guide. The conformance suite builds vanilla-extract's own test fixtures (upstream commit `995d1e8`) and four of its own with both plugins, comparing exports, DOM, CSS, production JavaScript, and screenshots; the compiled-library case is verified separately in the integration suite. See the generated results and full list of development-name deviations in [tests/conformance/README.md](../tests/conformance/README.md).

@@ -125,7 +125,7 @@ Style files are the files matching `/\.css\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/`
 | Precompiled `@vanilla-extract/rollup-plugin` libraries         | Re-compiled, fails                                | Passed through to the normal JS and CSS pipeline  |
 | Development debug class names                                  | Named after variable declarations (Babel)         | Named after exports                               |
 
-See the full comparison in [differences.md](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/blob/main/docs/differences.md) and step-by-step instructions in [migration.md](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/blob/main/docs/migration.md).
+See the full comparison in [differences.md](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/blob/main/docs/differences.md) (including [303-file benchmark numbers](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/blob/main/docs/differences.md#performance): 2.4x–5.8x faster builds and up to 5x lower watch memory) and step-by-step instructions in [migration.md](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/blob/main/docs/migration.md).
 
 ## Options
 
