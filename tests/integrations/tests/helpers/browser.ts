@@ -5,18 +5,12 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 
+import { probeChromium } from '@rsbuild-plugin-vanilla-extract/harness/browser';
 import { type Browser, chromium } from 'playwright';
 
 // Chromium needs system libraries that a bare Linux box may lack. Locally, browser
 // checks skip with the reason; in CI (CI=true) a missing browser is a failure.
-export const launchError: Error | undefined = await chromium.launch().then(
-  (b) => b.close().then(() => undefined),
-  (err: Error) => err,
-);
-if (launchError) {
-  if (process.env.CI) throw launchError;
-  console.warn(`[integrations] browser checks skipped: Chromium cannot start here.\n${launchError.message}`);
-}
+export const launchError: Error | undefined = await probeChromium({ label: 'integrations' });
 
 let browser: Promise<Browser> | undefined;
 export const getBrowser = (): Promise<Browser> => {

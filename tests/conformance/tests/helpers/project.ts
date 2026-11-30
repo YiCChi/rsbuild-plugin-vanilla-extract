@@ -25,15 +25,13 @@
 // A raw build (`ours-raw`, `official-raw`) is the `web` environment again without
 // Lightning CSS and without minification: the CSS as the plugin hands it to Rsbuild,
 // before anything deduplicates or rewrites it.
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// The long, real path of the temp directory. GitHub's Windows runners report an 8.3 TEMP
-// (C:\Users\RUNNER~1\...): the same directory in two spellings does not compare equal.
-const TMP = fs.realpathSync.native(os.tmpdir());
+import { childEnv, link, listFiles, makeTempDir, rmDir, runNode } from '@rsbuild-plugin-vanilla-extract/harness';
+
+export { childEnv };
 
 export const CONFORMANCE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const UPSTREAM_DIR = path.join(CONFORMANCE_DIR, 'upstream');
@@ -342,28 +340,9 @@ export default defineConfig(mergeRsbuildConfig(${layers.join(', ')}, {
 `;
 }
 
-const prepared: string[] = [];
-
-function removePrepared(): void {
-  for (const dir of prepared.splice(0))
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-}
-
-// The test files remove their fixtures in afterAll. This covers the runs that never get
-// there: an interrupted run, or a beforeAll that timed out (afterAll then has no result
-// listing the directories).
-process.once('exit', removePrepared);
-for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-  process.once(signal, () => {
-    removePrepared();
-    process.kill(process.pid, signal);
-  });
-}
-
 /** Copy of a fixture in a fresh temp directory, ready to build with either plugin. */
 export function prepare(spec: FixtureSpec): string {
-  const dir = fs.mkdtempSync(path.join(TMP, `ve-conformance-${spec.name.replace(/[/+]/g, '-')}-`));
-  prepared.push(dir);
+  const dir = makeTempDir(`ve-conformance-${spec.name.replace(/[/+]/g, '-')}-`);
   try {
     fs.writeFileSync(
       path.join(dir, 'package.json'),
@@ -391,26 +370,9 @@ export function prepare(spec: FixtureSpec): string {
     }
     return dir;
   } catch (err) {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    rmDir(dir);
     throw err;
   }
-}
-
-function link(at: string, target: string): void {
-  fs.mkdirSync(path.dirname(at), { recursive: true });
-  fs.symlinkSync(target, at, 'junction');
-}
-
-// pnpm runs scripts with NODE_PATH pointing at its virtual store and Rstest sets
-// NODE_ENV=test (Rsbuild would take it as the mode); both hide what a user's project
-// sees. Child processes get neither.
-export function childEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  delete env.NODE_PATH;
-  delete env.NODE_ENV;
-  env.NO_COLOR = '1';
-  env.FORCE_COLOR = '0';
-  return env;
 }
 
 export interface Output {
@@ -425,35 +387,19 @@ export interface Output {
 }
 
 /** `rsbuild build` of one variant of a fixture in one mode, in a child process. */
-export function build(dir: string, variant: Variant, mode: Mode): Promise<Output> {
+export async function build(dir: string, variant: Variant, mode: Mode): Promise<Output> {
   const out = path.join(dir, outDir(variant, mode));
-  fs.rmSync(out, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  const start = Date.now();
-  return new Promise((resolve, reject) => {
-    const p = spawn(process.execPath, [RSBUILD_BIN, 'build', '-c', configFile(variant, mode)], {
-      cwd: dir,
-      env: childEnv(),
-    });
-    let log = '';
-    p.stdout.on('data', (d) => {
-      log += d;
-    });
-    p.stderr.on('data', (d) => {
-      log += d;
-    });
-    p.on('error', reject);
-    p.on('close', (code) =>
-      resolve({
-        variant,
-        mode,
-        web: variant === 'snapshot' ? out : path.join(out, 'web'),
-        probe: variant === 'snapshot' ? out : path.join(out, 'probe'),
-        ok: code === 0,
-        log,
-        ms: Date.now() - start,
-      }),
-    );
-  });
+  rmDir(out);
+  const { ok, log, ms } = await runNode([RSBUILD_BIN, 'build', '-c', configFile(variant, mode)], dir);
+  return {
+    variant,
+    mode,
+    web: variant === 'snapshot' ? out : path.join(out, 'web'),
+    probe: variant === 'snapshot' ? out : path.join(out, 'probe'),
+    ok,
+    log,
+    ms,
+  };
 }
 
 /** Runs `tasks` with at most `limit` of them in flight. */
@@ -487,10 +433,5 @@ export function linkedCss(webDir: string): string {
 
 /** Every emitted JS file of an output, by path relative to it, sorted. */
 export function emittedJs(webDir: string): Array<[string, string]> {
-  return fs
-    .readdirSync(webDir, { recursive: true, withFileTypes: true })
-    .filter((e) => e.isFile() && e.name.endsWith('.js'))
-    .map((e) => path.relative(webDir, path.join(e.parentPath, e.name)).split(path.sep).join('/'))
-    .sort()
-    .map((rel) => [rel, fs.readFileSync(path.join(webDir, rel), 'utf8')]);
+  return listFiles(webDir, '.js').map((rel) => [rel, fs.readFileSync(path.join(webDir, rel), 'utf8')]);
 }

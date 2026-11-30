@@ -10,6 +10,7 @@
   "devDependencies": {
     "@modern-js/app-tools": "3.13.0",
     "@modern-js/runtime": "3.13.0",
+    "@rsbuild-plugin-vanilla-extract/harness": "workspace:*",
     "@rsbuild/core": "catalog:",
     "@rsbuild/plugin-react": "catalog:",
     "@rsdoctor/rspack-plugin": "1.6.5",

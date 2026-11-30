@@ -7,8 +7,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { rmDir } from '@rsbuild-plugin-vanilla-extract/harness';
+import { probeChromium } from '@rsbuild-plugin-vanilla-extract/harness/browser';
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
-import { chromium } from 'playwright';
 
 import { EXCEPTIONS, OFFICIAL_FAILS, TEMPLATE_STRING_PATHS_COLORS, UPSTREAM_DIFFERENCES } from './expected';
 import { CONFORMANCE_DIR, FIXTURES, MODES } from './helpers/project';
@@ -29,17 +30,14 @@ import { type RunResult, runAll, type Summary } from './helpers/run';
 // Exported values and screenshots come from Chromium, which needs system libraries a
 // bare Linux box may lack. Locally, skip with the reason (like tests/e2e); in CI
 // (CI=true) a missing browser is a failure.
-const launchError: Error | undefined = await chromium.launch().then(
-  (b) => b.close().then(() => undefined),
-  (e: Error) => e,
-);
-if (launchError) {
-  if (process.env.CI) throw launchError;
-  const bar = '!'.repeat(78);
-  console.warn(
-    `\n${bar}\n[conformance] SKIPPED: Chromium cannot start, nothing was compared. Set CI=1 to make this fail.\n${launchError.message}\n${bar}\n`,
-  );
-}
+const launchError = await probeChromium({
+  onError: (err) => {
+    const bar = '!'.repeat(78);
+    console.warn(
+      `\n${bar}\n[conformance] SKIPPED: Chromium cannot start, nothing was compared. Set CI=1 to make this fail.\n${err.message}\n${bar}\n`,
+    );
+  },
+});
 
 describe.skipIf(Boolean(launchError))('conformance', () => {
   let run: RunResult;
@@ -59,8 +57,7 @@ describe.skipIf(Boolean(launchError))('conformance', () => {
   });
 
   afterAll(() => {
-    for (const dir of run?.dirs ?? [])
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    for (const dir of run?.dirs ?? []) rmDir(dir);
   });
 
   describe.each(FIXTURES.map((f) => f.name))('%s', (name) => {
