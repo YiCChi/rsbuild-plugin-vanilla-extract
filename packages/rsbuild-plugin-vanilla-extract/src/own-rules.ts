@@ -10,15 +10,24 @@
 // Object.assign keeps an enumerable symbol property; fencing such a copy as a foreign rule
 // would keep the plugin's own rules off the eval layer and its runtime modules.
 const OWN_RULE = Symbol.for('rsbuild-plugin-vanilla-extract.own-rule');
+const EVAL_SWC = Symbol.for('rsbuild-plugin-vanilla-extract.eval-swc');
 
-type Marked = { [OWN_RULE]?: true };
+const mark = <T extends object>(sym: symbol, target: T): T => {
+  (target as Record<symbol, true>)[sym] = true;
+  return target;
+};
+
+const isMarked = (sym: symbol, target: unknown): boolean =>
+  !!target && typeof target === 'object' && (target as Record<symbol, unknown>)[sym] === true;
 
 /** Marks `rule` as the plugin's own (or a fence); returns it. */
-export function markOwnRule<T extends object>(rule: T): T {
-  (rule as Marked)[OWN_RULE] = true;
-  return rule;
-}
+export const markOwnRule = <T extends object>(rule: T): T => mark(OWN_RULE, rule);
 
 /** Whether `rule` (or the copy it is) was marked by markOwnRule. */
-export const isOwnRule = (rule: unknown): boolean =>
-  !!rule && typeof rule === 'object' && (rule as Marked)[OWN_RULE] === true;
+export const isOwnRule = (rule: unknown): boolean => isMarked(OWN_RULE, rule);
+
+/** Marks `options` as the eval layer's SWC options; returns it. */
+export const markEvalSwc = <T extends object>(options: T): T => mark(EVAL_SWC, options);
+
+/** Whether `options` (or a shallow copy of it) was marked by markEvalSwc. */
+export const isEvalSwc = (options: unknown): boolean => isMarked(EVAL_SWC, options);
