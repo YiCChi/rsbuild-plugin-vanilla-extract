@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5
+
+### Patch Changes
+
+- Guard css-loader modules: true, string, and undefined auto options; warn when output.injectStyles is enabled in Rslib bundleless mode.
+
 ## 0.1.4
 
 ### Patch Changes
