@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { trackChild } from '@rsbuild-plugin-vanilla-extract/harness';
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
 
 import { closeBrowser, launchError, type Probe, probe, serveStatic } from './helpers/browser';
@@ -98,7 +99,9 @@ const m = require(${JSON.stringify(file)});`
 register('data:text/javascript,' + encodeURIComponent(${JSON.stringify(HOOKS)}));
 const m = await import(${JSON.stringify(pathToFileURL(file).href)});`;
   return new Promise((resolve, reject) => {
-    const p = spawn(process.execPath, ['--input-type=module', '-e', `${load}\n${PROBE}`], { env: childEnv() });
+    const p = trackChild(
+      spawn(process.execPath, ['--input-type=module', '-e', `${load}\n${PROBE}`], { env: childEnv() }),
+    );
     let out = '';
     let err = '';
     p.stdout.on('data', (d) => {

@@ -3,16 +3,23 @@
 // packages it needs into its node_modules (junctions, which Windows creates without
 // privileges), so the tools resolve like they would in a user's project. Every tool
 // runs through its real CLI in a child process.
-import { type ChildProcess, spawn } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// The long, real path of the temp directory. GitHub's Windows runners report an 8.3 TEMP
-// (C:\Users\RUNNER~1\...): the same directory in two spellings does not compare equal.
-const TMP = fs.realpathSync.native(os.tmpdir());
+import {
+  childEnv,
+  cleanup as harnessCleanup,
+  freePort,
+  link,
+  listFiles as list,
+  makeTempDir,
+  readAll,
+  runNode,
+  startNode,
+} from '@rsbuild-plugin-vanilla-extract/harness';
+
+export { childEnv, freePort, link, list, readAll };
 
 const PKG_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const FIXTURES = path.join(PKG_DIR, 'fixtures');
@@ -37,23 +44,6 @@ export const BIN = {
   modern: () => path.join(installed('@modern-js/app-tools'), 'bin/modern.js'),
 };
 
-// pnpm runs scripts with NODE_PATH pointing at its virtual store, which makes every
-// package resolvable from anywhere and hides resolution bugs, and Rstest sets
-// NODE_ENV=test, which the tools would take as the mode. Child processes get neither.
-export function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  delete env.NODE_PATH;
-  delete env.NODE_ENV;
-  // A child Rstest would read these from the parent Rstest worker.
-  for (const k of Object.keys(env)) if (k.startsWith('RSTEST')) delete env[k];
-  env.NO_COLOR = '1';
-  env.FORCE_COLOR = '0';
-  return Object.assign(env, extra);
-}
-
-const created: string[] = [];
-const live = new Set<ChildProcess>();
-
 // Every tool must write into its fixture copy. A tool that resolves its root from the
 // process instead (the cwd is this package, its parent is the repository) would leave build
 // output next to the sources: directories that were not there when this module loaded.
@@ -69,38 +59,18 @@ for (const d of knownDirs.keys()) {
     throw new Error(`${path.join(d, 'dist')} is build output a test leaked earlier: delete it`);
 }
 
-function removeFixtures(): void {
-  for (const p of live) p.kill('SIGKILL');
-  live.clear();
-  for (const dir of created.splice(0))
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-}
-
 /**
  * Kill every child process still running, remove the fixtures, and fail when a test wrote
  * into the repository instead of its fixture. For afterAll().
  */
 export function cleanup(): void {
-  removeFixtures();
+  harnessCleanup();
   const leaked = [...knownDirs].flatMap(([d, known]) =>
     dirsOf(d)
       .filter((n) => !known.has(n))
       .map((n) => path.join(d, n)),
   );
   if (leaked.length) throw new Error(`a test wrote into the repository: ${leaked.join(', ')}`);
-}
-process.once('exit', removeFixtures);
-
-function track<T extends ChildProcess>(p: T): T {
-  live.add(p);
-  p.once('exit', () => live.delete(p));
-  return p;
-}
-
-/** Link a directory at `at` (absolute paths). */
-export function link(at: string, target: string): void {
-  fs.mkdirSync(path.dirname(at), { recursive: true });
-  fs.symlinkSync(target, at, 'junction');
 }
 
 const REACT = ['react', 'react-dom', '@types/react'] as const;
@@ -174,8 +144,7 @@ export interface FixtureOptions {
 
 /** Copy `fixtures/<name>` into a new temp directory and link its packages. */
 export function makeFixture(name: string, { packages, links = {}, parent }: FixtureOptions): string {
-  const base = parent ?? fs.mkdtempSync(path.join(TMP, `ve-int-${name}-`));
-  if (!parent) created.push(base);
+  const base = parent ?? makeTempDir(`ve-int-${name}-`);
   const dir = path.join(base, name);
   fs.cpSync(path.join(FIXTURES, name), dir, { recursive: true });
   for (const pkg of packages) link(path.join(dir, 'node_modules', pkg), installed(pkg));
@@ -192,25 +161,14 @@ export interface RunResult {
 }
 
 /** Run `node <bin> ...args` in `cwd` and collect its output. */
-export function run(
+export async function run(
   bin: string,
   args: readonly string[],
   cwd: string,
   env: Record<string, string> = {},
 ): Promise<RunResult> {
-  const start = Date.now();
-  return new Promise((resolve, reject) => {
-    const p = track(spawn(process.execPath, [bin, ...args], { cwd, env: childEnv(env) }));
-    let log = '';
-    p.stdout.on('data', (d) => {
-      log += d;
-    });
-    p.stderr.on('data', (d) => {
-      log += d;
-    });
-    p.on('error', reject);
-    p.on('close', (code) => resolve({ ok: code === 0, code, log, seconds: (Date.now() - start) / 1000 }));
-  });
+  const { ok, code, log, ms } = await runNode([bin, ...args], cwd, env);
+  return { ok, code, log, seconds: ms / 1000 };
 }
 
 /** A long-running CLI process (dev server) with a log to wait on. */
@@ -222,64 +180,15 @@ export interface Server {
 }
 
 export function startServer(bin: string, args: string[], cwd: string, env: Record<string, string> = {}): Server {
-  const p = track(spawn(process.execPath, [bin, ...args], { cwd, env: childEnv(env) }));
-  let log = '';
-  p.stdout.on('data', (d) => {
-    log += d;
-  });
-  p.stderr.on('data', (d) => {
-    log += d;
-  });
+  const proc = startNode([bin, ...args], cwd, env);
   return {
     get log() {
-      return log;
+      return proc.log;
     },
-    async waitFor(re, timeout = 60_000) {
-      const t = Date.now();
-      while (Date.now() - t < timeout) {
-        if (re.test(log)) return true;
-        if (p.exitCode !== null) return re.test(log);
-        await new Promise((r) => setTimeout(r, 100));
-      }
-      return false;
-    },
-    stop: () =>
-      new Promise((resolve) => {
-        if (p.exitCode !== null) return resolve();
-        p.once('exit', () => resolve());
-        p.kill('SIGKILL');
-      }),
+    waitFor: (re, timeout = 60_000) => proc.waitFor(re, { count: 1, timeout, interval: 100 }),
+    stop: proc.stop,
   };
 }
-
-/** A TCP port that was free a moment ago. */
-export function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address() as net.AddressInfo;
-      srv.close(() => resolve(port));
-    });
-  });
-}
-
-/** Paths of the files under `dir` whose name ends with `ext`, relative to `dir`, posix separators. */
-export function list(dir: string, ext: string): string[] {
-  if (!fs.existsSync(dir)) return [];
-  return fs
-    .readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((e) => e.isFile() && e.name.endsWith(ext))
-    .map((e) => path.relative(dir, path.join(e.parentPath, e.name)).split(path.sep).join('/'))
-    .sort();
-}
-
-/** Contents of every file under `dir` whose name ends with `ext`, joined. */
-export const readAll = (dir: string, ext: string): string =>
-  list(dir, ext)
-    .map((f) => fs.readFileSync(path.join(dir, f), 'utf8'))
-    .join('\n');
 
 export const read = (...parts: string[]): string => fs.readFileSync(path.join(...parts), 'utf8');
 

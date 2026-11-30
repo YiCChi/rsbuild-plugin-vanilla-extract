@@ -3,6 +3,7 @@
 // hot updates (computed style changes, the page is not reloaded, React state survives).
 // Also under a splitChunks config that moves node_modules into a vendors chunk, the
 // setup Rsbuild's docs report as breaking HMR with @vanilla-extract/webpack-plugin.
+import { probeChromium } from '@rsbuild-plugin-vanilla-extract/harness/browser';
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
 import { type Browser, chromium, type Page } from 'playwright';
 
@@ -12,14 +13,9 @@ afterAll(cleanup);
 
 // Chromium needs system libraries that a bare Linux box may lack. Locally, skip with the
 // reason; in CI (CI=true) a missing browser is a failure.
-const launchError: Error | undefined = await chromium.launch().then(
-  (b) => b.close().then(() => undefined),
-  (e: Error) => e,
-);
-if (launchError) {
-  if (process.env.CI) throw launchError;
-  console.warn(`[hmr] skipped: Chromium cannot start here.\n${launchError.message}`);
-}
+const launchError = await probeChromium({
+  onError: (err) => console.warn(`[hmr] skipped: Chromium cannot start here.\n${err.message}`),
+});
 
 const STYLES = {
   'src/tokens.ts': `export const gap = '3px';\n`,
