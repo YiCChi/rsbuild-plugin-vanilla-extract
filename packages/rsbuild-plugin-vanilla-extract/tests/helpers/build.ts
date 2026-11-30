@@ -10,6 +10,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { createRsbuild, type RsbuildConfig, type RsbuildPlugin } from '@rsbuild/core';
 
+import type { PluginVanillaExtractOptions } from '../../src/index';
+
 // The long, real path of the temp directory. GitHub's Windows runners report an 8.3 TEMP
 // (C:\Users\RUNNER~1\...): the same directory in two spellings does not compare equal.
 const TMP = fs.realpathSync.native(os.tmpdir());
@@ -31,10 +33,7 @@ export function installed(name: string): string {
   return path.dirname(fs.realpathSync(pkgRequire.resolve(`${name}/package.json`)));
 }
 
-type PluginFactory = (options?: {
-  identifiers?: 'short' | 'debug';
-  externals?: string | RegExp | Array<string | RegExp>;
-}) => RsbuildPlugin;
+type PluginFactory = (options?: PluginVanillaExtractOptions) => RsbuildPlugin;
 
 let plugin: Promise<PluginFactory> | undefined;
 export function loadPlugin(): Promise<PluginFactory> {

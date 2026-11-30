@@ -8,15 +8,22 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
 
-import { BIN, cleanup, installed, list, makeFixture, type RunResult, read, readAll, run } from './helpers/fixture';
+import {
+  BIN,
+  cleanup,
+  cssImports,
+  FIXTURE_PACKAGES,
+  installed,
+  list,
+  makeFixture,
+  type RunResult,
+  read,
+  readAll,
+  run,
+  selectors,
+} from './helpers/fixture';
 
 afterAll(cleanup);
-
-/** Top-level selectors of a stylesheet (unminified or not), whitespace collapsed. */
-const selectors = (css: string): string[] =>
-  [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(?:^|})\s*([^{}@][^{}]*?)\s*\{/g)].map((m) =>
-    (m[1] as string).replace(/\s+/g, ' '),
-  );
 
 describe('a library built by @vanilla-extract/rollup-plugin (preserveModules)', () => {
   let lib: string;
@@ -26,22 +33,12 @@ describe('a library built by @vanilla-extract/rollup-plugin (preserveModules)', 
 
   beforeAll(async () => {
     lib = makeFixture('rollup-lib', {
-      packages: ['@vanilla-extract/css', '@vanilla-extract/recipes', '@vanilla-extract/rollup-plugin', 'rollup'],
+      packages: FIXTURE_PACKAGES['rollup-lib'],
     });
     libBuild = await run(path.join(installed('rollup'), 'dist/bin/rollup'), ['-c'], lib);
     if (!libBuild.ok) return;
     consumer = makeFixture('rslib-bundleless-ve-consumer', {
-      packages: [
-        '@rsbuild/core',
-        'rsbuild-plugin-vanilla-extract',
-        '@vanilla-extract/css',
-        '@vanilla-extract/vite-plugin',
-        '@vanilla-extract/webpack-plugin',
-        'vite',
-        'webpack',
-        'css-loader',
-        'mini-css-extract-plugin',
-      ],
+      packages: FIXTURE_PACKAGES['rslib-bundleless-ve-consumer'],
       links: { 'node_modules/ui-kit': lib },
       parent: path.dirname(lib),
     });
@@ -96,7 +93,7 @@ describe('a library built by @vanilla-extract/rollup-plugin (preserveModules)', 
 describe('the same library with Rollup’s default asset names', () => {
   test('Rsbuild + this plugin: every library rule reaches the CSS', async () => {
     const lib = makeFixture('rollup-lib', {
-      packages: ['@vanilla-extract/css', '@vanilla-extract/recipes', '@vanilla-extract/rollup-plugin', 'rollup'],
+      packages: FIXTURE_PACKAGES['rollup-lib'],
     });
     const libBuild = await run(path.join(installed('rollup'), 'dist/bin/rollup'), ['-c'], lib, {
       ROLLUP_DEFAULT_ASSETS: '1',
@@ -131,7 +128,7 @@ describe('the same library with hash-only asset names, composed by a style file'
 
   beforeAll(async () => {
     lib = makeFixture('rollup-lib', {
-      packages: ['@vanilla-extract/css', '@vanilla-extract/recipes', '@vanilla-extract/rollup-plugin', 'rollup'],
+      packages: FIXTURE_PACKAGES['rollup-lib'],
     });
     const libBuild = await run(path.join(installed('rollup'), 'dist/bin/rollup'), ['-c'], lib, {
       ROLLUP_HASH_ASSETS: '1',
@@ -203,14 +200,10 @@ describe('the same library with hash-only asset names, composed by a style file'
 // of the compiled modules it ran (`_vanilla-extract/<name>-<hash>_css.css`), in cascade
 // order, as the app build has them. `ui-kit` exports `.` only, as most libraries do.
 describe('an Rslib bundleless library whose style file composes a class of the compiled library', () => {
-  /** The side-effect imports (`import "x"` / `require("x")`) of a built module, in order. */
-  const cssImports = (js: string): string[] =>
-    [...js.matchAll(/\bimport\s*"([^"]+\.css)"|\brequire\("([^"]+\.css)"\)/g)].map((m) => (m[1] ?? m[2]) as string);
-
   /** Build `ui-kit`, then copy the library that uses it (`files`: extra sources). */
   const setup = async (files: Record<string, string> = {}) => {
     const lib = makeFixture('rollup-lib', {
-      packages: ['@vanilla-extract/css', '@vanilla-extract/recipes', '@vanilla-extract/rollup-plugin', 'rollup'],
+      packages: FIXTURE_PACKAGES['rollup-lib'],
     });
     const libBuild = await run(path.join(installed('rollup'), 'dist/bin/rollup'), ['-c'], lib);
     expect(libBuild.ok, libBuild.log).toBe(true);

@@ -13,6 +13,7 @@ import { closeBrowser, launchError, probe, serveStatic } from './helpers/browser
 import {
   BIN,
   cleanup,
+  FIXTURE_PACKAGES,
   freePort,
   list,
   makeFixture,
@@ -22,22 +23,12 @@ import {
   ruleOf,
   run,
   type Server,
+  STORYBOOK_BUILD_ARGS,
+  STORYBOOK_ENV,
   startServer,
 } from './helpers/fixture';
 
-const PACKAGES = [
-  'storybook',
-  'storybook-react-rsbuild',
-  '@rsbuild/core',
-  '@rsbuild/plugin-react',
-  'rsbuild-plugin-vanilla-extract',
-  '@vanilla-extract/css',
-  '@vanilla-extract/recipes',
-  'react',
-  'react-dom',
-  'typescript',
-];
-const ENV = { STORYBOOK_DISABLE_TELEMETRY: '1' };
+const PACKAGES = FIXTURE_PACKAGES.storybook;
 const STORY = '/iframe.html?id=button--large&viewMode=story';
 const SELECTORS = {
   '[data-testid="ve-button"]': ['color', 'font-size', 'padding-top', 'border-top-style'],
@@ -68,7 +59,7 @@ describe('storybook build', () => {
   beforeAll(async () => {
     dir = makeFixture('storybook', { packages: PACKAGES });
     out = path.join(dir, 'storybook-static');
-    r = await run(BIN.storybook(), ['build', '--output-dir', 'storybook-static', '--disable-telemetry'], dir, ENV);
+    r = await run(BIN.storybook(), STORYBOOK_BUILD_ARGS, dir, STORYBOOK_ENV);
     console.log(`[storybook] build ${r.seconds}s`);
   });
 
@@ -114,12 +105,7 @@ const config: StorybookConfig = {
 export default config;
 `,
     );
-    const r2 = await run(
-      BIN.storybook(),
-      ['build', '--output-dir', 'storybook-static', '--disable-telemetry'],
-      alt,
-      ENV,
-    );
+    const r2 = await run(BIN.storybook(), STORYBOOK_BUILD_ARGS, alt, STORYBOOK_ENV);
     expect(r2.ok).toBe(true);
     const strip = (css: string) => css.replace(/\/\*# sourceMappingURL=.*\*\//g, '');
     expect(strip(readAll(path.join(alt, 'storybook-static'), '.css'))).toBe(strip(readAll(out, '.css')));
@@ -156,7 +142,7 @@ describe.skipIf(Boolean(launchError))('storybook dev', () => {
         '--disable-telemetry',
       ],
       dir,
-      ENV,
+      STORYBOOK_ENV,
     );
     expect(await dev.waitFor(/Storybook ready|Local:\s+http/, 120_000)).toBe(true);
     const { errors, elements } = await probe(

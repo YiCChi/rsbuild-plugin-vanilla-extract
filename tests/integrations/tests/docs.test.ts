@@ -22,6 +22,7 @@ import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
 import {
   BIN,
   cleanup,
+  FIXTURE_PACKAGES,
   freePort,
   installed,
   link,
@@ -31,6 +32,8 @@ import {
   read,
   readAll,
   run,
+  STORYBOOK_BUILD_ARGS,
+  STORYBOOK_ENV,
   startServer,
 } from './helpers/fixture';
 
@@ -109,7 +112,7 @@ function isPart(a: unknown, b: unknown): boolean {
 }
 
 interface Spec {
-  packages: string[];
+  packages: readonly string[];
   /** Files of the fixture to remove besides those the snippet replaces. */
   remove?: (file: string) => string[];
   exec: (dir: string) => Promise<RunResult>;
@@ -117,13 +120,10 @@ interface Spec {
   check: (dir: string, r: RunResult) => void;
 }
 
-const REACT = ['react', 'react-dom', '@types/react'];
-const STORYBOOK_ENV = { STORYBOOK_DISABLE_TELEMETRY: '1' };
-
 const SPECS: Record<string, Spec> = {
   // A plain Rsbuild app: the migration page's `output.injectStyles` for the dev server only.
   'getting-started': {
-    packages: ['@rsbuild/core', 'rsbuild-plugin-vanilla-extract', '@vanilla-extract/css'],
+    packages: FIXTURE_PACKAGES['getting-started'],
     exec: async (dir) => {
       const prod = await run(BIN.rsbuild(), ['build'], dir);
       if (!prod.ok) return prod;
@@ -150,7 +150,7 @@ const SPECS: Record<string, Spec> = {
     },
   },
   'rslib-lib': {
-    packages: ['@rslib/core', 'rsbuild-plugin-vanilla-extract', '@vanilla-extract/css', '@vanilla-extract/recipes'],
+    packages: FIXTURE_PACKAGES['rslib-lib'],
     exec: (dir) => run(BIN.rslib(), ['build'], dir),
     check: (dir) => {
       expect(list(path.join(dir, 'dist'), '')).toEqual(['index.css', 'index.js']);
@@ -161,7 +161,7 @@ const SPECS: Record<string, Spec> = {
   // with `dts.autoExtension`, the `.d.cts` shim of each style module re-exports a `.d.cts`
   // file that exists (rslib-dts.test.ts type-checks it).
   'rslib-bundleless-dts': {
-    packages: ['@rslib/core', 'rsbuild-plugin-vanilla-extract', '@vanilla-extract/css', 'typescript'],
+    packages: FIXTURE_PACKAGES['rslib-bundleless-dts'],
     exec: (dir) => run(BIN.rslib(), ['build'], dir),
     check: (dir) => {
       expect(list(path.join(dir, 'dist/esm'), '')).toEqual(
@@ -175,27 +175,14 @@ const SPECS: Record<string, Spec> = {
     },
   },
   'rstest-project': {
-    packages: [
-      '@rstest/core',
-      'rsbuild-plugin-vanilla-extract',
-      '@vanilla-extract/css',
-      '@vanilla-extract/recipes',
-      'jsdom',
-      'happy-dom',
-    ],
+    packages: FIXTURE_PACKAGES['rstest-project'],
     exec: (dir) => run(BIN.rstest(), ['run', '--reporter', 'verbose'], dir),
     check: (_dir, r) => {
       expect(r.log).toMatch(/Tests\s+1 passed/);
     },
   },
   'rspress-site': {
-    packages: [
-      '@rspress/core',
-      'rsbuild-plugin-vanilla-extract',
-      '@vanilla-extract/css',
-      '@vanilla-extract/recipes',
-      ...REACT,
-    ],
+    packages: FIXTURE_PACKAGES['rspress-site'],
     exec: (dir) => run(BIN.rspress(), ['build'], dir),
     check: (dir) => {
       expect(read(dir, 'doc_build/index.html')).toMatch(/<span class="_?[0-9a-z]+ _?[0-9a-z]+" data-testid="badge">/);
@@ -203,37 +190,17 @@ const SPECS: Record<string, Spec> = {
     },
   },
   storybook: {
-    packages: [
-      'storybook',
-      'storybook-react-rsbuild',
-      '@rsbuild/core',
-      '@rsbuild/plugin-react',
-      'rsbuild-plugin-vanilla-extract',
-      '@vanilla-extract/css',
-      '@vanilla-extract/recipes',
-      'react',
-      'react-dom',
-      'typescript',
-    ],
+    packages: FIXTURE_PACKAGES.storybook,
     // The plugin registered in .storybook/main.ts instead of rsbuild.config: one place only.
     remove: (file) => (file === '.storybook/main.ts' ? ['rsbuild.config.mjs'] : []),
-    exec: (dir) =>
-      run(BIN.storybook(), ['build', '--output-dir', 'storybook-static', '--disable-telemetry'], dir, STORYBOOK_ENV),
+    exec: (dir) => run(BIN.storybook(), STORYBOOK_BUILD_ARGS, dir, STORYBOOK_ENV),
     check: (dir) => {
       expect(fs.existsSync(path.join(dir, 'storybook-static/iframe.html'))).toBe(true);
       expect(readAll(path.join(dir, 'storybook-static'), '.css')).toMatch(/\{font-size:20px\}/);
     },
   },
   'modern-app': {
-    packages: [
-      '@modern-js/app-tools',
-      '@modern-js/runtime',
-      'rsbuild-plugin-vanilla-extract',
-      '@vanilla-extract/css',
-      '@vanilla-extract/recipes',
-      ...REACT,
-      'typescript',
-    ],
+    packages: FIXTURE_PACKAGES['modern-app'],
     exec: (dir) => run(BIN.modern(), ['build'], dir),
     check: (dir) => {
       // The SSR bundle and the client CSS (not Rsbuild's "built in <time>" lines, whose time
@@ -296,14 +263,9 @@ describe('marked snippets', () => {
 
 test('the Storybook claim holds: rsbuild.config and rsbuildFinal together are an error', async () => {
   const main = CONFIGS.find((s) => s.target === 'storybook/.storybook/main.ts') as Snippet;
-  const dir = makeFixture('storybook', { packages: SPECS.storybook?.packages ?? [] });
+  const dir = makeFixture('storybook', { packages: FIXTURE_PACKAGES.storybook });
   fs.writeFileSync(path.join(dir, '.storybook/main.ts'), main.code);
-  const r = await run(
-    BIN.storybook(),
-    ['build', '--output-dir', 'storybook-static', '--disable-telemetry'],
-    dir,
-    STORYBOOK_ENV,
-  );
+  const r = await run(BIN.storybook(), STORYBOOK_BUILD_ARGS, dir, STORYBOOK_ENV);
   expect(r.ok).toBe(false);
   expect(r.log.replace(/[\s│]+/g, ' ')).toMatch(/pluginVanillaExtract\(\) is registered more than once/);
 });
@@ -331,7 +293,7 @@ describe('fixture files shown verbatim', () => {
 
   test('the getting-started fixture builds; development class names carry the export name', async () => {
     const dir = makeFixture('getting-started', {
-      packages: ['@rsbuild/core', 'rsbuild-plugin-vanilla-extract', '@vanilla-extract/css'],
+      packages: FIXTURE_PACKAGES['getting-started'],
     });
     const prod = await run(BIN.rsbuild(), ['build'], dir);
     expect(prod.ok).toBe(true);
