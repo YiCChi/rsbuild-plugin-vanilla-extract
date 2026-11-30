@@ -6,9 +6,9 @@ Setup and test commands: [README](./README.md#commands).
 
 A pull request that changes what users of a package get adds a change intent. That is a
 change to its build (`src/`, `rslib.config.ts`, `tsconfig.build.json`) or to the
-`package.json` fields that users install or load: `dependencies`, `peerDependencies`,
-`engines`, the entry points (`exports`, `main`, `types`, `bin`, `imports`), `files`,
-`sideEffects`, `publishConfig`.
+`package.json` fields that users install or load: `dependencies`, `optionalDependencies`,
+`peerDependencies`, `peerDependenciesMeta`, `engines`, `type`, the entry points (`exports`,
+`main`, `types`, `bin`, `imports`), `files`, `sideEffects`, `publishConfig`.
 
 ```sh
 pnpm change
@@ -53,8 +53,8 @@ Every step checks npm and GitHub first, so a failed run can be re-run from the A
 
 Only the run of the commit that introduced a version publishes it; a later run refuses, as
 it would publish later commits under that version. Re-run the failed jobs of that commit's
-Release run. If that is not possible, check out that commit and publish it by hand as in
-step 1 of the first release below; the next run creates its tag and GitHub Release.
+Release run. If that is not possible, check out that commit and publish it by hand (step 1
+of "Publishing by hand" below); the next run creates its tag and GitHub Release.
 
 ## Maintainers: setup
 
@@ -64,14 +64,17 @@ Repository settings:
   pull requests".
 - Environments: create `npm`, with deployment branches and tags limited to the branch
   `main`.
-- Branch protection of `main`: require `Change intents`, `Test (Node 22.22.0)`,
-  `Test (Node 24)`, `Test (Node 26)`, `Windows (Node lts)` and the four `Compat (...)` jobs.
-  Do not protect `release`: the workflow force-pushes it.
+- Branch protection of `main`: require the check `CI` (GitHub Actions), the last job of
+  `ci.yml`. The release pull request gets it from the CI run the release workflow
+  dispatches. Do not protect `release`: the workflow force-pushes it.
 
-npm trusts a workflow only for a package that exists, so 0.1.0 is published by hand. Until
-then the release workflow does nothing and says so in a notice.
+### Publishing by hand
 
-1. Check out the commit that is 0.1.0 (clean, on `main`) and publish it, with an npm
+npm trusts a workflow only for a package that exists, so the first version of a new package
+is published by hand. Until it is on npm, the release workflow does nothing and says so in
+a notice. Step 1 is also the fallback of "When publishing fails".
+
+1. Check out the commit of the version (clean, on `main`) and publish it, with an npm
    account that has two-factor authentication:
 
    ```sh
@@ -80,18 +83,19 @@ then the release workflow does nothing and says so in a notice.
    pnpm --filter rsbuild-plugin-vanilla-extract publish
    ```
 
-   `prepack` builds the package; pnpm asks for the one-time password. Right after, tag
-   that commit:
+   `prepack` builds the package; pnpm asks for the one-time password. For the first
+   version, tag that commit right after (`<name>@<version>` once the workspace has more
+   than one public package):
 
    ```sh
-   git tag v0.1.0
-   git push origin v0.1.0
+   git tag v<version>
+   git push origin v<version>
    ```
 
-2. On npmjs.com, in the package settings, add a trusted publisher: GitHub Actions, user
-   `YiCChi`, repository `rsbuild-plugin-vanilla-extract`, workflow `release.yml`,
-   environment `npm`. Then set publishing access to "Require two-factor authentication and
-   disallow tokens".
+2. For a new package: on npmjs.com, in the package settings, add a trusted publisher:
+   GitHub Actions, user `YiCChi`, repository `rsbuild-plugin-vanilla-extract`, workflow
+   `release.yml`, environment `npm`. Then set publishing access to "Require two-factor
+   authentication and disallow tokens".
 
 3. Run the Release workflow on `main` (or merge the next pull request). It creates the
-   GitHub Release of `v0.1.0`.
+   GitHub Release.
