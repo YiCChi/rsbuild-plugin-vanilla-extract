@@ -74,6 +74,18 @@ export function pathPattern(
 }
 
 /**
+ * `p` with symlinks resolved. JavaScript's realpath, not the native one: on Windows
+ * the native one also expands 8.3 short names, which Rspack's resolver keeps.
+ */
+export function realPath(p: string): string {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
+/**
  * The package name file scopes carry, as @vanilla-extract/integration's `getPackageInfo`
  * (which the official plugins call with the project root) finds it: the closest
  * `package.json` at or above `root` that has a `name`. File paths stay relative to the

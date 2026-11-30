@@ -37,11 +37,16 @@ import hash from '@emotion/hash';
 import type { Rspack } from '@rsbuild/core';
 import type { FileScope } from '@vanilla-extract/css';
 
-import { CSS_TS } from './constants';
+import { CSS_TS, SCRIPT_EXTS } from './constants';
 import {
+  compiledCssRequest,
+  compiledCssText,
+  cssHash,
+  cssRequest,
   type CssQuery,
   isCssLoader,
   parseCssQuery,
+  relativeCssImport,
   VIRTUAL_CSS_MARKER,
   VIRTUAL_CSS_SEPARATOR,
   VIRTUAL_CSS_SUFFIX_SOURCE,
@@ -49,7 +54,8 @@ import {
 } from './css-request';
 import type { ExternalData, ExternalsFunction, ExternalValue } from './externals';
 import { hasDefaultExport } from './file-scope';
-import { escapeRegExp, findPackage, pathKey, type ResolveApi, relativePosix } from './paths';
+import { cssUrl, escapeRegExp, findPackage, pathKey, realPath, relativePosix, type ResolveApi } from './paths';
+import { loadersOf } from './rules';
 
 /** Name of the Rsbuild plugin Rslib adds to bundleless environments. */
 export const RSLIB_LIB_CSS_PLUGIN = 'rsbuild:lib-css';
@@ -120,11 +126,7 @@ export function redirectedStyleModule(redirected: string, resolved: string | und
   return `${m[1]}_css${m[2] ?? ''}`;
 }
 
-/** `./x` or `../x`: a relative import specifier with posix separators. */
-export function relativeImport(fromDir: string, to: string): string {
-  const rel = relativePosix(fromDir, to);
-  return rel.startsWith('../') ? rel : `./${rel}`;
-}
+export { cssUrl as relativeImport };
 
 const LIB_CSS_EXTRACT_LOADER = /[\\/]libCssExtractLoader\.[cm]?js$/;
 
@@ -133,41 +135,13 @@ const LIB_CSS_EXTRACT_LOADER = /[\\/]libCssExtractLoader\.[cm]?js$/;
  * libCssExtractLoader (bundleless mode with CSS output); otherwise undefined.
  */
 export function libCssRootDir(rules: Rspack.RuleSetRules | undefined): string | undefined {
-  const visitUse = (use: unknown): string | undefined => {
-    if (Array.isArray(use)) {
-      for (const u of use) {
-        const found = visitUse(u);
-        if (found) return found;
-      }
-      return undefined;
-    }
-    if (!use || typeof use !== 'object') return undefined;
-    const { loader, options } = use as { loader?: unknown; options?: unknown };
-    if (typeof loader !== 'string' || !LIB_CSS_EXTRACT_LOADER.test(loader)) return undefined;
+  for (const { loader, options } of loadersOf(rules)) {
+    if (!LIB_CSS_EXTRACT_LOADER.test(loader)) continue;
     const rootDir = (options as { rootDir?: unknown } | undefined)?.rootDir;
-    return typeof rootDir === 'string' ? rootDir : undefined;
-  };
-  const visit = (list: unknown): string | undefined => {
-    if (!Array.isArray(list)) return undefined;
-    for (const rule of list) {
-      if (!rule || typeof rule !== 'object') continue;
-      const r = rule as { use?: unknown; loader?: unknown; options?: unknown; oneOf?: unknown; rules?: unknown };
-      const found =
-        visitUse(r.use) ?? visitUse({ loader: r.loader, options: r.options }) ?? visit(r.oneOf) ?? visit(r.rules);
-      if (found) return found;
-    }
-    return undefined;
-  };
-  return visit(rules);
-}
-
-const realPath = (p: string): string => {
-  try {
-    return fs.realpathSync(p);
-  } catch {
-    return p;
+    if (typeof rootDir === 'string') return rootDir;
   }
-};
+  return undefined;
+}
 
 /**
  * Entry modules: real path (as Rspack reports the module) -> path as the entry names it.
@@ -293,17 +267,127 @@ export function libCssImports(
   return out;
 }
 
+const CSS_EXTS = ['css', 'scss', 'sass', 'less', 'styl', 'stylus'] as const;
+
 /** Source files that would get a style file's output names (`<name>_css.js` / `.css`), existing or not. */
 export function collisionCandidates(styleFile: string): string[] {
   const dir = path.dirname(styleFile);
   const stem = `${stemOf(styleFile)}_css`;
-  const exts = ['css', 'scss', 'sass', 'less', 'styl', 'stylus', 'ts', 'tsx', 'js', 'jsx', 'mts', 'cts', 'mjs', 'cjs'];
-  return exts.map((e) => path.join(dir, `${stem}.${e}`));
+  return [...CSS_EXTS, ...SCRIPT_EXTS].map((e) => path.join(dir, `${stem}.${e}`));
 }
 
 /** The `collisionCandidates` that exist. */
 export const collidingFiles = (styleFile: string): string[] =>
   collisionCandidates(styleFile).filter((f) => fs.existsSync(f));
+
+/**
+ * Rslib bundleless output: the imports of `cssFile`, a CSS file of compiled output the
+ * style file ran. One that is an entry of the library (compiled output in its own source)
+ * is in the output already: imported where it goes. Any other one (a dependency's) is
+ * copied to `_vanilla-extract/` (`compiledCssFile`): the style module imports the copy and
+ * emits it, like the CSS of a scope no entry emits; the library's consumers then need no
+ * access to the dependency's files.
+ */
+function libCompiledCssImports(
+  ctx: Pick<Rspack.LoaderContext<unknown>, 'addDependency'>,
+  cssFile: string,
+  {
+    key,
+    dir,
+    lib,
+    stored,
+  }: {
+    key: string;
+    /** Where the style module goes. */
+    dir: string;
+    lib: LibScopeContext;
+    stored: Map<string, string>;
+  },
+): string[] {
+  const { root, file, rootDir, entries } = lib;
+  const entry = entries.get(cssFile);
+  if (entry) return [`import ${JSON.stringify(cssUrl(dir, entry))};`];
+  // A `.css` specifier that names a module, not a file (`./b.css` -> `b.css.js`): that
+  // module noted its own CSS files when it ran.
+  if (!fs.statSync(cssFile, { throwIfNoEntry: false })?.isFile()) return [];
+  ctx.addDependency(cssFile);
+  const css = compiledCssText(fs.readFileSync(cssFile, 'utf8'));
+  if (!css.trim()) return [];
+  const imported = relativeCssImport(css);
+  if (imported !== undefined) {
+    throw new Error(
+      `[vanilla-extract] ${relativePosix(root, file)} runs compiled output that imports ${relativePosix(root, cssFile)}, whose \`@import ${JSON.stringify(imported)}\` does not resolve from its copy in the library output (\`_vanilla-extract/\`). Build the library in bundle mode, or keep this file out of what the style file runs.`,
+    );
+  }
+  const copy = compiledCssFile(cssFile, css, rootDir, root);
+  const hash = cssHash(css);
+  stored.set(hash, css);
+  const out = relativePosix(rootDir, copy);
+  return [
+    `import ${JSON.stringify(cssUrl(dir, copy))};`,
+    `import ${JSON.stringify(compiledCssRequest({ key, root, file, resource: cssFile, name: copy, hash, out }))};`,
+  ];
+}
+
+/**
+ * Checks for output filename collisions and assembles the CSS import statements (and CSS
+ * store entries) for a style module in Rslib bundleless mode.
+ */
+export function assembleLibCssImports(
+  ctx: Pick<Rspack.LoaderContext<unknown>, 'addDependency' | 'addMissingDependency'>,
+  ordered: Array<{ fileScope: FileScope; css: string } | string>,
+  {
+    key,
+    lib,
+    stored,
+  }: {
+    key: string;
+    lib: LibScopeContext;
+    stored: Map<string, string>;
+  },
+): string[] {
+  const { file, root, packageName, rootDir, entries } = lib;
+  // A file created later must rebuild this module (persistent cache too).
+  const colliding: string[] = [];
+  for (const f of collisionCandidates(file)) {
+    if (fs.existsSync(f)) colliding.push(f);
+    else ctx.addMissingDependency(f);
+  }
+  if (colliding.length) {
+    throw new Error(
+      `[vanilla-extract] ${relativePosix(root, file)} becomes ${path.basename(libCssFile(file)).replace(/\.css$/, '.{js,css}')} in the library output, and so would ${colliding.map((f) => relativePosix(root, f)).join(', ')}. Rename one of them.`,
+    );
+  }
+  const cssImports: string[] = [];
+  // Imports are relative to where the output goes (a symlinked entry's own path).
+  const dir = path.dirname(outputPathOf(file, entries));
+  for (const item of ordered) {
+    if (typeof item === 'string') {
+      cssImports.push(...libCompiledCssImports(ctx, item, { key, dir, lib, stored }));
+      continue;
+    }
+    for (const { cssFile, emit } of libCssImports([item], lib)) {
+      cssImports.push(`import ${JSON.stringify(cssUrl(dir, cssFile))};`);
+      if (!emit) continue;
+      // A CSS file this style file emits, through Rsbuild's CSS pipeline.
+      const hash = cssHash(emit.css);
+      stored.set(hash, emit.css);
+      const out = relativePosix(rootDir, cssFile);
+      const request = cssRequest({
+        key,
+        root,
+        packageName,
+        fileScope: emit.fileScope,
+        file,
+        hash,
+        resource: file,
+        out,
+      });
+      cssImports.push(`import ${JSON.stringify(request)};`);
+    }
+  }
+  return cssImports;
+}
 
 // The loader that runs ahead of the CSS extraction loader (`enforce: 'post'`) on the virtual
 // CSS modules of Rslib builds. Its pitch changes what the extraction loader does through the

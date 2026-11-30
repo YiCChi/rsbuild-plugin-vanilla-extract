@@ -12,7 +12,7 @@ import { builtinModules, isBuiltin } from 'node:module';
 
 import type { Rspack } from '@rsbuild/core';
 
-import { LAYER, STORE } from './constants';
+import { LAYER, storeExpr } from './constants';
 
 type ExternalItem = Rspack.ExternalItem;
 type ExternalsFunction = Extract<ExternalItem, (...args: never[]) => unknown>;
@@ -53,7 +53,7 @@ export function vanillaCssRequests(exportsField: unknown): string[] {
  */
 export function ownExternals(key: string, requests: string[]): ExternalItem {
   const map: Record<string, string> = {};
-  for (const r of requests) map[r] = `var ${STORE}[${JSON.stringify(key)}].require(${JSON.stringify(r)})`;
+  for (const r of requests) map[r] = `var ${storeExpr(key)}.require(${JSON.stringify(r)})`;
   return { byLayer: { [LAYER]: map } };
 }
 
@@ -61,7 +61,7 @@ export function ownExternals(key: string, requests: string[]): ExternalItem {
 export type LayerExternalsOption = string | RegExp | Array<string | RegExp>;
 
 const storeRequire = (key: string, request: string): string =>
-  `var ${STORE}[${JSON.stringify(key)}].requireExternal(${JSON.stringify(request)})`;
+  `var ${storeExpr(key)}.requireExternal(${JSON.stringify(request)})`;
 
 /**
  * The `externals` option, for the eval layer only: a matching request is not bundled but
