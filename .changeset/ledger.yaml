@@ -10,3 +10,7 @@ rsbuild-plugin-vanilla-extract@0.1.3:
   dir: packages/rsbuild-plugin-vanilla-extract
   intents:
     - wicked-sheep-run
+rsbuild-plugin-vanilla-extract@0.1.4:
+  dir: packages/rsbuild-plugin-vanilla-extract
+  intents:
+    - fast-shoes-remain
