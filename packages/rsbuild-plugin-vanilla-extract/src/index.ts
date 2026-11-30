@@ -307,8 +307,8 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
         evalSwcOptions.set(environment.name, evalSwc);
         const use = <M extends LoaderMode>(
           mode: M,
-          extra: Omit<Extract<LoaderOptions, { mode: M }>, 'mode' | 'key' | 'root' | 'packageName'>,
-        ): Rspack.RuleSetUseItem[] => [{ loader: LOADER, options: { mode, key, root, packageName, ...extra } }];
+          extra: Omit<Extract<LoaderOptions, { mode: M }>, 'mode' | 'key'>,
+        ): Rspack.RuleSetUseItem[] => [{ loader: LOADER, options: { mode, key, ...extra } }];
 
         const rules: Rspack.RuleSetRule[] = [
           // Virtual CSS must survive `"sideEffects": false`.
@@ -329,7 +329,7 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
               ...(options.exclude === undefined
                 ? []
                 : [{ issuerLayer: LAYER, include: options.exclude, use: use('compiled', {}) }]),
-              { issuerLayer: LAYER, use: use('scoped', { debug: identifiers === 'debug' }) },
+              { issuerLayer: LAYER, use: use('scoped', {}) },
               // Style files are side effects by nature (globalStyle-only files).
               {
                 ...(options.include === undefined ? {} : { include: options.include }),

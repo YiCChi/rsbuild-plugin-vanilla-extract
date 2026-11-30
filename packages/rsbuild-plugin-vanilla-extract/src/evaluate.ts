@@ -10,15 +10,32 @@ import { ENTRY, LAYER } from './constants';
 import { cssResource } from './css-request';
 import { type LibScopeContext, libEntries, linkedStyleFile } from './lib-css';
 import { cssUrl, relativePosix } from './paths';
-import { type EvalResult, type Processed, processEvalResult, type VanillaCssApi } from './process';
+import {
+  type EvalResult,
+  type Processed,
+  type ProcessedScope,
+  processEvalResult,
+  scopeKey,
+  type VanillaCssApi,
+} from './process';
 import type { EnvironmentStore } from './store';
 
-export const ASSET_RE: RegExp = /__ve_asset_([0-9a-f]+)_/g;
+const ASSET_RE = /__ve_asset_([0-9a-f]+)_/;
+const ASSET_GLOBAL_RE = new RegExp(ASSET_RE.source, 'g');
 export const assetMarker = (abs: string): string => `__ve_asset_${Buffer.from(abs).toString('hex')}_`;
-export const fromHex = (h: string): string => Buffer.from(h, 'hex').toString();
+const fromHex = (h: string): string => Buffer.from(h, 'hex').toString();
 
-/** Identity of a file scope, as used to group CSS. */
-export const scopeKey = (fileScope: FileScope): string => `${fileScope.filePath}$$$${fileScope.packageName ?? ''}`;
+export const replaceAssets = (s: string, fn: (abs: string) => string): string =>
+  ASSET_RE.test(s) ? s.replace(ASSET_GLOBAL_RE, (_, h: string) => fn(fromHex(h))) : s;
+
+export const matchAssets = (s: string): Array<{ index: number; length: number; abs: string }> =>
+  ASSET_RE.test(s)
+    ? [...s.matchAll(ASSET_GLOBAL_RE)].map((m) => ({
+        index: m.index,
+        length: m[0].length,
+        abs: fromHex(m[1] as string),
+      }))
+    : [];
 
 function friendlyError(err: unknown, file: string): unknown {
   const msg = String((err as Error | undefined)?.message ?? err);
@@ -74,8 +91,14 @@ export function assertEvalResult(result: unknown, file: string): asserts result 
   );
 }
 
+export interface EvaluatedScope extends ProcessedScope {
+  /** Resource of this scope's virtual CSS module. */
+  resource: string;
+}
+
 export interface Evaluated extends Processed {
   result: EvalResult;
+  scopes: EvaluatedScope[];
   /** Rslib bundleless output: where the scopes' CSS goes (lib-css.ts). */
   lib?: LibScopeContext;
 }
@@ -103,6 +126,17 @@ export async function evaluateStyleFile(
   const lib: LibScopeContext | undefined = store.lib
     ? { file, root, packageName, rootDir: store.lib.rootDir, entries: await libEntries(ctx) }
     : undefined;
+  const resources = new Map<string, { resource: string; dir: string }>();
+  const scopeResource = (fileScope: FileScope) => {
+    const k = scopeKey(fileScope);
+    let entry = resources.get(k);
+    if (!entry) {
+      const resource = lib && !linkedStyleFile(fileScope, lib) ? file : cssResource(fileScope, file, root, packageName);
+      entry = { resource, dir: path.dirname(resource) };
+      resources.set(k, entry);
+    }
+    return entry;
+  };
   const processed = processEvalResult({
     result,
     identifiers: store.identifiers,
@@ -110,11 +144,11 @@ export async function evaluateStyleFile(
     ve: loadVanillaCss(store),
     // url()s are relative to the resource of the virtual CSS module that holds the scope's
     // CSS: in a bundleless library, the style file emits every scope that is not linked.
-    rewriteCss: (s, fileScope) => {
-      const resource = lib && !linkedStyleFile(fileScope, lib) ? file : cssResource(fileScope, file, root, packageName);
-      const dir = path.dirname(resource);
-      return s.replace(ASSET_RE, (_, h: string) => cssUrl(dir, fromHex(h)));
-    },
+    rewriteCss: (s, fileScope) => replaceAssets(s, (abs) => cssUrl(scopeResource(fileScope).dir, abs)),
   });
-  return { result, ...processed, ...(lib ? { lib } : {}) };
+  const scopes: EvaluatedScope[] = processed.scopes.map((s) => ({
+    ...s,
+    resource: scopeResource(s.fileScope).resource,
+  }));
+  return { result, ...processed, scopes, ...(lib ? { lib } : {}) };
 }
