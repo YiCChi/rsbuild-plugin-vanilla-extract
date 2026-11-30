@@ -40,10 +40,13 @@ const pick = (from: unknown, keys: string[]): Options => {
 };
 
 /**
- * The options of the first `builtin:swc-loader` in `rules` that is not one of `skip`
+ * The options of the first `builtin:swc-loader` in `rules` outside the rules `skip` holds for
  * (the plugin's own rules): Rsbuild's JS rule, which comes first.
  */
-export function findSwcOptions(rules: Rspack.RuleSetRules | undefined, skip: WeakSet<object>): Options | undefined {
+export function findSwcOptions(
+  rules: Rspack.RuleSetRules | undefined,
+  skip: (rule: object) => boolean,
+): Options | undefined {
   const visitUse = (use: unknown): Options | undefined => {
     for (const u of Array.isArray(use) ? use : [use]) {
       if (!isObject(u) || u.loader !== 'builtin:swc-loader') continue;
@@ -54,7 +57,7 @@ export function findSwcOptions(rules: Rspack.RuleSetRules | undefined, skip: Wea
   const visit = (list: unknown): Options | undefined => {
     if (!Array.isArray(list)) return undefined;
     for (const rule of list) {
-      if (!isObject(rule) || skip.has(rule)) continue;
+      if (!isObject(rule) || skip(rule)) continue;
       const found =
         visitUse(rule.use) ??
         (rule.loader === 'builtin:swc-loader' ? (isObject(rule.options) ? rule.options : {}) : undefined) ??

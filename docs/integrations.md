@@ -118,3 +118,37 @@ export default defineConfig({
   server: { ssr: true },
 });
 ```
+
+## Rsdoctor
+
+CI builds with `RSDOCTOR=true` (Rsbuild then registers `@rsdoctor/rspack-plugin`, when
+installed) and checks that the CSS and JS are the same as without it.
+
+Rsdoctor warns `E1007 TREE-SHAKING-SIDE-EFFECTS-ONLY` once per file scope: the CSS of a
+style file is a module whose path is the style file's (`.css.ts`), which Rsdoctor does not
+take for a style file. To silence it, register the plugin yourself (Rsbuild then skips its
+own registration), still only when `RSDOCTOR=true`:
+
+```ts
+// rsbuild.config.ts
+import { defineConfig } from '@rsbuild/core';
+import { RsdoctorRspackPlugin } from '@rsdoctor/rspack-plugin';
+import { pluginVanillaExtract } from 'rsbuild-plugin-vanilla-extract';
+
+export default defineConfig({
+  plugins: [pluginVanillaExtract()],
+  tools: {
+    rspack: {
+      plugins:
+        process.env.RSDOCTOR === 'true'
+          ? [
+              // `<[]>`: inferring it, TypeScript 7 gives up on Rsdoctor's rule types (TS2321).
+              new RsdoctorRspackPlugin<[]>({
+                linter: { rules: { 'tree-shaking-side-effects-only': ['Warn', { ignore: ['.css.ts'] }] } },
+              }),
+            ]
+          : [],
+    },
+  },
+});
+```
