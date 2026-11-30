@@ -57,20 +57,6 @@ function jobs(text) {
   return result;
 }
 
-/** The keys of a top-level mapping of a workflow (`on:`). */
-function topLevelKeys(text, key) {
-  const lines = text.split('\n');
-  const start = lines.indexOf(`${key}:`);
-  assert.notEqual(start, -1, `no top-level \`${key}:\``);
-  const keys = [];
-  for (const line of lines.slice(start + 1)) {
-    if (/^\S/.test(line)) break;
-    const m = /^ {2}([\w-]+):/.exec(line);
-    if (m) keys.push(m[1]);
-  }
-  return keys;
-}
-
 /** The workspace packages (the `packages:` globs of pnpm-workspace.yaml), with their manifest. */
 function workspacePackages() {
   const text = read('pnpm-workspace.yaml');
@@ -200,10 +186,6 @@ describe('workflows', () => {
     assert.ok(calls.length, 'no `node scripts/release.mjs <command>` in the workflows');
     const unknown = calls.filter((c) => !Object.hasOwn(COMMANDS, c.command)).map((c) => `${c.file}: ${c.command}`);
     assert.deepEqual(unknown, [], `unknown commands (release.mjs has ${Object.keys(COMMANDS).join(', ')})`);
-  });
-
-  test('ci.yml can be dispatched (release.mjs prepare starts it on the release branch)', () => {
-    assert.ok(topLevelKeys(CI, 'on').includes('workflow_dispatch'), 'ci.yml: no `workflow_dispatch` trigger');
   });
 
   test('the `CI` job needs every other job of ci.yml', () => {

@@ -417,10 +417,9 @@ export async function tag(ctx, { wait = false } = {}) {
 
 /**
  * Apply the pending intents on the release branch (reset to the checked out commit of
- * `main`), push it, open or update its pull request, and start CI on it: pull requests
- * and pushes made with the workflow's token do not trigger workflows, a dispatch does.
- * When the pushed branch has the same content already, nothing is pushed or started.
- * Without pending intents, close the release pull request and delete the branch.
+ * `main`), push it, and open or update its pull request. When the pushed branch has the
+ * same content already, nothing is pushed. Without pending intents, close the release pull
+ * request and delete the branch.
  */
 export async function prepare(ctx) {
   const packages = await npmVersions(ctx, publicPackages(ctx));
@@ -477,7 +476,6 @@ export async function prepare(ctx) {
       { stdio: 'inherit' },
     );
   }
-  ctx.run('gh', ['workflow', 'run', 'ci.yml', '--ref', RELEASE_BRANCH], { stdio: 'inherit' });
   ctx.log(title);
 }
 

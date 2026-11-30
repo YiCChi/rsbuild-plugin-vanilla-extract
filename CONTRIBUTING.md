@@ -38,11 +38,13 @@ enforces this.
    there: new versions go into the `package.json` files, entries into each package's
    `CHANGELOG.md`, consumed intents into `.changeset/ledger.yaml`. It pushes the branch,
    opens or updates the pull request "chore: release v<version>" with the new changelog
-   section as its body, and starts CI on it. A run that would push the same content pushes
-   nothing. Do not push to that branch; the next run replaces it. Without pending intents,
-   a run closes an open release pull request and deletes the branch.
-2. Merging the release pull request publishes. The run for the merge commit finds a version
-   that is not on npm; one job builds and packs it (no publish credentials there), the next
+   section as its body. A run that would push the same content pushes nothing. Do not push
+   to that branch; the next run replaces it. Without pending intents, a run closes an open
+   release pull request and deletes the branch.
+2. The release pull request's CI run waits for a maintainer's approval (GitHub holds
+   workflow runs of pull requests opened by `github-actions[bot]`): approve it on the pull
+   request, then merge. Merging publishes. The run for the merge commit finds a version that
+   is not on npm; one job builds and packs it (no publish credentials there), the next
    publishes the tarball with npm trusted publishing (no token, with provenance) from the
    `npm` environment. Then it creates the tag `v<version>` on the merge commit and a GitHub
    Release from the changelog section.
@@ -65,8 +67,8 @@ Repository settings:
 - Environments: create `npm`, with deployment branches and tags limited to the branch
   `main`.
 - Branch protection of `main`: require the check `CI` (GitHub Actions), the last job of
-  `ci.yml`. The release pull request gets it from the CI run the release workflow
-  dispatches. Do not protect `release`: the workflow force-pushes it.
+  `ci.yml`. The release pull request gets it from its own CI run, once approved (see
+  "Releases"). Do not protect `release`: the workflow force-pushes it.
 
 ### Publishing by hand
 
