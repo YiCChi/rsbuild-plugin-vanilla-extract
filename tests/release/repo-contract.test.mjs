@@ -110,7 +110,7 @@ describe('version floors', () => {
       floor(PLUGIN.peerDependencies['@rsbuild/core']),
       floor(PLUGIN.peerDependencies['@vanilla-extract/css']),
     ];
-    for (const file of ['README.md', 'scripts/check-compat.mjs']) {
+    for (const file of ['CONTRIBUTING.md', 'scripts/check-compat.mjs']) {
       const examples = [...read(file).matchAll(/pnpm check:compat (\d[\w.-]*) (\d[\w.-]*)/g)];
       assert.ok(examples.length, `${file}: no \`pnpm check:compat <rsbuild> <vanilla-extract>\` example`);
       for (const m of examples) {
@@ -123,10 +123,10 @@ describe('version floors', () => {
     }
   });
 
-  test('the READMEs state `engines` and the peer ranges', () => {
-    const root = /The plugin itself supports Node\.js `([^`]+)`\./.exec(read('README.md'));
-    assert.ok(root, 'README.md: no sentence "The plugin itself supports Node.js `<range>`."');
-    assert.equal(root[1], engines, `README.md: Node.js ${root[1]}, engines.node is ${engines}`);
+  test('CONTRIBUTING.md and the package README state `engines` and the peer ranges, and root README.md is a symlink', () => {
+    const contrib = /The plugin itself supports Node\.js `([^`]+)`\./.exec(read('CONTRIBUTING.md'));
+    assert.ok(contrib, 'CONTRIBUTING.md: no sentence "The plugin itself supports Node.js `<range>`."');
+    assert.equal(contrib[1], engines, `CONTRIBUTING.md: Node.js ${contrib[1]}, engines.node is ${engines}`);
 
     const file = 'packages/rsbuild-plugin-vanilla-extract/README.md';
     const pkg = /Requires `@rsbuild\/core` `([^`]+)`, `@vanilla-extract\/css` `([^`]+)` and Node\.js `([^`]+)`\./.exec(
@@ -140,6 +140,14 @@ describe('version floors', () => {
       pkg.slice(1),
       [PLUGIN.peerDependencies['@rsbuild/core'], PLUGIN.peerDependencies['@vanilla-extract/css'], engines],
       `${file}: the requirements differ from package.json`,
+    );
+
+    const ls = spawnSync('git', ['ls-files', '-s', 'README.md'], { cwd: ROOT, encoding: 'utf8' });
+    assert.equal(ls.status, 0, ls.stderr);
+    assert.match(
+      ls.stdout,
+      /^120000 /,
+      `README.md: expected git mode 120000 (symlink to ${file}), got ${ls.stdout.trim()}`,
     );
   });
 });

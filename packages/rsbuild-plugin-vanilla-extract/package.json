@@ -11,7 +11,7 @@
     "rspack",
     "vanilla-extract"
   ],
-  "homepage": "https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/tree/main/packages/rsbuild-plugin-vanilla-extract#readme",
+  "homepage": "https://github.com/YiCChi/rsbuild-plugin-vanilla-extract#readme",
   "bugs": {
     "url": "https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/issues"
   },
