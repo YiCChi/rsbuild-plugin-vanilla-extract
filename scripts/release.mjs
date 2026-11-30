@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { pnpmCommand, quote } from './pnpm.mjs';
+import { spawnPnpm } from './pnpm.mjs';
 
 export const RELEASE_BRANCH = 'release';
 export const BASE_BRANCH = 'main';
@@ -569,19 +569,8 @@ export function createContext({ cwd = process.cwd(), env = process.env } = {}) {
   const github = (line) => (env.GITHUB_ACTIONS ? line : line.replace(/^::(\w+)::/, '$1: '));
   return {
     run(cmd, args, { allowFailure = false, stdio = 'pipe' } = {}) {
-      let file = cmd;
-      let argv = args;
-      let shell = false;
-      if (cmd === 'pnpm') {
-        const c = pnpmCommand();
-        file = c.file;
-        argv = [...c.args, ...args];
-        shell = c.shell ?? false;
-      }
       const options = { cwd, encoding: 'utf8', stdio: stdio === 'inherit' ? 'inherit' : 'pipe', env };
-      const r = shell
-        ? spawnSync([file, ...argv].map(quote).join(' '), { ...options, shell: true })
-        : spawnSync(file, argv, options);
+      const r = cmd === 'pnpm' ? spawnPnpm(args, options) : spawnSync(cmd, args, options);
       if (r.error) throw r.error;
       if (r.status !== 0 && !allowFailure) {
         throw new Error(`${cmd} ${args.join(' ')} failed with exit code ${r.status}\n${r.stderr ?? ''}`);

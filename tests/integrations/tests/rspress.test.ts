@@ -9,7 +9,9 @@ import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
 import { closeBrowser, launchError, probe, serveStatic } from './helpers/browser';
 import {
   BIN,
+  classOf,
   cleanup,
+  FIXTURE_PACKAGES,
   freePort,
   makeFixture,
   type RunResult,
@@ -21,15 +23,7 @@ import {
   startServer,
 } from './helpers/fixture';
 
-const PACKAGES = [
-  '@rspress/core',
-  'rsbuild-plugin-vanilla-extract',
-  '@vanilla-extract/css',
-  '@vanilla-extract/recipes',
-  'react',
-  'react-dom',
-  '@types/react',
-];
+const PACKAGES = FIXTURE_PACKAGES['rspress-site'];
 
 let dev: Server | undefined;
 afterAll(async () => {
@@ -37,10 +31,6 @@ afterAll(async () => {
   await closeBrowser();
   cleanup();
 });
-
-/** Classes of the element with `data-testid` in `html`. */
-const classOf = (html: string, testId: string): string[] =>
-  (new RegExp(`<\\w+ class="([^"]+)" data-testid="${testId}"`).exec(html)?.[1] ?? '').split(' ').filter(Boolean);
 
 describe('rspress build (SSG)', () => {
   let dir: string;

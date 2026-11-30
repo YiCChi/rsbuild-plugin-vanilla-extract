@@ -4,10 +4,11 @@
 // first (each suite's `test`, the root `typecheck` before the parallel typecheck), so
 // any of them works on a clean checkout, in any order, and never tests stale code. When dist/ is current it does nothing: one build
 // per change, whichever script comes first.
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { spawnPnpm } from './pnpm.mjs';
 
 const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/rsbuild-plugin-vanilla-extract');
 const INPUTS = ['src', 'package.json', 'rslib.config.ts', 'tsconfig.build.json'];
@@ -29,11 +30,10 @@ const missing = ['dist/index.js', 'dist/index.d.ts'].some((f) => !fs.existsSync(
 
 if (missing || oldestOutput < newestInput) {
   console.log('[ensure-plugin-dist] dist/ is missing or older than src/: building rsbuild-plugin-vanilla-extract');
-  const r = spawnSync('pnpm', ['--filter', 'rsbuild-plugin-vanilla-extract', 'run', 'build'], {
+  const r = spawnPnpm(['--filter', 'rsbuild-plugin-vanilla-extract', 'run', 'build'], {
     cwd: path.join(PKG, '../..'),
     stdio: 'inherit',
-    // pnpm is pnpm.cmd on Windows, which only a shell runs.
-    shell: process.platform === 'win32',
   });
+  if (r.error) throw r.error;
   process.exit(r.status ?? 1);
 }
