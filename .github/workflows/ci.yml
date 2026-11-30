@@ -97,9 +97,9 @@ jobs:
       - run: pnpm typecheck
 
       # The unit tests, tests/conformance, tests/e2e, tests/integrations (Rslib, Rstest,
-      # Rspress, storybook-rsbuild, Modern.js, the docs' snippets, options table and links,
-      # the migration example) against the dist/ built by `pnpm typecheck` (each suite
-      # rebuilds it only when stale), and tests/release.
+      # Rspress, storybook-rsbuild, Modern.js, Rsdoctor, the docs' snippets, options table
+      # and links, the migration example) against the dist/ built by `pnpm typecheck` (each
+      # suite rebuilds it only when stale), and tests/release.
       - run: pnpm test
 
       # The published tarball: exports, files and types resolve (publint, strict).

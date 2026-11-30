@@ -9,7 +9,7 @@ import type { FileScope } from '@vanilla-extract/css';
 import { ENTRY, LAYER } from './constants';
 import { cssResource } from './css-request';
 import { type LibScopeContext, libEntries, linkedStyleFile } from './lib-css';
-import { cssUrl } from './paths';
+import { cssUrl, relativePosix } from './paths';
 import { type EvalResult, type Processed, processEvalResult, type VanillaCssApi } from './process';
 import type { EnvironmentStore } from './store';
 
@@ -58,6 +58,22 @@ function releaseAdapters(store: EnvironmentStore): void {
   for (; store.pushedAdapters > 0; store.pushedAdapters--) removeAdapter();
 }
 
+class RuntimeRuleNotAppliedError extends Error {
+  override name = 'RuntimeRuleNotAppliedError';
+}
+
+/**
+ * Throws unless `result` is what `runtime/entry.js?ve-entry` exports when the plugin's
+ * runtime rule compiled it. Without that rule, the entry is its empty placeholder.
+ */
+export function assertEvalResult(result: unknown, file: string): asserts result is EvalResult {
+  const r = result as Partial<EvalResult> | undefined;
+  if (r && typeof r.collector === 'object' && r.collector !== null && Array.isArray(r.registry)) return;
+  throw new RuntimeRuleNotAppliedError(
+    `[vanilla-extract] ${file} was evaluated without the plugin's runtime rule: runtime/entry.js was not compiled by it. The plugin recognizes its rules by a marker property; most likely another plugin replaced \`module.rules\` with copies that dropped it (a deep clone; copies made with spread or Object.assign keep it).`,
+  );
+}
+
 export interface Evaluated extends Processed {
   result: EvalResult;
   /** Rslib bundleless output: where the scopes' CSS goes (lib-css.ts). */
@@ -74,16 +90,15 @@ export async function evaluateStyleFile(
   file: string,
   store: EnvironmentStore,
 ): Promise<Evaluated> {
-  let result: EvalResult;
+  let result: unknown;
   try {
-    result = await ctx.importModule<EvalResult>(`${ENTRY}?ve-entry&file=${encodeURIComponent(file)}`, {
-      layer: LAYER,
-    });
+    result = await ctx.importModule(`${ENTRY}?ve-entry&file=${encodeURIComponent(file)}`, { layer: LAYER });
   } catch (err) {
     throw friendlyError(err, file);
   } finally {
     releaseAdapters(store);
   }
+  assertEvalResult(result, relativePosix(store.root, file));
   const { root, packageName } = store;
   const lib: LibScopeContext | undefined = store.lib
     ? { file, root, packageName, rootDir: store.lib.rootDir, entries: await libEntries(ctx) }

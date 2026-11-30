@@ -57,7 +57,7 @@ describe('the eval layer’s SWC options', () => {
       { oneOf: [{ use: [{ loader: 'builtin:swc-loader', options: RSBUILD }] }] },
       { loader: 'builtin:swc-loader', options: { later: true } },
     ];
-    expect(findSwcOptions(rules, new WeakSet([own]))).toBe(RSBUILD);
-    expect(findSwcOptions([], new WeakSet())).toBe(undefined);
+    expect(findSwcOptions(rules, (r) => r === own)).toBe(RSBUILD);
+    expect(findSwcOptions([], () => false)).toBe(undefined);
   });
 });
