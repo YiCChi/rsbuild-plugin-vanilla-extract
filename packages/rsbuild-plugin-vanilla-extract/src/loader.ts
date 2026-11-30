@@ -1,10 +1,9 @@
-import fs from 'node:fs';
 import path from 'node:path';
 
 import type { Rspack } from '@rsbuild/core';
 
-import { COLLECTOR, ENTRY, ENTRY_RE, REGISTRY, STORE } from './constants';
-import { compiledCssRequest, compiledCssText, cssHash, cssRequest, relativeCssImport } from './css-request';
+import { COLLECTOR, ENTRY_RE, EVAL_SETUP, EVAL_TEARDOWN, REGISTRY, storeExpr } from './constants';
+import { cssHash, cssRequest } from './css-request';
 import { cssStore } from './css-store';
 import { assetMarker, type Evaluated, evaluateStyleFile, matchAssets } from './evaluate';
 import {
@@ -15,16 +14,7 @@ import {
   exportLocalNames,
   isCompiledStyleModule,
 } from './file-scope';
-import {
-  collidingFiles,
-  collisionCandidates,
-  compiledCssFile,
-  libCssFile,
-  type LibScopeContext,
-  libCssImports,
-  outputPathOf,
-  relativeImport,
-} from './lib-css';
+import { assembleLibCssImports } from './lib-css';
 import { relativePosix } from './paths';
 import { inCascade } from './process';
 import { type StringMapper, serializeVanillaModule } from './serialize';
@@ -91,7 +81,7 @@ function runtime(ctx: Context, source: string, key: string): string {
     return `
 import { setAdapter } from '@vanilla-extract/css/adapter';
 import { createCollector } from ${JSON.stringify(COLLECTOR)};
-const store = ${STORE}[${JSON.stringify(key)}];
+const store = ${storeExpr(key)};
 const created = createCollector(() => store.identifiers);
 export const collector = created.collector;
 setAdapter(created.adapter);
@@ -99,17 +89,17 @@ store.pushedAdapters = (store.pushedAdapters || 0) + 1;`;
   }
   if (q.has('ve-teardown')) {
     return `import { removeAdapter } from '@vanilla-extract/css/adapter';
-const store = ${STORE}[${JSON.stringify(key)}];
+const store = ${storeExpr(key)};
 removeAdapter();
 store.pushedAdapters -= 1;`;
   }
   if (q.has('ve-entry')) {
     // A stable plugin-owned entry: editing the user's file must not rebuild the entry itself.
     return `
-export { collector } from ${JSON.stringify(`${ENTRY}?ve-setup`)};
+export { collector } from ${JSON.stringify(EVAL_SETUP)};
 export { registry } from ${JSON.stringify(REGISTRY)};
 import * as exportsNs from ${JSON.stringify(q.get('file'))};
-import ${JSON.stringify(`${ENTRY}?ve-teardown`)};
+import ${JSON.stringify(EVAL_TEARDOWN)};
 export { exportsNs };`;
   }
   throw new Error(`unexpected runtime request ${ctx.resource}`);
@@ -119,7 +109,7 @@ function scoped(ctx: Context, source: string, key: string): string {
   const { root, packageName, identifiers } = getEnvironmentStore(key);
   const filePath = relativePosix(root, ctx.resourcePath);
   // File scopes are counted like adapters (`?ve-setup`): see releaseAdapters in evaluate.ts.
-  const counter = `${STORE}[${JSON.stringify(key)}]`;
+  const counter = storeExpr(key);
   if (identifiers !== 'debug') return addFileScope({ source, filePath, packageName, counter });
   const args = [filePath, declaredExportNames(source), exportLocalNames(source)]
     .map((v) => JSON.stringify(v))
@@ -148,63 +138,11 @@ function scoped(ctx: Context, source: string, key: string): string {
 function compiledInLayer(ctx: Context, source: string): string {
   const files = compiledCssImports(source).map((s) => path.resolve(path.dirname(ctx.resourcePath), s));
   if (!files.length) return source;
-  const setup = JSON.stringify(`${ENTRY}?ve-setup`);
+  const setup = JSON.stringify(EVAL_SETUP);
   const note = `.compiled.push({ at: __ve_collector.css.length, files: ${JSON.stringify(files)} });`;
   return detectSyntax(source).hasESM
     ? `${source}\nimport { collector as __ve_collector } from ${setup};\n__ve_collector${note}`
     : `${source}\nconst __ve_collector = require(${setup}).collector;\n__ve_collector${note}`;
-}
-
-/**
- * Rslib bundleless output: the imports of `cssFile`, a CSS file of compiled output the
- * style file ran. One that is an entry of the library (compiled output in its own source)
- * is in the output already: imported where it goes. Any other one (a dependency's) is
- * copied to `_vanilla-extract/` (`compiledCssFile`): the style module imports the copy and
- * emits it, like the CSS of a scope no entry emits; the library's consumers then need no
- * access to the dependency's files.
- */
-function libCompiledCssImports(
-  ctx: Context,
-  cssFile: string,
-  {
-    key,
-    root,
-    file,
-    dir,
-    lib,
-    stored,
-  }: {
-    key: string;
-    root: string;
-    file: string;
-    /** Where the style module goes. */
-    dir: string;
-    lib: LibScopeContext;
-    stored: Map<string, string>;
-  },
-): string[] {
-  const entry = lib.entries.get(cssFile);
-  if (entry) return [`import ${JSON.stringify(relativeImport(dir, entry))};`];
-  // A `.css` specifier that names a module, not a file (`./b.css` -> `b.css.js`): that
-  // module noted its own CSS files when it ran.
-  if (!fs.statSync(cssFile, { throwIfNoEntry: false })?.isFile()) return [];
-  ctx.addDependency(cssFile);
-  const css = compiledCssText(fs.readFileSync(cssFile, 'utf8'));
-  if (!css.trim()) return [];
-  const imported = relativeCssImport(css);
-  if (imported !== undefined) {
-    throw new Error(
-      `[vanilla-extract] ${relativePosix(root, file)} runs compiled output that imports ${relativePosix(root, cssFile)}, whose \`@import ${JSON.stringify(imported)}\` does not resolve from its copy in the library output (\`_vanilla-extract/\`). Build the library in bundle mode, or keep this file out of what the style file runs.`,
-    );
-  }
-  const copy = compiledCssFile(cssFile, css, lib.rootDir, root);
-  const hash = cssHash(css);
-  stored.set(hash, css);
-  const out = relativePosix(lib.rootDir, copy);
-  return [
-    `import ${JSON.stringify(relativeImport(dir, copy))};`,
-    `import ${JSON.stringify(compiledCssRequest({ key, root, file, resource: cssFile, name: copy, hash, out }))};`,
-  ];
 }
 
 /**
@@ -246,39 +184,13 @@ async function main(ctx: Context, source: string, { key, outputCss }: MainOption
   // to the compiler's CSS store, where the virtual CSS module reads it (css-loader.ts, design §4).
   // Rslib bundleless output: imports of CSS files instead (lib-css.ts, design §5).
   // CSS files of compiled output it ran come where they were imported (inCascade).
-  const cssImports: string[] = [];
+  let cssImports: string[] = [];
   if (outputCss) {
     const stored = cssStore(ctx._compiler);
     const { lib } = evaluated;
     const ordered = inCascade(scopes, result.collector.compiled);
     if (lib) {
-      // A file created later must rebuild this module (persistent cache too).
-      for (const f of collisionCandidates(file)) if (!fs.existsSync(f)) ctx.addMissingDependency(f);
-      const colliding = collidingFiles(file);
-      if (colliding.length) {
-        throw new Error(
-          `[vanilla-extract] ${relativePosix(root, file)} becomes ${path.basename(libCssFile(file)).replace(/\.css$/, '.{js,css}')} in the library output, and so would ${colliding.map((f) => relativePosix(root, f)).join(', ')}. Rename one of them.`,
-        );
-      }
-      // Imports are relative to where the output goes (a symlinked entry's own path).
-      const dir = path.dirname(outputPathOf(file, lib.entries));
-      for (const item of ordered) {
-        if (typeof item === 'string') {
-          cssImports.push(...libCompiledCssImports(ctx, item, { key, root, file, dir, lib, stored }));
-          continue;
-        }
-        for (const { cssFile, emit } of libCssImports([item], lib)) {
-          cssImports.push(`import ${JSON.stringify(relativeImport(dir, cssFile))};`);
-          if (!emit) continue;
-          // A CSS file this style file emits, through Rsbuild's CSS pipeline.
-          const hash = cssHash(emit.css);
-          stored.set(hash, emit.css);
-          const out = relativePosix(lib.rootDir, cssFile);
-          const fileScope = emit.fileScope;
-          const request = cssRequest({ key, root, packageName, fileScope, file, hash, resource: file, out });
-          cssImports.push(`import ${JSON.stringify(request)};`);
-        }
-      }
+      cssImports = assembleLibCssImports(ctx, ordered, { key, lib, stored });
     } else {
       for (const item of ordered) {
         if (typeof item === 'string') {
