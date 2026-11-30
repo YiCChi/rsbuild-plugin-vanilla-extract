@@ -4,6 +4,7 @@
 import type { Adapter, FileScope } from '@vanilla-extract/css';
 import type { transformCss as TransformCss } from '@vanilla-extract/css/transformCss';
 
+import { escapeRegExp } from './paths';
 import { buildRenameMap, createStringRenamer, mapDeep, type RegistryEntry } from './rename';
 import type { IdentifierOption } from './types';
 
@@ -62,6 +63,9 @@ export interface Processed {
   unusedCompositionRegex: RegExp | null;
 }
 
+/** Identity of a file scope, as used to group CSS. */
+export const scopeKey = (fileScope: FileScope): string => `${fileScope.filePath}$$$${fileScope.packageName ?? ''}`;
+
 export function processEvalResult({ result, identifiers, packageName, ve, rewriteCss }: ProcessOptions): Processed {
   const { collector, registry } = result;
   // Debug names (design §3): rename on structured data, before transformCss escapes anything.
@@ -70,7 +74,7 @@ export function processEvalResult({ result, identifiers, packageName, ve, rewrit
 
   const byScope = new Map<string, { fileScope: FileScope; cssObjs: CssObj[]; at: number }>();
   for (const [at, { css, fileScope }] of collector.css.entries()) {
-    const k = `${fileScope.filePath}$$$${fileScope.packageName ?? ''}`;
+    const k = scopeKey(fileScope);
     let group = byScope.get(k);
     if (!group) {
       group = { fileScope, cssObjs: [], at };
@@ -112,7 +116,7 @@ export function processEvalResult({ result, identifiers, packageName, ve, rewrit
   }
 
   const unused = composedClassLists.filter((c) => !used.has(c.identifier)).map((c) => c.identifier);
-  const escaped = unused.map((id) => id.replace(/[$()*+.?[\\\]^{|}]/g, '\\$&'));
+  const escaped = unused.map(escapeRegExp);
   const unusedCompositionRegex = escaped.length ? new RegExp(`(${escaped.join('|')})\\s`, 'g') : null;
   return { rename, scopes, unusedCompositionRegex };
 }
