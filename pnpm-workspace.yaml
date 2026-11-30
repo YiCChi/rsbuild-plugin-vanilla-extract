@@ -16,7 +16,7 @@ catalog:
   '@rsbuild/core': 2.3.5
   '@rsbuild/plugin-react': 2.1.1
   '@rslib/core': 1.1.0
-  '@rstest/core': 0.12.6
+  '@rstest/core': 1.0.0-beta.1
   # The types of the lowest Node release in `engines` (dependabot skips its majors).
   '@types/node': 22.20.7
   '@vanilla-extract/css': 1.21.3
