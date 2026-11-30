@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { describe, expect, test } from '@rstest/core';
 
-import { CSS_LOADER, CSS_LOADER_QUERY_RE, ENTRY, ENTRY_RE, RUNTIME_DIR, RUNTIME_DIR_RE } from '../src/constants';
+import { ENTRY, ENTRY_RE, RUNTIME_DIR, RUNTIME_DIR_RE } from '../src/constants';
 import { cssUrl, pathKey, pathPattern, relativePosix, toPosix } from '../src/paths';
 
 const win = path.win32;
@@ -119,10 +119,5 @@ describe('plugin constants on this platform', () => {
     expect(RUNTIME_DIR_RE.test(path.join(path.dirname(RUNTIME_DIR), 'loader.js'))).toBe(false);
     expect(ENTRY_RE.test(ENTRY)).toBe(true);
     expect(ENTRY_RE.test(path.join(RUNTIME_DIR, 'registry.js'))).toBe(false);
-  });
-
-  test('the CSS loader query is found in a module identifier', () => {
-    const id = `css|/app/a.css.ts.vanilla.css!=!${CSS_LOADER}?key=k&hash=abc!/app/a.css.ts`;
-    expect(CSS_LOADER_QUERY_RE.exec(id)?.[1]).toBe('key=k&hash=abc');
   });
 });

@@ -1,11 +1,21 @@
 import type { Rspack } from '@rsbuild/core';
 import { describe, expect, test } from '@rstest/core';
 
-import { CSS_LOADER } from '../src/constants';
+import { cssRequest } from '../src/css-request';
 import { cssStore, cssStorePlugin, prune, referencedHashes } from '../src/css-store';
 
 const mod = (id: string) => ({ identifier: () => id });
 const compilation = (ids: string[]) => ({ modules: new Set(ids.map(mod)) }) as unknown as Rspack.Compilation;
+const request = (filePath: string, hash: string, packageName = 'app') =>
+  cssRequest({
+    key: 'k',
+    root: '/app',
+    packageName: 'app',
+    file: '/app/src/a.css.ts',
+    fileScope: { filePath, packageName },
+    hash,
+    resource: '/app/src/a.css.ts',
+  });
 
 describe('css store', () => {
   test('one map per compiler', () => {
@@ -20,8 +30,8 @@ describe('css store', () => {
   test('referenced hashes come from virtual CSS module identifiers only', () => {
     const hashes = referencedHashes(
       compilation([
-        `css|/app/src/a.css.ts.vanilla.css!=!${CSS_LOADER}?key=k&hash=AAAA-_aaaaaaaaaa!/app/src/a.css.ts`,
-        `/rspack/cssExtractLoader.js!/app/src/b.css.ts.vanilla.css!=!${CSS_LOADER}?key=k&hash=BBBBbbbbbbbbbbbb&scope=x!/app/src/b.css.ts`,
+        `css|${request('src/a.css.ts', 'AAAA-_aaaaaaaaaa')}`,
+        `/rspack/cssExtractLoader.js!${request('src/b.css.ts', 'BBBBbbbbbbbbbbbb', 'kit')}`,
         '/app/src/other.js?hash=NOTOURS',
         '/app/src/plain.css',
       ]),
@@ -48,7 +58,7 @@ describe('css store', () => {
     done?.({ hasErrors: () => hasErrors, compilation: compilation(ids) });
     return [...map.keys()];
   };
-  const ref = `x.vanilla.css!=!${CSS_LOADER}?key=k&hash=kept!x`;
+  const ref = request('src/a.css.ts', 'kept');
 
   test('after a successful compilation, unreferenced entries go', () => {
     expect(runDone(false, [ref])).toEqual(['kept']);

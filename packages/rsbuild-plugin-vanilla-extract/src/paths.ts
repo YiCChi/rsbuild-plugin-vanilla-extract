@@ -7,7 +7,8 @@ import path from 'node:path';
 export type PathApi = Pick<typeof path, 'sep' | 'relative' | 'isAbsolute'>;
 export type ResolveApi = Pick<typeof path, 'sep' | 'resolve'>;
 
-const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** `s` as a literal in a pattern. */
+export const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** `p` with `/` separators. File scopes and class name hashes use posix paths on every OS. */
 export const toPosix = (p: string, api: Pick<PathApi, 'sep'> = path): string =>

@@ -37,10 +37,19 @@ import hash from '@emotion/hash';
 import type { Rspack } from '@rsbuild/core';
 import type { FileScope } from '@vanilla-extract/css';
 
-import { CSS_LOADER, CSS_TS } from './constants';
+import { CSS_TS } from './constants';
+import {
+  type CssQuery,
+  isCssLoader,
+  parseCssQuery,
+  VIRTUAL_CSS_MARKER,
+  VIRTUAL_CSS_SEPARATOR,
+  VIRTUAL_CSS_SUFFIX_SOURCE,
+  virtualCssName,
+} from './css-request';
 import type { ExternalData, ExternalsFunction, ExternalValue } from './externals';
 import { hasDefaultExport } from './file-scope';
-import { pathKey, pathPattern, type ResolveApi, relativePosix } from './paths';
+import { escapeRegExp, pathKey, type ResolveApi, relativePosix } from './paths';
 
 /** Name of the Rsbuild plugin Rslib adds to bundleless environments. */
 export const RSLIB_LIB_CSS_PLUGIN = 'rsbuild:lib-css';
@@ -308,27 +317,18 @@ interface LibCssData {
 
 type Context = Rspack.LoaderContext<LibCssLoaderOptions> & { data: LibCssData };
 
-const CSS_LOADER_RE = pathPattern(CSS_LOADER);
-
-/** The query of the plugin's CSS loader in the virtual CSS module `ctx` builds. */
-function cssQueryOf(ctx: Context): URLSearchParams {
-  const own = ctx.loaders.find((l) => CSS_LOADER_RE.test(l.path));
-  return new URLSearchParams((own?.query ?? '').replace(/^\?/, ''));
-}
-
 /**
- * Output path (relative to `rootDir`, posix) of the CSS of the virtual CSS module `ctx`
- * builds: the `out` the main loader put in the request, else derived from the module.
+ * The query of the plugin's CSS loader in the virtual CSS module `ctx` builds, in
+ * bundleless mode: `out` is the output path (relative to `rootDir`, posix) of its CSS,
+ * which the main loader puts in every request of bundleless output.
  */
-function targetOf(ctx: Context, rootDir: string): string {
-  const q = cssQueryOf(ctx);
-  const out = q.get('out');
-  if (out) return out;
-  const filePath = q.get('scope');
-  const file = filePath
-    ? foreignCssFile({ filePath, packageName: q.get('pkg') ?? '' }, rootDir)
-    : libCssFile(ctx.resourcePath);
-  return relativePosix(rootDir, file);
+function bundlelessQueryOf(ctx: Context): CssQuery & { out: string } {
+  const query = ctx.loaders.find((l) => isCssLoader(l.path))?.query ?? '';
+  const parsed = parseCssQuery(query);
+  const { out } = parsed;
+  if (!out)
+    throw new Error(`[vanilla-extract] malformed virtual CSS request: ${query} (no \`out\` in bundleless mode)`);
+  return { ...parsed, out };
 }
 
 /**
@@ -351,7 +351,7 @@ export function sharedCssMap(map: string, mapFile: string, scopeFile: string): s
 }
 
 /** Whether `ctx` builds one of the plugin's virtual CSS modules (not a real `.vanilla.css` file of a library). */
-const isVirtualCss = (ctx: Context): boolean => ctx.loaders.some((l) => CSS_LOADER_RE.test(l.path));
+const isVirtualCss = (ctx: Context): boolean => ctx.loaders.some((l) => isCssLoader(l.path));
 
 export function pitch(this: Context): void {
   if (!isVirtualCss(this)) return;
@@ -362,15 +362,15 @@ export function pitch(this: Context): void {
     (importModule as (...args: unknown[]) => unknown).call(
       this,
       request.startsWith(resource) && typed(request)
-        ? `${resource}.vanilla.css${request.slice(resource.length)}`
+        ? `${virtualCssName(resource)}${request.slice(resource.length)}`
         : request,
       ...rest,
     )) as typeof importModule;
 
   const { rootDir, root } = this.getOptions();
   if (rootDir === undefined) return;
-  const target = targetOf(this, rootDir);
-  const scope = cssQueryOf(this).get('scope');
+  const { out: target, fileScope } = bundlelessQueryOf(this);
+  const scope = fileScope?.filePath;
   const data = this.data;
   data.target = target;
   const emitFile = this.emitFile;
@@ -409,7 +409,7 @@ export function pitch(this: Context): void {
 export default function libCssLoader(this: Context, source: string): string {
   const { rootDir } = this.getOptions();
   if (rootDir === undefined || !isVirtualCss(this)) return source;
-  const target = this.data.target ?? targetOf(this, rootDir);
+  const target = this.data.target ?? bundlelessQueryOf(this).out;
   if (!this.data.emitted) {
     if (/(?:\bimport\s*|\brequire\()\s*["']/.test(source)) {
       throw new Error(
@@ -497,7 +497,11 @@ export function virtualRequestRanges(js: string): Array<[number, number]> {
   const out: Array<[number, number]> = [];
   // Paths may contain spaces (`/Users/Jane Doe/...`): the request is everything from the
   // first `.vanilla.css!=!` to the end of the line.
-  for (const m of js.matchAll(/^(.*?CONCATENATED MODULE: )([^\r\n]+?\.vanilla\.css)(!=![^\r\n]*)/gm)) {
+  const comment = new RegExp(
+    `^(.*?CONCATENATED MODULE: )([^\\r\\n]+?${VIRTUAL_CSS_SUFFIX_SOURCE})(${escapeRegExp(VIRTUAL_CSS_SEPARATOR)}[^\\r\\n]*)`,
+    'gm',
+  );
+  for (const m of js.matchAll(comment)) {
     const start = (m.index as number) + (m[1] as string).length + (m[2] as string).length;
     out.push([start, start + (m[3] as string).length]);
   }
@@ -582,7 +586,7 @@ export function libOutputPlugin({ dtsShims }: LibOutputOptions): Rspack.RspackPl
           for (const [file, asset] of Object.entries(assets)) {
             if (!/\.[cm]?js$/.test(file)) continue;
             const text = String(asset.source());
-            if (!text.includes('.vanilla.css!=!')) continue;
+            if (!text.includes(VIRTUAL_CSS_MARKER)) continue;
             // A ReplaceSource keeps the asset's source map. Its `end` is inclusive.
             const replaced = new sources.ReplaceSource(asset);
             for (const [start, end] of virtualRequestRanges(text)) replaced.replace(start, end - 1, '');
