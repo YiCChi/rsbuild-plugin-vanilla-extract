@@ -159,8 +159,6 @@ jobs:
       contents: write
       # Open, update or close the release pull request.
       pull-requests: write
-      # Start ci.yml on the release branch (workflow_dispatch).
-      actions: write
     steps:
       # The token stays in the git config for the push of the release branch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

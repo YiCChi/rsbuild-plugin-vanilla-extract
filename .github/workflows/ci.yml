@@ -8,8 +8,7 @@ on:
   # Node patch releases via the test matrix) are caught without a push.
   schedule:
     - cron: '0 3 * * 1'
-  # Also the release workflow's way to run CI on the release pull request
-  # (scripts/release.mjs prepare): its token cannot trigger `pull_request` runs.
+  # Manual runs from the Actions tab.
   workflow_dispatch:
 
 permissions:
@@ -24,7 +23,7 @@ jobs:
   # dependencies, engines or entry points) adds a change intent (`pnpm change`, see
   # CONTRIBUTING.md); the release pull request and Dependabot's devDependency updates
   # change none of these. On the other events the job is skipped, which the `CI` job counts
-  # as passed (the release pull request gets its checks from a dispatch).
+  # as passed.
   intents:
     name: Change intents
     if: github.event_name == 'pull_request'
