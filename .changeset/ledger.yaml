@@ -14,3 +14,7 @@ rsbuild-plugin-vanilla-extract@0.1.4:
   dir: packages/rsbuild-plugin-vanilla-extract
   intents:
     - fast-shoes-remain
+rsbuild-plugin-vanilla-extract@0.1.5:
+  dir: packages/rsbuild-plugin-vanilla-extract
+  intents:
+    - silent-sheep-turn
