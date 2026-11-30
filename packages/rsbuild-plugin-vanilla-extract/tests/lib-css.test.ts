@@ -13,6 +13,7 @@ import { autoWithout, guardCssModules } from '../src/css-modules';
 import { cssQueryIn, cssRequest } from '../src/css-request';
 import type { ExternalData } from '../src/externals';
 import libCssLoader, {
+  assembleLibCssImports,
   collidingFiles,
   compiledCssFile,
   compiledCssId,
@@ -73,6 +74,7 @@ describe('file names', () => {
   test('relative import specifiers', () => {
     expect(relativeImport('/p/src/card', '/p/src/card/card_css.css')).toBe('./card_css.css');
     expect(relativeImport('/p/src/card', '/p/src/theme/theme_css.css')).toBe('../theme/theme_css.css');
+    expect(relativeImport('C:\\app\\src', 'D:\\assets\\logo_css.css', path.win32)).toBe('D:/assets/logo_css.css');
   });
 
   test('Rslib’s redirected imports of style modules follow the JS name; CSS and other modules stay', () => {
@@ -596,5 +598,65 @@ describe('vanilla-extract CSS is never a CSS Module', () => {
     expect(
       guardCssModules([{ use: [{ loader: '/x/css-loader/index.js', options: { modules: { auto: true } } }] }]),
     ).toBe(0);
+  });
+
+  test('guards css-loader with loader+options shorthand, single-object use, and nested use arrays', () => {
+    const shorthand = { modules: { auto: /\.css$/ } };
+    const singleUse = { modules: { auto: /\.css$/ } };
+    const nestedUse = { modules: { auto: /\.css$/ } };
+    const rules = [
+      { loader: '/x/css-loader/index.js', options: shorthand },
+      { use: { loader: '/x/css-loader/index.js', options: singleUse } },
+      { use: [[{ loader: '/x/css-loader/index.js', options: nestedUse }]] },
+    ];
+    expect(guardCssModules(rules as never)).toBe(3);
+    expect(typeof shorthand.modules.auto).toBe('function');
+    expect(typeof singleUse.modules.auto).toBe('function');
+    expect(typeof nestedUse.modules.auto).toBe('function');
+  });
+});
+
+describe('assembleLibCssImports', () => {
+  test('records missing collision candidates, stores scope CSS, and handles compiled CSS', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 've-assemble-'));
+    try {
+      const root = dir;
+      const rootDir = path.join(dir, 'src');
+      const styleFile = path.join(rootDir, 'card.css.ts');
+      const depCss = path.join(dir, 'node_modules/pkg/dist/dep.css');
+      fs.mkdirSync(path.dirname(styleFile), { recursive: true });
+      fs.mkdirSync(path.dirname(depCss), { recursive: true });
+      fs.writeFileSync(styleFile, '');
+      fs.writeFileSync(depCss, '.dep{color:blue}\n/*# sourceMappingURL=dep.css.map */');
+
+      const entries = new LibEntries([[styleFile, styleFile]]);
+      const lib = { file: styleFile, root, packageName: 'kit', rootDir, entries };
+      const stored = new Map<string, string>();
+      const deps: string[] = [];
+      const missing: string[] = [];
+      const ctx = {
+        addDependency: (f: string) => deps.push(f),
+        addMissingDependency: (f: string) => missing.push(f),
+      };
+
+      const imports = assembleLibCssImports(
+        ctx,
+        [depCss, { fileScope: { filePath: 'src/card.css.ts', packageName: 'kit' }, css: '.card{color:red}' }],
+        { key: 'k', lib, stored },
+      );
+
+      expect(deps).toEqual([depCss]);
+      expect(missing.length).toBeGreaterThan(0);
+      expect(stored.size).toBe(2);
+      expect(imports[0]).toMatch(/^import "\.\/_vanilla-extract\/dep-\w+_css\.css";$/);
+      expect(imports[1]).toContain('from=src%2Fcard.css.ts');
+      expect(imports[2]).toBe('import "./card_css.css";');
+      expect(imports[3]).toContain('out=card_css.css');
+
+      fs.writeFileSync(path.join(rootDir, 'card_css.ts'), '');
+      expect(() => assembleLibCssImports(ctx, [], { key: 'k', lib, stored })).toThrow(/Rename one of them/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

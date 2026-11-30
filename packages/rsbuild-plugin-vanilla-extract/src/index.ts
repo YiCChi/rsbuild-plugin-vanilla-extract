@@ -33,8 +33,9 @@ import {
   unmatchedDtsShim,
 } from './lib-css';
 import type { LoaderOptions } from './loader';
-import { isOwnRule, markOwnRule } from './own-rules';
-import { findPackageName, relativePosix } from './paths';
+import { isEvalSwc, isOwnRule, markEvalSwc, markOwnRule } from './own-rules';
+import { findPackageName, realPath, relativePosix } from './paths';
+import { loadersOf } from './rules';
 import { acquireEnvironmentStore, type EnvironmentStore, resolveVanillaExtract } from './store';
 import { baseEvalSwcOptions, findSwcOptions, inheritSwcOptions } from './swc-options';
 import type { IdentifierOption } from './types';
@@ -140,20 +141,6 @@ function checkOptions(options: object): string[] {
   return warnings;
 }
 
-/**
- * The project root with symlinks resolved, as Rspack reports module paths: file scopes
- * (and so class names) are paths relative to it, and must not depend on how the root
- * was spelled. JavaScript's realpath, not the native one: on Windows the native one
- * also expands 8.3 short names, which Rspack's resolver keeps.
- */
-function realRoot(root: string): string {
-  try {
-    return fs.realpathSync(root);
-  } catch {
-    return root;
-  }
-}
-
 /** Deterministic text of plugin options (functions by their source, RegExps as literals). */
 const serializeOptions = (value: unknown): string =>
   JSON.stringify(value, (_, v) => (typeof v === 'function' || v instanceof RegExp ? v.toString() : v)) ?? '';
@@ -167,6 +154,20 @@ const stableStringify = (value: unknown): string =>
   ) ?? '';
 
 type LoaderMode = LoaderOptions['mode'];
+
+interface EnvState {
+  key: string;
+  entry: EnvironmentStore;
+  /** SWC options of the eval layer's rule (`swc-options.ts`). */
+  evalSwc: Record<string, unknown>;
+  /** Environment emits CSS. */
+  outputCss: boolean;
+  /** Environment is an Rslib bundleless build. */
+  bundleless: boolean;
+  /** Bundleless environment with declarations, and whether it was already warned about. */
+  dtsShims: boolean;
+  dtsWarned: boolean;
+}
 
 // The key ends up in generated code and module identifiers, so it must be the same on every
 // run (persistent cache) and must not depend on where the project is: published library
@@ -201,7 +202,8 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
     name: PLUGIN_NAME,
     setup(api) {
       for (const w of optionWarnings) api.logger.warn(w);
-      const root = realRoot(api.context.rootPath);
+      // Resolve root symlinks as Rspack reports module paths; file scopes (and class names) are relative to it.
+      const root = realPath(api.context.rootPath);
       const packageName = findPackageName(root);
       // One resolution root for @vanilla-extract/css, used by the eval layer and by the
       // loader's transformCss, so the adapter set by the runtime and the one used by
@@ -213,20 +215,9 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
       } = resolveVanillaExtract(root, import.meta.url);
       const ownRequests = [...vanillaCssRequests(veExports), ...builtinRequests()];
       const identifiersFor = (isProd: boolean): IdentifierOption => options.identifiers ?? (isProd ? 'short' : 'debug');
-      // Store key and store entry of each environment this instance serves. The entry goes
-      // into the store (globalThis) when a compiler takes it: a config made without a
-      // compiler (inspectConfig) leaves nothing behind.
-      const keys = new Map<string, string>();
-      const entries = new Map<string, EnvironmentStore>();
-      // SWC options of the eval layer's rule, per environment (swc-options.ts).
-      const evalSwcOptions = new Map<string, Record<string, unknown>>();
-      // Environments that are Rslib bundleless builds.
-      const bundlelessEnvs = new Set<string>();
-      // Bundleless environments with declarations, and those already warned about (below).
-      const dtsShimEnvs = new Set<string>();
-      const dtsWarned = new Set<string>();
-      // Environments that emit CSS.
-      const cssEnvs = new Set<string>();
+      // Per-environment state for environments this instance serves. Store entries go
+      // into globalThis when a compiler takes them: inspectConfig leaves nothing behind.
+      const envs = new Map<string, EnvState>();
 
       // The persistent cache does not track plugin code and options,
       // and Rsbuild's cache version does not include the target. Rspack 2.3.4 panics when
@@ -266,18 +257,14 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
         // node / web-worker targets unless output.emitCss says so.
         const { target, emitCss } = environment.config.output;
         const outputCss = emitCss ?? target === 'web';
-        if (outputCss) cssEnvs.add(environment.name);
         // Rslib bundleless output (lib-css.ts): `<name>_css.js`, and with CSS, one CSS file
         // per file scope.
         const bundleless = api.isPluginExists(RSLIB_LIB_CSS_PLUGIN, { environment: environment.name });
         const rootDir = bundleless && outputCss ? libCssRootDir(config.module?.rules) : undefined;
-        if (bundleless) {
-          bundlelessEnvs.add(environment.name);
-          if (outputCss && !environment.config.output.injectStyles && rootDir === undefined) {
-            api.logger.warn(
-              `[vanilla-extract] environment "${environment.name}" is an Rslib bundleless build, but its CSS rules have no Rslib libCssExtractLoader: style files keep the bundle-mode layout (CSS of shared style files in generated chunks).`,
-            );
-          }
+        if (bundleless && outputCss && !environment.config.output.injectStyles && rootDir === undefined) {
+          api.logger.warn(
+            `[vanilla-extract] environment "${environment.name}" is an Rslib bundleless build, but its CSS rules have no Rslib libCssExtractLoader: style files keep the bundle-mode layout (CSS of shared style files in generated chunks).`,
+          );
         }
         const key = storeKey(root, packageName, environment.name, {
           identifiers,
@@ -286,7 +273,6 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
           // Relative: the key must not depend on where the project is.
           outBase: rootDir === undefined ? undefined : relativePosix(root, rootDir),
         });
-        keys.set(environment.name, key);
         const entry: EnvironmentStore = {
           identifiers,
           root,
@@ -295,16 +281,12 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
           requireExternal: createRequire(path.join(root, 'package.json')),
           ...(rootDir === undefined ? {} : { lib: { rootDir } }),
         };
-        entries.set(environment.name, entry);
         config.plugins ??= [];
         config.plugins.push(cssStorePlugin(environment.name), layerGuardPlugin());
-        if (bundleless) {
-          const dtsShims = api.isPluginExists(RSLIB_DTS_PLUGIN, { environment: environment.name });
-          if (dtsShims) dtsShimEnvs.add(environment.name);
-          config.plugins.push(libOutputPlugin({ dtsShims }));
-        }
-        const evalSwc = baseEvalSwcOptions();
-        evalSwcOptions.set(environment.name, evalSwc);
+        const dtsShims = bundleless && api.isPluginExists(RSLIB_DTS_PLUGIN, { environment: environment.name });
+        if (bundleless) config.plugins.push(libOutputPlugin({ dtsShims }));
+        const evalSwc = markEvalSwc(baseEvalSwcOptions());
+        envs.set(environment.name, { key, entry, evalSwc, outputCss, bundleless, dtsShims, dtsWarned: false });
         const use = <M extends LoaderMode>(
           mode: M,
           extra: Omit<Extract<LoaderOptions, { mode: M }>, 'mode' | 'key'>,
@@ -383,29 +365,35 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
         order: 'post',
         handler: ({ bundlerConfigs }) => {
           for (const config of bundlerConfigs) {
-            const key = config.name === undefined ? undefined : keys.get(config.name);
-            if (!key) continue;
+            const env = config.name === undefined ? undefined : envs.get(config.name);
+            if (!env) continue;
+            const { key } = env;
             // css-loader options of the final config (`tools.rspack` included) must never make
             // vanilla-extract CSS a CSS Module.
             guardCssModules(config.module?.rules);
-            const evalSwc = evalSwcOptions.get(config.name as string);
-            if (evalSwc) {
-              inheritSwcOptions(evalSwc, findSwcOptions(config.module?.rules, isOwnRule));
-              // The persistent cache does not see the eval layer's options change (style
-              // modules reach them through importModule), e.g. `source.decorators` set from an
-              // environment variable: they are part of the cache version, like the digest above.
-              const cache = config.cache;
-              if (typeof cache === 'object' && cache.type === 'persistent') {
-                cache.version = `${cache.version ?? ''}-ve-swc-${hash(stableStringify(evalSwc))}`;
+            let evalSwc: Record<string, unknown> | undefined;
+            for (const { loader, options: opts } of loadersOf(config.module?.rules)) {
+              if (loader === 'builtin:swc-loader' && isEvalSwc(opts) && !Array.isArray(opts)) {
+                evalSwc = opts as Record<string, unknown>;
+                break;
               }
             }
-            if (cssEnvs.has(config.name as string) && hasCssLoaderUrlFalse(config.module?.rules)) {
+            evalSwc ??= env.evalSwc;
+            inheritSwcOptions(evalSwc, findSwcOptions(config.module?.rules, isOwnRule));
+            // The persistent cache does not see the eval layer's options change (style
+            // modules reach them through importModule), e.g. `source.decorators` set from an
+            // environment variable: they are part of the cache version, like the digest above.
+            const cache = config.cache;
+            if (typeof cache === 'object' && cache.type === 'persistent') {
+              cache.version = `${cache.version ?? ''}-ve-swc-${hash(stableStringify(evalSwc))}`;
+            }
+            if (env.outputCss && hasCssLoaderUrlFalse(config.module?.rules)) {
               api.logger.warn(
                 `[vanilla-extract] environment "${config.name}": css-loader has \`url: false\` (tools.cssLoader.url). The url() of assets that style files use stays a path relative to the style file and is not emitted. Remove it, or use \`url: { filter }\` to leave other URLs alone.`,
               );
             }
             const own = [ownExternals(key, ownRequests), ...optionExternals(key, options.externals)];
-            config.externals = bundlelessEnvs.has(config.name as string)
+            config.externals = env.bundleless
               ? layerExternals(
                   own,
                   [libCssExternal, ...([] as Rspack.ExternalItem[]).concat(config.externals ?? [])],
@@ -417,7 +405,7 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
             }
             // Bundleless: `<name>.css.js` would be compiled again by any vanilla-extract
             // integration of a consumer. On the final config, after `tools.rspack`.
-            if (bundlelessEnvs.has(config.name as string)) {
+            if (env.bundleless) {
               config.output ??= {};
               const filename = config.output.filename;
               config.output.filename = (pathData, assetInfo) => {
@@ -439,12 +427,13 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
       api.onAfterBuild({
         order: 'post',
         handler: ({ environments }) => {
-          for (const name of dtsShimEnvs) {
+          for (const [name, env] of envs) {
+            if (!env.dtsShims || env.dtsWarned) continue;
             const dist = environments[name]?.distPath;
-            if (!dist || dtsWarned.has(name) || !fs.existsSync(dist)) continue;
+            if (!dist || !fs.existsSync(dist)) continue;
             const shim = unmatchedDtsShim(dist);
             if (!shim) continue;
-            dtsWarned.add(name);
+            env.dtsWarned = true;
             api.logger.warn(
               `[vanilla-extract] environment "${name}": ${shim.shim} re-exports the declarations of ${shim.module}, but Rslib wrote ${shim.written} instead (its \`dts.autoExtension\` is off). TypeScript does not find them for ${shim.js}: set \`dts: { autoExtension: true }\` in this lib config.`,
             );
@@ -460,10 +449,9 @@ export function pluginVanillaExtract(options: PluginVanillaExtractOptions = {}):
           // The compiler holds its store entry until it closes (dev servers restart with new
           // configs); other instances with the same key may hold it too (store.ts).
           const name = c.options.name;
-          const entry = name === undefined ? undefined : entries.get(name);
-          const key = name === undefined ? undefined : keys.get(name);
-          if (entry && key !== undefined) {
-            const release = acquireEnvironmentStore(key, entry);
+          const env = name === undefined ? undefined : envs.get(name);
+          if (env) {
+            const release = acquireEnvironmentStore(env.key, env.entry);
             c.hooks.shutdown.tap(PLUGIN_NAME, release);
           }
           c.options.module.rules = c.options.module.rules.map((r) => {

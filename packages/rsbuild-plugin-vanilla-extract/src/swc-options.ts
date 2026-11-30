@@ -8,6 +8,8 @@
 // other decorator semantics.
 import type { Rspack } from '@rsbuild/core';
 
+import { loadersOf } from './rules';
+
 type Options = Record<string, unknown>;
 
 const isObject = (v: unknown): v is Options => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -47,27 +49,10 @@ export function findSwcOptions(
   rules: Rspack.RuleSetRules | undefined,
   skip: (rule: object) => boolean,
 ): Options | undefined {
-  const visitUse = (use: unknown): Options | undefined => {
-    for (const u of Array.isArray(use) ? use : [use]) {
-      if (!isObject(u) || u.loader !== 'builtin:swc-loader') continue;
-      return isObject(u.options) ? u.options : {};
-    }
-    return undefined;
-  };
-  const visit = (list: unknown): Options | undefined => {
-    if (!Array.isArray(list)) return undefined;
-    for (const rule of list) {
-      if (!isObject(rule) || skip(rule)) continue;
-      const found =
-        visitUse(rule.use) ??
-        (rule.loader === 'builtin:swc-loader' ? (isObject(rule.options) ? rule.options : {}) : undefined) ??
-        visit(rule.oneOf) ??
-        visit(rule.rules);
-      if (found) return found;
-    }
-    return undefined;
-  };
-  return visit(rules);
+  for (const { loader, options } of loadersOf(rules, skip)) {
+    if (loader === 'builtin:swc-loader') return isObject(options) ? options : {};
+  }
+  return undefined;
 }
 
 /** Copies the parser-relevant settings of `from` (Rsbuild's SWC options) into `target` (the eval layer's). */

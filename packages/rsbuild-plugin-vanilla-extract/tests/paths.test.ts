@@ -1,10 +1,12 @@
 // Path handling on POSIX and Windows. The Windows cases run everywhere through path.win32.
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import { describe, expect, test } from '@rstest/core';
 
-import { ENTRY, ENTRY_RE, RUNTIME_DIR, RUNTIME_DIR_RE } from '../src/constants';
-import { cssUrl, pathKey, pathPattern, relativePosix, toPosix } from '../src/paths';
+import { CSS_TS, ENTRY, ENTRY_RE, RUNTIME_DIR, RUNTIME_DIR_RE, SCRIPT_EXT_PATTERN } from '../src/constants';
+import { cssUrl, pathKey, pathPattern, realPath, relativePosix, toPosix } from '../src/paths';
 
 const win = path.win32;
 const posix = path.posix;
@@ -119,5 +121,26 @@ describe('plugin constants on this platform', () => {
     expect(RUNTIME_DIR_RE.test(path.join(path.dirname(RUNTIME_DIR), 'loader.js'))).toBe(false);
     expect(ENTRY_RE.test(ENTRY)).toBe(true);
     expect(ENTRY_RE.test(path.join(RUNTIME_DIR, 'registry.js'))).toBe(false);
+  });
+
+  test('CSS_TS stays in sync with SCRIPT_EXT_PATTERN', () => {
+    expect(CSS_TS.source).toBe(`\\.css\\.${SCRIPT_EXT_PATTERN}$`);
+  });
+});
+
+describe('realPath', () => {
+  test('resolves symlinks and falls back to the input path when missing', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 've-realpath-'));
+    try {
+      const target = path.join(dir, 'real');
+      const link = path.join(dir, 'link');
+      fs.mkdirSync(target);
+      fs.symlinkSync(target, link, 'junction');
+      expect(realPath(link)).toBe(fs.realpathSync(target));
+      const missing = path.join(dir, 'does-not-exist');
+      expect(realPath(missing)).toBe(missing);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
