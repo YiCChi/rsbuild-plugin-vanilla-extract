@@ -106,4 +106,4 @@ Consumers import `ui-kit/theme/theme.css` and get `theme_css.js` with the source
 
 ## Limitations
 
-In bundleless mode, `output.injectStyles` is not supported (it builds, but the CSS of shared style files is injected from generated chunks), and `rslib build --watch` is untested. Always clean `dist/` before publishing.
+In bundleless mode, `output.injectStyles` is not supported and logs a warning (the CSS of shared style files is injected from generated chunks). Always clean `dist/` before publishing.

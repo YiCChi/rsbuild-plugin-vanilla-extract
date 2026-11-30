@@ -20,10 +20,15 @@ type Auto = boolean | RegExp | ((resourcePath: string, resourceQuery: string, re
 
 const guarded = new WeakSet<object>();
 
-/** `auto` that leaves `NEVER_CSS_MODULES` out; `true` / `false` / undefined as they are. */
+/**
+ * `auto` that leaves `NEVER_CSS_MODULES` out; `true` / `false` as they are.
+ * `undefined` enables CSS Modules for every file in css-loader, so guard it too.
+ */
 export function autoWithout(auto: unknown): unknown {
   let out: unknown = auto;
-  if (auto instanceof RegExp) {
+  if (auto === undefined) {
+    out = (p: string) => !NEVER_CSS_MODULES.test(p);
+  } else if (auto instanceof RegExp) {
     out = (p: string) => {
       auto.lastIndex = 0;
       return !NEVER_CSS_MODULES.test(p) && auto.test(p);
@@ -38,18 +43,32 @@ export function autoWithout(auto: unknown): unknown {
 
 const CSS_LOADER_PATH = /[\\/]css-loader[\\/]/;
 
-/** Rewrites `modules.auto` of every css-loader in `rules`. Returns how many it changed. */
+/** Rewrites `modules` / `modules.auto` of every css-loader in `rules`. Returns how many it changed. */
 export function guardCssModules(rules: Rspack.RuleSetRules | undefined): number {
   let changed = 0;
   for (const { loader, options } of loadersOf(rules)) {
     if (!CSS_LOADER_PATH.test(loader)) continue;
-    const modules = (options as { modules?: unknown } | undefined)?.modules;
-    if (!modules || typeof modules !== 'object') continue;
-    const m = modules as { auto?: unknown };
-    const next = autoWithout(m.auto);
-    if (next !== m.auto) {
-      m.auto = next;
+    if (!options || typeof options !== 'object' || Array.isArray(options)) continue;
+    const opts = options as { modules?: unknown };
+    const modules = opts.modules;
+    if (modules === false || modules === undefined) continue;
+    if (modules === true) {
+      opts.modules = { auto: autoWithout(undefined) };
       changed++;
+      continue;
+    }
+    if (typeof modules === 'string') {
+      opts.modules = { mode: modules, auto: autoWithout(undefined) };
+      changed++;
+      continue;
+    }
+    if (typeof modules === 'object') {
+      const m = modules as { auto?: unknown };
+      const next = autoWithout(m.auto);
+      if (next !== m.auto) {
+        m.auto = next;
+        changed++;
+      }
     }
   }
   return changed;

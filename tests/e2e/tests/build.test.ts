@@ -427,3 +427,29 @@ describe('error reporting', () => {
     expect(r.log).toMatch(/boom in theme/);
   });
 });
+
+// Pure CommonJS config loading the ESM-only plugin via Node's native require(esm).
+describe('cjs-config', () => {
+  test('rsbuild.config.cjs builds the app with require(esm)', async () => {
+    const dir = makeFixture(
+      'cjs-config',
+      {
+        ...APP,
+        'rsbuild.config.cjs': `const { defineConfig } = require('@rsbuild/core');
+const { pluginVanillaExtract } = require('rsbuild-plugin-vanilla-extract');
+module.exports = defineConfig({
+  output: { minify: false },
+  plugins: [pluginVanillaExtract()],
+});
+`,
+      },
+      { pkg: { type: 'commonjs' } },
+    );
+    fs.rmSync(path.join(dir, 'rsbuild.config.mjs'));
+    const r = await build(dir);
+    expect(r.ok, r.log).toBe(true);
+    expect(css(dir)).toContain('hotpink');
+    expect(css(dir)).toContain('margin: 3px');
+    expect(js(dir)).toContain('createRuntimeFn');
+  });
+});

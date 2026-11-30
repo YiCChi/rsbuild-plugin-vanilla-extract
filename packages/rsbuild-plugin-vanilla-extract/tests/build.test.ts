@@ -723,6 +723,41 @@ describe('Rslib', () => {
     expect(out.list).toEqual(['index.css', 'index.js', 'static/image/dot.png']);
     expect(out.read('index.css')).toMatch(/--\w+: plum[\s\S]*background: url\(\.\/static\/image\/dot\.png\)/);
   });
+
+  test('bundleless mode warns when output.injectStyles is true', async () => {
+    const { createRslib } = await import('@rslib/core');
+    const pluginVanillaExtract = await loadPlugin();
+    const warningsFor = async (bundle: boolean, injectStyles: boolean) => {
+      const dir = makeFixture('lib-inject-warn', files, veLinks());
+      const seen: string[] = [];
+      const captureWarnings: RsbuildPlugin = {
+        name: 'test:capture-warnings',
+        setup(api) {
+          api.logger.override({ warn: (...args: unknown[]) => seen.push(args.map(String).join(' ')) });
+        },
+      };
+      const instance = await createRslib({
+        cwd: dir,
+        config: {
+          lib: [
+            { format: 'esm', bundle, dts: false, ...(bundle ? {} : { source: { entry: { index: ['./src/**'] } } }) },
+          ],
+          output: { target: 'web', injectStyles },
+          performance: { buildCache: false },
+          logLevel: 'warn',
+          plugins: [captureWarnings, pluginVanillaExtract()],
+        },
+      });
+      await (await instance.build()).close();
+      return seen.filter((w) => w.includes('[vanilla-extract]'));
+    };
+
+    const warned = await warningsFor(false, true);
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toMatch(/output\.injectStyles: true/);
+    expect(await warningsFor(true, true)).toEqual([]);
+    expect(await warningsFor(false, false)).toEqual([]);
+  });
 });
 
 describe('the externals option (packages that cannot be bundled)', () => {
@@ -870,6 +905,52 @@ describe('output.cssModules.auto set through tools.rspack', () => {
     const cls = /var a = "(\w+)"/.exec(out.js())?.[1] as string;
     expect(cls).toBeTruthy();
     expect(out.css()).toContain(`.${cls} {`);
+  });
+
+  test.each([
+    ['tools.cssLoader modules: true', { cssLoader: { modules: true } }],
+    ['tools.cssLoader modules: "local"', { cssLoader: { modules: 'local' as const } }],
+    [
+      'tools.cssLoader modules: { auto: undefined }',
+      { cssLoader: { modules: { auto: undefined, localIdentName: '[local]_[hash:base64:4]' } } },
+    ],
+    [
+      'tools.rspack modules without auto',
+      {
+        rspack: (c: Rspack.Configuration) => {
+          for (const rule of c.module?.rules ?? []) {
+            if (!rule || typeof rule !== 'object') continue;
+            const oneOf = (rule as { oneOf?: unknown }).oneOf;
+            if (!Array.isArray(oneOf)) continue;
+            for (const sub of oneOf) {
+              if (!sub || typeof sub !== 'object') continue;
+              const use = (sub as { use?: unknown }).use;
+              for (const u of Array.isArray(use) ? use : []) {
+                const entry = u as { loader?: unknown; options?: Record<string, unknown> };
+                if (typeof entry?.loader === 'string' && /[\\/]css-loader[\\/]/.test(entry.loader)) {
+                  entry.options = { ...entry.options, modules: { localIdentName: '[local]_[hash:base64:4]' } };
+                }
+              }
+            }
+          }
+        },
+      },
+    ],
+  ])('%s: vanilla-extract CSS keeps its class names', async (_, tools) => {
+    const dir = makeFixture(
+      'css-modules-all',
+      {
+        'src/a.css.ts': `import { style } from '@vanilla-extract/css';\nexport const a = style({ color: 'plum' });\n`,
+        'src/plain.css': `.plain { color: navy; }\n`,
+        'src/index.ts': `import './plain.css';\nimport { a } from './a.css';\n(globalThis as any).LATE = a;\n`,
+      },
+      veLinks(),
+    );
+    const out = await build(dir, { mode: 'production', tools });
+    const cls = /var a = "(\w+)"/.exec(out.js())?.[1] as string;
+    expect(cls).toBeTruthy();
+    expect(out.css()).toContain(`.${cls} {`);
+    expect(out.css()).not.toContain('.plain {');
   });
 });
 
