@@ -12,7 +12,8 @@
     "lint": "rslint",
     "typecheck": "tsc && node scripts/ensure-plugin-dist.mjs && pnpm -r run typecheck",
     "lint:package": "node scripts/lint-package.mjs",
-    "check:compat": "node scripts/check-compat.mjs"
+    "check:compat": "node scripts/check-compat.mjs",
+    "bench": "node scripts/ensure-plugin-dist.mjs && node scripts/bench.mjs"
   },
   "devDependencies": {
     "@rslint/core": "0.10.1",
