@@ -37,8 +37,12 @@ Layer rules (`index.ts`):
 
 Foreign rules, including those plugins add in `apply()`, are wrapped in
 `onAfterCreateCompiler` as `oneOf: [{ issuerLayer }, { test: runtime }, { rules: [rule] }]`,
-so they never match in the layer. All plugin instances share one set of own rules (a global
-`WeakSet`), since environment-level instances see every compiler.
+so they never match in the layer. Own rules and fences carry a marker, an enumerable
+`Symbol.for` property (`own-rules.ts`): one for all plugin instances, since environment-level
+instances see every compiler, and a property rather than object identity, since other plugins
+may replace the rules with copies before the compiler exists (Rsdoctor does); spread and
+`Object.assign` copies keep it. Without the runtime rule, evaluation fails with
+`RuntimeRuleNotAppliedError`.
 
 Externals (`externals.ts`), set on the final config in `onBeforeCreateCompiler`
 (`order: 'post'`): `@vanilla-extract/css` subpaths, Node built-ins and the `externals`
