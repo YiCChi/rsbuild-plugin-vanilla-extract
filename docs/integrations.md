@@ -1,11 +1,10 @@
 # Integrations
 
-Each configuration below is built through the tool's CLI by
-`tests/integrations/tests/docs.test.ts`. Rslib has its own page: [rslib.md](./rslib.md).
+Configure `pluginVanillaExtract()` with Rstack frameworks and tools. For building component libraries with Rslib, see [rslib.md](./rslib.md).
 
 ## Rspress
 
-CI builds this with `rspress build` and runs `rspress dev`.
+Register the plugin inside `builderConfig.plugins` in `rspress.config.ts`:
 
 ```ts fixture="rspress-site/rspress.config.ts"
 // rspress.config.ts
@@ -19,15 +18,11 @@ export default defineConfig({
 });
 ```
 
-Style files work in components used from MDX and in `theme/`. The SSG build renders pages in
-a node environment without CSS; the HTML carries the class names of the client bundle, whose
-CSS the pages link. For dark mode, target the `dark` class Rspress sets on `<html>`
-(`createGlobalTheme('html.dark', ...)`).
+Style files work in components imported from MDX and inside `theme/`. The SSG build renders pages in a Node environment without emitting duplicate CSS; the generated HTML carries the client bundle's class names and links its stylesheet. For dark mode, target the `dark` class Rspress sets on `<html>` (`createGlobalTheme('html.dark', ...)`).
 
 ## Storybook
 
-CI runs `storybook build` and `storybook dev` with storybook-react-rsbuild.
-storybook-rsbuild loads the project's Rsbuild config:
+`storybook-rsbuild` loads the project's `rsbuild.config.ts` automatically:
 
 ```ts fixture="storybook/rsbuild.config.ts"
 // rsbuild.config.ts
@@ -40,8 +35,7 @@ export default defineConfig({
 });
 ```
 
-Without that file, add the plugin in `.storybook/main.ts`. Doing both is an error
-(`registered more than once`).
+If your project does not have an `rsbuild.config.ts`, register the plugin via `rsbuildFinal` in `.storybook/main.ts` instead. Registering it in both places throws a duplicate-registration error (`registered more than once`):
 
 ```ts fixture="storybook/.storybook/main.ts"
 // .storybook/main.ts
@@ -60,9 +54,7 @@ export default config;
 
 ## Rstest
 
-CI runs it in `node`, `jsdom` and `happy-dom` environments. Tests get the real class names
-(debug names: Rstest builds in development mode). `@vanilla-extract/jest-transform` is not
-needed. Registering the plugin per project in `projects` works too.
+Register `pluginVanillaExtract()` in `rstest.config.ts` (top-level `plugins` or per-project in `projects`). Tests receive real debug class names without `@vanilla-extract/jest-transform`:
 
 ```ts fixture="rstest-project/rstest.config.ts"
 // rstest.config.ts
@@ -74,8 +66,7 @@ export default defineConfig({
 });
 ```
 
-Rstest builds for `target: 'node'`, so no CSS reaches the document. For DOM tests that read
-computed styles, emit and inject it:
+Because Rstest defaults to `target: 'node'`, no CSS is emitted to the DOM. For DOM tests that assert computed styles, enable `output.emitCss` and `output.injectStyles`:
 
 ```ts fixture="rstest-project/rstest.config.ts"
 // rstest.config.ts
@@ -99,13 +90,11 @@ export default defineConfig({
 });
 ```
 
-jsdom returns `var(--…)` from `getComputedStyle` for values that come from a theme
-variable; happy-dom resolves them.
+Note that `jsdom` returns `var(--…)` from `getComputedStyle` for theme variables, whereas `happy-dom` resolves their values.
 
 ## Modern.js
 
-CI builds this with SSR. The server bundle has the client's class names and no
-CSS; the server-rendered HTML links the CSS of its route.
+Add `pluginVanillaExtract()` to `builderPlugins` in `modern.config.ts`:
 
 ```ts fixture="modern-app/modern.config.ts"
 // modern.config.ts
@@ -119,15 +108,13 @@ export default defineConfig({
 });
 ```
 
+With SSR enabled, the server bundle receives the client's class names without duplicating CSS, and the server-rendered HTML links each route's stylesheet.
+
 ## Rsdoctor
 
-CI builds with `RSDOCTOR=true` (Rsbuild then registers `@rsdoctor/rspack-plugin`, when
-installed) and checks that the CSS and JS are the same as without it.
+Rsbuild registers `@rsdoctor/rspack-plugin` automatically when `RSDOCTOR=true` is set and the package is installed.
 
-Rsdoctor warns `E1007 TREE-SHAKING-SIDE-EFFECTS-ONLY` once per file scope: the CSS of a
-style file is a module whose path is the style file's (`.css.ts`), which Rsdoctor does not
-take for a style file. To silence it, register the plugin yourself (Rsbuild then skips its
-own registration), still only when `RSDOCTOR=true`:
+Because each style file produces a virtual CSS module keyed to its `.css.ts` path, Rsdoctor emits `E1007 TREE-SHAKING-SIDE-EFFECTS-ONLY` once per file scope. To silence that warning, register `RsdoctorRspackPlugin` manually when `RSDOCTOR=true` (Rsbuild will then skip its own registration) and ignore `.css.ts`:
 
 ```ts
 // rsbuild.config.ts
