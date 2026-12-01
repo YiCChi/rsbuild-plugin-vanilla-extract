@@ -31,7 +31,7 @@
     "playwright": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
-    "rollup": "4.68.9",
+    "rollup": "4.69.0",
     "rsbuild-plugin-vanilla-extract": "workspace:*",
     "storybook": "10.6.9",
     "storybook-react-rsbuild": "3.6.4",
