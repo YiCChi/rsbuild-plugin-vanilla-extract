@@ -1,0 +1,41 @@
+name: Setup Playwright
+description: Cache and install Chromium headless shell for browser tests
+
+runs:
+  using: composite
+  steps:
+    - id: playwright
+      shell: bash
+      run: |
+        version="$(yq '.catalog.playwright' pnpm-workspace.yaml)"
+        if [ -z "$version" ] || [ "$version" = "null" ]; then
+          echo "::error::playwright version not found in pnpm-workspace.yaml catalog"
+          exit 1
+        fi
+        if [ "$RUNNER_OS" = "Windows" ]; then
+          cache_path="~/AppData/Local/ms-playwright"
+        else
+          cache_path="~/.cache/ms-playwright"
+        fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "cache-path=$cache_path" >> "$GITHUB_OUTPUT"
+
+    - id: playwright-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.playwright.outputs.cache-path }}
+        key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
+
+    - if: steps.playwright-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install --only-shell chromium
+
+    # All required shared libraries are pre-installed on `ubuntu-latest`; probe launch first
+    # and fall back to `install-deps` only if launching fails (avoids apt-get latency and stalls).
+    - name: Ensure Chromium system dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        if ! pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec node -e "import('playwright').then(async ({ chromium }) => { const b = await chromium.launch(); await b.close(); }).catch((e) => { console.error(e.message); process.exit(1); })"; then
+          pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install-deps chromium-headless-shell
+        fi

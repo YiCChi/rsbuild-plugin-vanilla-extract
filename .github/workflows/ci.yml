@@ -80,30 +80,7 @@ jobs:
       - if: matrix.suite == 'core'
         run: pnpm lint
 
-      # Headless Chromium shell for browser tests (e2e, conformance, integrations). Every test
-      # launches Chromium headless, so only `chromium-headless-shell` is needed. All required
-      # shared libraries are pre-installed on `ubuntu-latest`; probe launch first and fall back
-      # to `install-deps` only if launching fails (avoids apt-get latency and mirror stalls).
-      - id: playwright
-        run: |
-          node <<'EOF'
-          const fs = require('node:fs');
-          const m = /^\s*playwright:\s*['"]?([^\s'"#]+)/m.exec(fs.readFileSync('pnpm-workspace.yaml', 'utf8'));
-          if (!m) throw new Error('playwright not found in pnpm-workspace.yaml catalog');
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${m[1]}\n`);
-          EOF
-      - id: playwright-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
-      - if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install --only-shell chromium
-      - name: Ensure Chromium system dependencies
-        run: |
-          if ! pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec node -e "import('playwright').then(async ({ chromium }) => { const b = await chromium.launch(); await b.close(); }).catch((e) => { console.error(e.message); process.exit(1); })"; then
-            pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install-deps chromium-headless-shell
-          fi
+      - uses: ./.github/actions/setup-playwright
 
       # Builds the plugin first (scripts/ensure-plugin-dist.mjs): the test packages
       # type-check against dist/index.d.ts.
@@ -157,22 +134,7 @@ jobs:
       - if: matrix.suite == 'core'
         run: pnpm lint
 
-      # Headless Chromium shell for browser tests. No system libraries to install on Windows.
-      - id: playwright
-        run: |
-          node <<'EOF'
-          const fs = require('node:fs');
-          const m = /^\s*playwright:\s*['"]?([^\s'"#]+)/m.exec(fs.readFileSync('pnpm-workspace.yaml', 'utf8'));
-          if (!m) throw new Error('playwright not found in pnpm-workspace.yaml catalog');
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${m[1]}\n`);
-          EOF
-      - id: playwright-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/AppData/Local/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
-      - if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install --only-shell chromium
+      - uses: ./.github/actions/setup-playwright
 
       # Builds the plugin first, as in the Linux job.
       - if: matrix.suite == 'core'
