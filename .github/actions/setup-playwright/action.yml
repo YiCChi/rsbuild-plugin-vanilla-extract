@@ -7,8 +7,20 @@ runs:
     - id: playwright
       shell: bash
       run: |
-        version="$(yq '.catalog.playwright' pnpm-workspace.yaml)"
-        if [ -z "$version" ] || [ "$version" = "null" ]; then
+        version="$(
+          tr -d '\r' < pnpm-workspace.yaml | awk '
+            /^catalog:[[:space:]]*(#.*)?$/ { in_catalog = 1; next }
+            /^[^[:space:]#]/ { in_catalog = 0 }
+            in_catalog && /^[[:space:]]+["\047]?playwright["\047]?:[[:space:]]*/ {
+              sub(/^[^:]*:[[:space:]]*/, "")
+              sub(/[[:space:]]*(#.*)?$/, "")
+              gsub(/^["\047]|["\047]$/, "")
+              print
+              exit
+            }
+          '
+        )"
+        if [ -z "$version" ]; then
           echo "::error::playwright version not found in pnpm-workspace.yaml catalog"
           exit 1
         fi
