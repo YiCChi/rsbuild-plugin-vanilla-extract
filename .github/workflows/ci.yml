@@ -73,24 +73,28 @@ jobs:
       # `devEngines.runtime` pins for local development.
       - run: pnpm install --frozen-lockfile --no-runtime
 
-      # Chromium for the browser HMR tests (tests/e2e/tests/hmr.test.ts). With CI set,
-      # those tests fail instead of skipping when the browser cannot start. Browsers are
-      # cached per Playwright version; the system libraries are installed every time.
+      - run: pnpm fmt:check
+
+      - run: pnpm lint
+
+      # Headless Chromium shell for browser tests (e2e, conformance, integrations). Every test
+      # launches Chromium headless, so only `chromium-headless-shell` is needed. All required
+      # shared libraries are pre-installed on `ubuntu-latest`; probe launch first and fall back
+      # to `install-deps` only if launching fails (avoids apt-get latency and mirror stalls).
       - id: playwright
-        run: echo "version=$(pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(node -p "require('./tests/e2e/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
       - id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
       - if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install --with-deps chromium
-      - if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install-deps chromium
-
-      - run: pnpm fmt:check
-
-      - run: pnpm lint
+        run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install --only-shell chromium
+      - name: Ensure Chromium system dependencies
+        run: |
+          if ! pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec node -e "import('playwright').then(async ({ chromium }) => { const b = await chromium.launch(); await b.close(); }).catch((e) => { console.error(e.message); process.exit(1); })"; then
+            pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install-deps chromium-headless-shell
+          fi
 
       # Builds the plugin first (scripts/ensure-plugin-dist.mjs): the test packages
       # type-check against dist/index.d.ts.
@@ -131,20 +135,20 @@ jobs:
 
       - run: pnpm install --frozen-lockfile --no-runtime
 
-      # Chromium for the browser tests. No system libraries to install on Windows.
+      - run: pnpm fmt:check
+
+      - run: pnpm lint
+
+      # Headless Chromium shell for browser tests. No system libraries to install on Windows.
       - id: playwright
-        run: echo "version=$(pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(node -p "require('./tests/e2e/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
       - id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/AppData/Local/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
       - if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install chromium
-
-      - run: pnpm fmt:check
-
-      - run: pnpm lint
+        run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install --only-shell chromium
 
       # Builds the plugin first, as in the Linux job.
       - run: pnpm typecheck
