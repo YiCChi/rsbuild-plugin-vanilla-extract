@@ -50,7 +50,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
   test:
-    name: Test (Node ${{ matrix.node-version }})
+    name: Test (Node ${{ matrix.node-version }}, ${{ matrix.suite }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -59,6 +59,7 @@ jobs:
         # The floor of the plugin's `engines` (exact, checked by tests/release), then newer
         # Node release lines at their latest release.
         node-version: ['22.22.0', 24, 26]
+        suite: [core, conformance]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -73,16 +74,24 @@ jobs:
       # `devEngines.runtime` pins for local development.
       - run: pnpm install --frozen-lockfile --no-runtime
 
-      - run: pnpm fmt:check
+      - if: matrix.suite == 'core'
+        run: pnpm fmt:check
 
-      - run: pnpm lint
+      - if: matrix.suite == 'core'
+        run: pnpm lint
 
       # Headless Chromium shell for browser tests (e2e, conformance, integrations). Every test
       # launches Chromium headless, so only `chromium-headless-shell` is needed. All required
       # shared libraries are pre-installed on `ubuntu-latest`; probe launch first and fall back
       # to `install-deps` only if launching fails (avoids apt-get latency and mirror stalls).
       - id: playwright
-        run: echo "version=$(node -p "require('./tests/e2e/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+        run: |
+          node <<'EOF'
+          const fs = require('node:fs');
+          const m = /^\s*playwright:\s*['"]?([^\s'"#]+)/m.exec(fs.readFileSync('pnpm-workspace.yaml', 'utf8'));
+          if (!m) throw new Error('playwright not found in pnpm-workspace.yaml catalog');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${m[1]}\n`);
+          EOF
       - id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -98,21 +107,28 @@ jobs:
 
       # Builds the plugin first (scripts/ensure-plugin-dist.mjs): the test packages
       # type-check against dist/index.d.ts.
-      - run: pnpm typecheck
+      - if: matrix.suite == 'core'
+        run: pnpm typecheck
 
-      # The unit tests, tests/conformance, tests/e2e, tests/integrations (Rslib, Rstest,
-      # Rspress, storybook-rsbuild, Modern.js, Rsdoctor, the docs' snippets, options table
-      # and links, the migration example) against the dist/ built by `pnpm typecheck` (each
-      # suite rebuilds it only when stale), and tests/release.
-      - run: pnpm test
+      # Run conformance in parallel with the remaining suites (unit, release, e2e, integrations);
+      # each suite's test script builds dist/ first when missing or stale.
+      - if: matrix.suite == 'core'
+        run: pnpm -r --filter '!@rsbuild-plugin-vanilla-extract/conformance' --workspace-concurrency=1 run test
+      - if: matrix.suite == 'conformance'
+        run: pnpm --filter @rsbuild-plugin-vanilla-extract/conformance test
 
       # The published tarball: exports, files and types resolve (publint, strict).
-      - run: pnpm lint:package
+      - if: matrix.suite == 'core'
+        run: pnpm lint:package
 
   windows:
-    name: Windows (Node lts)
+    name: Windows (Node lts, ${{ matrix.suite }})
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [core, conformance]
     defaults:
       run:
         shell: bash
@@ -135,13 +151,21 @@ jobs:
 
       - run: pnpm install --frozen-lockfile --no-runtime
 
-      - run: pnpm fmt:check
+      - if: matrix.suite == 'core'
+        run: pnpm fmt:check
 
-      - run: pnpm lint
+      - if: matrix.suite == 'core'
+        run: pnpm lint
 
       # Headless Chromium shell for browser tests. No system libraries to install on Windows.
       - id: playwright
-        run: echo "version=$(node -p "require('./tests/e2e/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+        run: |
+          node <<'EOF'
+          const fs = require('node:fs');
+          const m = /^\s*playwright:\s*['"]?([^\s'"#]+)/m.exec(fs.readFileSync('pnpm-workspace.yaml', 'utf8'));
+          if (!m) throw new Error('playwright not found in pnpm-workspace.yaml catalog');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${m[1]}\n`);
+          EOF
       - id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -151,17 +175,23 @@ jobs:
         run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install --only-shell chromium
 
       # Builds the plugin first, as in the Linux job.
-      - run: pnpm typecheck
+      - if: matrix.suite == 'core'
+        run: pnpm typecheck
 
       # One step per suite, so that a failure names the suite. Each suite rebuilds dist/
       # only when stale.
       - run: pnpm --filter rsbuild-plugin-vanilla-extract test
+        if: matrix.suite == 'core'
       - run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e test
+        if: matrix.suite == 'core'
       - run: pnpm --filter @rsbuild-plugin-vanilla-extract/integrations test
+        if: matrix.suite == 'core'
       - run: pnpm --filter @rsbuild-plugin-vanilla-extract/conformance test
+        if: matrix.suite == 'conformance'
 
       # The published tarball, packed on Windows (scripts/lint-package.mjs).
-      - run: pnpm lint:package
+      - if: matrix.suite == 'core'
+        run: pnpm lint:package
 
   # The plugin is tested against the versions in the lockfile, but its peer ranges
   # (`@rsbuild/core`, `@vanilla-extract/css`) are open and it relies on internals of both
