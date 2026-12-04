@@ -14,6 +14,7 @@ import { COMMANDS, RELEASE_FIELDS, STATUS_OUTPUTS } from '../../scripts/release.
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const WORKFLOWS = '.github/workflows';
+const ACTIONS = '.github/actions';
 
 const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8').replace(/\r\n/g, '\n');
 const readJson = (file) => JSON.parse(read(file));
@@ -24,6 +25,17 @@ const workflows = fs
   .readdirSync(path.join(ROOT, WORKFLOWS))
   .filter((f) => /\.ya?ml$/.test(f))
   .map((f) => ({ file: `${WORKFLOWS}/${f}`, text: read(`${WORKFLOWS}/${f}`) }));
+const localActions = fs.existsSync(path.join(ROOT, ACTIONS))
+  ? fs
+      .readdirSync(path.join(ROOT, ACTIONS), { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .flatMap((d) => {
+        const manifest = ['action.yml', 'action.yaml'].find((f) => fs.existsSync(path.join(ROOT, ACTIONS, d.name, f)));
+        return manifest
+          ? [{ file: `${ACTIONS}/${d.name}/${manifest}`, text: read(`${ACTIONS}/${d.name}/${manifest}`) }]
+          : [];
+      })
+  : [];
 
 /** The lowest version a range allows: `>=1.2.3`, `^1.2.3`, `~1.2.3` or `1.2.3`. */
 function floor(range) {
@@ -217,14 +229,20 @@ describe('workflows', () => {
 
   test('actions are pinned to a commit, with the version as a comment', () => {
     const pin = /^[\w.-]+\/[\w.-]+(?:\/[\w.-]+)*@[0-9a-f]{40} # v\d+(?:\.\d+){0,2}$/;
-    const uses = workflows.flatMap(({ file, text }) =>
+    const localAction = /^\.\/\.github\/actions\/[\w-]+$/;
+    const uses = [...workflows, ...localActions].flatMap(({ file, text }) =>
       text
         .split('\n')
         .map((line, i) => ({ file, line: i + 1, uses: /^\s*(?:-\s+)?(['"]?)uses\1\s*:\s*(.*?)\s*$/.exec(line)?.[2] }))
         .filter((u) => u.uses !== undefined),
     );
     assert.ok(uses.length, 'no `uses:` lines found in the workflows');
-    const bad = uses.filter((u) => !pin.test(u.uses)).map((u) => `${u.file}:${u.line}: ${u.uses}`);
+    const isValidLocal = (ref) =>
+      localAction.test(ref) &&
+      ['action.yml', 'action.yaml'].some((f) => fs.existsSync(path.join(ROOT, ref.slice(2), f)));
+    const bad = uses
+      .filter((u) => !pin.test(u.uses) && !isValidLocal(u.uses))
+      .map((u) => `${u.file}:${u.line}: ${u.uses}`);
     assert.deepEqual(bad, [], 'expected `uses: owner/repo[/path]@<40 hex sha> # v<version>` (.github/dependabot.yml)');
   });
 
