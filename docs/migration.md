@@ -61,13 +61,14 @@ export default defineConfig({
 });
 ```
 
-A React app built with both produces identical production CSS, markup, and computed styles.
+A React app built with both produces identical production CSS and markup. Computed styles match as well unless a style file and a stylesheet outside `node_modules` set the same property at equal specificity when a vendor or `vanilla` split chunk forms (see step 5).
 
 1. `pnpm add -D rsbuild-plugin-vanilla-extract`, then `pnpm remove @vanilla-extract/webpack-plugin webpack` (keep `webpack` if something else needs it).
 2. Remove `@vanilla-extract/babel-plugin-debug-ids` or `@vanilla-extract/babel-plugin`, and `@rsbuild/plugin-babel` if it was there only for them.
 3. Replace `new VanillaExtractPlugin()` with `pluginVanillaExtract()` in `plugins`. Remove the `splitChunks.cacheGroups.vanilla` group and the React Refresh `exclude`.
 4. Remove `tools.cssLoader.url: false`. Asset URLs in style files are relative to the source file and need css-loader; the plugin warns while it is set. Use `url: { filter }` if other CSS needs some URLs left alone.
-5. Carry over the options:
+5. Check style-file rules that override a stylesheet outside `node_modules` (app plain CSS or monorepo workspace packages) at equal specificity. Because style-file CSS stays in import order instead of moving into a `node_modules` or `vanilla` split chunk loaded before the entry, overrides that previously had no effect will now apply; see [differences.md](./differences.md#css-chunking-and-cascade-order).
+6. Carry over the options:
 
 | Webpack plugin | This plugin                                                                      |
 | -------------- | -------------------------------------------------------------------------------- |
@@ -105,7 +106,7 @@ Vite's `resolve.alias` moves to Rsbuild's `resolve.alias`; tsconfig `paths` need
 
 ## From webpack without Rsbuild
 
-Move the app to Rsbuild first with [Rsbuild's webpack guide](https://rsbuild.rs/guide/migration/webpack), leaving out `VanillaExtractPlugin` and its loader rules, then follow steps 1 to 5 above.
+Move the app to Rsbuild first with [Rsbuild's webpack guide](https://rsbuild.rs/guide/migration/webpack), leaving out `VanillaExtractPlugin` and its loader rules, then follow steps 1 to 6 above.
 
 ## From @vanilla-extract/rollup-plugin to Rslib
 
