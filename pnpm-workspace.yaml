@@ -30,6 +30,17 @@ catalog:
 
 minimumReleaseAge: 1440
 
+# Security fixes for test-only dependencies of Modern.js (tests/integrations) that the
+# latest upstream releases still pin to vulnerable versions. Drop each one once upstream
+# moves past it.
+overrides:
+  # @modern-js/runtime-utils pins react-router 7.18.4 (GHSA prototype pollution, SSR DoS).
+  '@modern-js/runtime-utils>react-router': 7.18.7
+  # ndepe pins @vercel/nft 0.29.2, which wants glob ^10 (and minimatch ^9 through it).
+  '@vercel/nft>glob': 14.0.6
+  # @mapbox/node-pre-gyp 2.0.3 wants tar ^7; nft never runs the commands that load tar.
+  '@mapbox/node-pre-gyp>tar': 8.1.0
+
 allowBuilds:
   esbuild: false
   # Modern.js (tests/integrations): the build runs without their postinstall scripts.
