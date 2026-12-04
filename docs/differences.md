@@ -1,18 +1,25 @@
 # Differences from @vanilla-extract/webpack-plugin
 
-In production builds, output matches `@vanilla-extract/webpack-plugin` (on Rsbuild) with a few targeted improvements for `"sideEffects": false` packages, dynamic route directories, and precompiled libraries. Development debug class names and build-time module evaluation follow Rspack's export-based and layer-based model instead of Babel and child compilers.
+In production builds, output matches `@vanilla-extract/webpack-plugin` (on Rsbuild) with a few targeted improvements for `"sideEffects": false` packages, dynamic route directories, precompiled libraries, and CSS chunk placement. Development debug class names and build-time module evaluation follow Rspack's export-based and layer-based model instead of Babel and child compilers.
 
-| Case                                                                       | Webpack plugin                                   | This plugin                                        |
-| -------------------------------------------------------------------------- | ------------------------------------------------ | -------------------------------------------------- |
-| Style files in `[id]` or `[[id]]` directories                              | fails: `Didn't get a result from child compiler` | builds                                             |
-| A `globalStyle()`-only file in a `"sideEffects": false` package            | its CSS is dropped                               | kept: style files are marked as side effects       |
-| An exported asset URL (`export const logo = logoUrl`)                      | the string its child compilation produced        | an import of the asset: same URL, other JavaScript |
-| An asset above the inline limit, without `tools.cssLoader.url: false`      | fails                                            | builds; the setting breaks assets here             |
-| A library's `dist/button.css.js` built by `@vanilla-extract/rollup-plugin` | compiled again, fails                            | left to the normal JS and CSS pipeline             |
-| Debug class names                                                          | named after variables (Babel)                    | named after exports (below)                        |
-| webpack 5, Next.js                                                         | supported                                        | not supported                                      |
+| Case                                                                          | Webpack plugin                                                        | This plugin                                        |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------- |
+| Style files in `[id]` or `[[id]]` directories                                 | fails: `Didn't get a result from child compiler`                      | builds                                             |
+| A `globalStyle()`-only file in a `"sideEffects": false` package               | its CSS is dropped                                                    | kept: style files are marked as side effects       |
+| Production CSS chunk placement (when a vendor or `vanilla` split chunk forms) | placed in a `node_modules` split chunk, loaded before the entry chunk | stays in the entry chunk in import order           |
+| An exported asset URL (`export const logo = logoUrl`)                         | the string its child compilation produced                             | an import of the asset: same URL, other JavaScript |
+| An asset above the inline limit, without `tools.cssLoader.url: false`         | fails                                                                 | builds; the setting breaks assets here             |
+| A library's `dist/button.css.js` built by `@vanilla-extract/rollup-plugin`    | compiled again, fails                                                 | left to the normal JS and CSS pipeline             |
+| Debug class names                                                             | named after variables (Babel)                                         | named after exports (below)                        |
+| webpack 5, Next.js                                                            | supported                                                             | not supported                                      |
 
 The `[id]` failure in the webpack plugin comes from the child compiler's output name: `[id]` is escaped as `[\id\]` and Rspack 2.3 preserves the backslashes, so the asset lookup fails.
+
+## CSS chunking and cascade order
+
+The webpack plugin requests each style file's extracted CSS through `node_modules/@vanilla-extract/webpack-plugin/extracted.js`, so Rspack's built-in `defaultVendors` split-chunk group (`/[\\/]node_modules[\\/]/`) — and Rsbuild's guide `splitChunks.cacheGroups.vanilla` group — match it. Whenever a vendor or `vanilla` split chunk forms, style-file CSS is emitted into that chunk and its `<link>` loads before the entry chunk.
+
+This plugin uses the style file itself as the virtual CSS module's resource, so the CSS stays with the entry chunk in import order. As a result, a style-file rule that overrides a stylesheet outside `node_modules` (such as app plain CSS or a monorepo workspace package) at equal specificity had no effect under the webpack plugin once a split chunk formed, and takes effect with this plugin.
 
 ## Debug class names
 
