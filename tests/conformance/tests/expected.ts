@@ -247,9 +247,12 @@ export const TEMPLATE_STRING_PATHS_COLORS = [
   'rgb(75, 0, 130)', // indigo
 ];
 
+/** The `@vanilla-extract/css` release that supports `@scope`. */
+export const SCOPE_SINCE = '1.21.0';
+
 /**
- * Rules each build repeats in the floor run (CONFORMANCE_FLOOR, floor.json), per mode:
- * `@vanilla-extract/css` before 1.21.0 does not support `@scope`, and emits the sprinkles
- * fixture's `@scope` condition as a malformed rule twice. The main run allows none.
+ * Rules each build repeats, per mode, with `@vanilla-extract/css` before SCOPE_SINCE (the
+ * runs of scripts/conformance-versions.mjs): it emits the sprinkles fixture's `@scope`
+ * condition as a malformed rule twice. From SCOPE_SINCE on, no rule may repeat.
  */
-export const FLOOR_DUPLICATES: Record<string, number> = { sprinkles: 1 };
+export const NO_SCOPE_DUPLICATES: Record<string, number> = { sprinkles: 1 };

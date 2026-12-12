@@ -5,21 +5,23 @@ inputs:
   node-version:
     description: Node version for pnpm to install (`lts` or a version)
     required: true
-  floor:
-    description: Install the conformance floor (tests/conformance/floor.json) instead of the lockfile
+  versions:
+    description: >-
+      Versions of vanilla-extract to install instead of the lockfile's, as the arguments of
+      scripts/conformance-versions.mjs (e.g. `floor`, `latest`)
     required: false
-    default: 'false'
+    default: ''
 
 runs:
   using: composite
   steps:
-    # pnpm from "packageManager" in package.json. The floor run changes the lockfile after
-    # the cache key is taken from it, so it does not save the store.
+    # pnpm from "packageManager" in package.json. A run with `versions` changes the lockfile
+    # after the cache key is taken from it, so it does not save the store.
     - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
       with:
         runtime: node@${{ inputs.node-version }}
         cache: true
-        save-cache: ${{ inputs.floor != 'true' }}
+        save-cache: ${{ inputs.versions == '' }}
         install: false
 
     # Fixtures go to the runner's temp directory, on the drive of the checkout (D:): the
@@ -31,15 +33,17 @@ runs:
         echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
         echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
 
-    # Sets the catalog to the floor versions, so that the install resolves them instead of
-    # the lockfile's.
-    - if: inputs.floor == 'true'
+    # Sets the versions in the catalog, so that the install resolves them instead of the
+    # lockfile's.
+    - if: inputs.versions != ''
       shell: bash
-      run: node scripts/conformance-floor.mjs
+      env:
+        VERSIONS: ${{ inputs.versions }}
+      run: node scripts/conformance-versions.mjs $VERSIONS
 
     # `--no-runtime` keeps the requested Node from being replaced by the version
     # `devEngines.runtime` pins for local development.
     - shell: bash
-      run: pnpm install ${{ inputs.floor == 'true' && '--no-frozen-lockfile' || '--frozen-lockfile' }} --no-runtime
+      run: pnpm install ${{ inputs.versions != '' && '--no-frozen-lockfile' || '--frozen-lockfile' }} --no-runtime
 
     - uses: ./.github/actions/setup-playwright
