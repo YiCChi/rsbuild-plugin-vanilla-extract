@@ -1,0 +1,52 @@
+# Every test suite but conformance (test-conformance.yml), with the checks of the sources
+# and of the published tarball. Called by ci.yml for each OS and Node version.
+name: Test (core)
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        required: true
+      node-version:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: Core
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: ${{ inputs.os == 'windows-latest' && 45 || 30 }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - run: pnpm fmt:check
+
+      - run: pnpm lint
+
+      # Builds the plugin first (scripts/ensure-plugin-dist.mjs): the test packages
+      # type-check against dist/index.d.ts.
+      - run: pnpm typecheck
+
+      # One step per suite, so that a failure names the suite. Each suite rebuilds dist/
+      # only when stale.
+      - run: pnpm --filter rsbuild-plugin-vanilla-extract test
+      - run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e test
+      - run: pnpm --filter @rsbuild-plugin-vanilla-extract/integrations test
+      # scripts/release.mjs runs only on Linux runners (release.yml, the `intents` job of
+      # ci.yml); the repository checks only read files.
+      - if: runner.os == 'Linux'
+        run: pnpm --filter @rsbuild-plugin-vanilla-extract/release test
+
+      # The published tarball: exports, files and types resolve (publint, strict).
+      - run: pnpm lint:package

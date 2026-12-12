@@ -49,127 +49,48 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
-  test:
-    name: Test (Node ${{ matrix.node-version }}, ${{ matrix.suite }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+  # Each suite's steps are in its own workflow file; the matrices here choose where it runs.
+  core:
+    name: Core (${{ matrix.os }}, Node ${{ matrix.node-version }})
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         # The floor of the plugin's `engines` (exact, checked by tests/release), then newer
         # Node release lines at their latest release.
-        node-version: ['22.22.0', 24, 26]
-        suite: [core, conformance]
-        # Conformance at the floor of the compatibility claim (tests/conformance/floor.json:
-        # the oldest webpack plugin, integration and @vanilla-extract/css covered), once.
+        node-version: ['22.22.0', '24', '26']
         include:
-          - node-version: '22.22.0'
-            suite: conformance-floor
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          - os: windows-latest
+            node-version: lts
+    uses: ./.github/workflows/test-core.yml
+    with:
+      os: ${{ matrix.os }}
+      node-version: ${{ matrix.node-version }}
 
-      # pnpm from "packageManager" in package.json.
-      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
-        with:
-          runtime: node@${{ matrix.node-version }}
-          cache: true
-          # The floor job changes the lockfile after the cache key is taken from it.
-          save-cache: ${{ matrix.suite != 'conformance-floor' }}
-          install: false
-
-      # Sets the catalog to the floor versions, so that the job resolves them instead of
-      # the lockfile's.
-      - if: matrix.suite == 'conformance-floor'
-        run: node scripts/conformance-floor.mjs
-
-      # `--no-runtime` keeps the matrix's Node from being replaced by the version
-      # `devEngines.runtime` pins for local development.
-      - run: pnpm install ${{ matrix.suite == 'conformance-floor' && '--no-frozen-lockfile' || '--frozen-lockfile' }} --no-runtime
-
-      - if: matrix.suite == 'core'
-        run: pnpm fmt:check
-
-      - if: matrix.suite == 'core'
-        run: pnpm lint
-
-      - uses: ./.github/actions/setup-playwright
-
-      # Builds the plugin first (scripts/ensure-plugin-dist.mjs): the test packages
-      # type-check against dist/index.d.ts.
-      - if: matrix.suite == 'core'
-        run: pnpm typecheck
-
-      # Run conformance in parallel with the remaining suites (unit, release, e2e, integrations);
-      # each suite's test script builds dist/ first when missing or stale.
-      - if: matrix.suite == 'core'
-        run: pnpm -r --filter '!@rsbuild-plugin-vanilla-extract/conformance' --workspace-concurrency=1 run test
-      - if: matrix.suite == 'conformance'
-        run: pnpm --filter @rsbuild-plugin-vanilla-extract/conformance test
-      - if: matrix.suite == 'conformance-floor'
-        run: pnpm --filter @rsbuild-plugin-vanilla-extract/conformance test
-        env:
-          CONFORMANCE_FLOOR: '1'
-
-      # The published tarball: exports, files and types resolve (publint, strict).
-      - if: matrix.suite == 'core'
-        run: pnpm lint:package
-
-  windows:
-    name: Windows (Node lts, ${{ matrix.suite }})
-    runs-on: windows-latest
-    timeout-minutes: 45
+  conformance:
+    name: Conformance (${{ matrix.os }}, Node ${{ matrix.node-version }}${{ matrix.floor && ', floor' || '' }})
     strategy:
       fail-fast: false
       matrix:
-        suite: [core, conformance]
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
-        with:
-          runtime: node@lts
-          cache: true
-          install: false
-
-      # Fixtures go to the runner's temp directory, on the drive of the checkout (D:): the
-      # default TEMP is on C: (an 8.3 path), and a fixture on another drive than the
-      # packages it links to gives cross-drive relative paths. (The runner context is not
-      # available in job-level env.)
-      - run: |
-          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
-          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
-
-      - run: pnpm install --frozen-lockfile --no-runtime
-
-      - if: matrix.suite == 'core'
-        run: pnpm fmt:check
-
-      - if: matrix.suite == 'core'
-        run: pnpm lint
-
-      - uses: ./.github/actions/setup-playwright
-
-      # Builds the plugin first, as in the Linux job.
-      - if: matrix.suite == 'core'
-        run: pnpm typecheck
-
-      # One step per suite, so that a failure names the suite. Each suite rebuilds dist/
-      # only when stale.
-      - run: pnpm --filter rsbuild-plugin-vanilla-extract test
-        if: matrix.suite == 'core'
-      - run: pnpm --filter @rsbuild-plugin-vanilla-extract/e2e test
-        if: matrix.suite == 'core'
-      - run: pnpm --filter @rsbuild-plugin-vanilla-extract/integrations test
-        if: matrix.suite == 'core'
-      - run: pnpm --filter @rsbuild-plugin-vanilla-extract/conformance test
-        if: matrix.suite == 'conformance'
-
-      # The published tarball, packed on Windows (scripts/lint-package.mjs).
-      - if: matrix.suite == 'core'
-        run: pnpm lint:package
+        os: [ubuntu-latest]
+        node-version: ['22.22.0', '24', '26']
+        # A key of every combination, so that the floor entry below, which changes it, is a
+        # combination of its own (an `include` entry that only adds keys joins the
+        # combinations it matches).
+        floor: [false]
+        include:
+          - os: windows-latest
+            node-version: lts
+          # At the floor of the compatibility claim (tests/conformance/floor.json: the
+          # oldest webpack plugin, integration and @vanilla-extract/css covered), once.
+          - os: ubuntu-latest
+            node-version: '22.22.0'
+            floor: true
+    uses: ./.github/workflows/test-conformance.yml
+    with:
+      os: ${{ matrix.os }}
+      node-version: ${{ matrix.node-version }}
+      floor: ${{ matrix.floor == true }}
 
   # The plugin is tested against the versions in the lockfile, but its peer ranges
   # (`@rsbuild/core`, `@vanilla-extract/css`) are open and it relies on internals of both
@@ -204,7 +125,7 @@ jobs:
   # `intents` may be skipped (outside pull requests); any other result fails.
   ci:
     name: CI
-    needs: [intents, test, windows, compat]
+    needs: [intents, core, conformance, compat]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

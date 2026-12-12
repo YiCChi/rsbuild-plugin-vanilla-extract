@@ -1,0 +1,40 @@
+# The conformance suite (tests/conformance), in its own job: it is the longest suite.
+# Called by ci.yml for each OS and Node version, and once at the floor of the
+# compatibility claim (tests/conformance/floor.json).
+name: Test (conformance)
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        required: true
+      node-version:
+        type: string
+        required: true
+      floor:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    name: Conformance
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: ${{ inputs.os == 'windows-latest' && 45 || 30 }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup
+        with:
+          node-version: ${{ inputs.node-version }}
+          floor: ${{ inputs.floor }}
+
+      - run: pnpm --filter @rsbuild-plugin-vanilla-extract/conformance test
+        env:
+          CONFORMANCE_FLOOR: ${{ inputs.floor && '1' || '' }}

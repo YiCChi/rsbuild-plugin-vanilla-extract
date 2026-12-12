@@ -1,0 +1,45 @@
+name: Setup
+description: Node and pnpm, the workspace install and Chromium for the test workflows
+
+inputs:
+  node-version:
+    description: Node version for pnpm to install (`lts` or a version)
+    required: true
+  floor:
+    description: Install the conformance floor (tests/conformance/floor.json) instead of the lockfile
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    # pnpm from "packageManager" in package.json. The floor run changes the lockfile after
+    # the cache key is taken from it, so it does not save the store.
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+      with:
+        runtime: node@${{ inputs.node-version }}
+        cache: true
+        save-cache: ${{ inputs.floor != 'true' }}
+        install: false
+
+    # Fixtures go to the runner's temp directory, on the drive of the checkout (D:): the
+    # default TEMP is on C: (an 8.3 path), and a fixture on another drive than the packages
+    # it links to gives cross-drive relative paths.
+    - if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+        echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+    # Sets the catalog to the floor versions, so that the install resolves them instead of
+    # the lockfile's.
+    - if: inputs.floor == 'true'
+      shell: bash
+      run: node scripts/conformance-floor.mjs
+
+    # `--no-runtime` keeps the requested Node from being replaced by the version
+    # `devEngines.runtime` pins for local development.
+    - shell: bash
+      run: pnpm install ${{ inputs.floor == 'true' && '--no-frozen-lockfile' || '--frozen-lockfile' }} --no-runtime
+
+    - uses: ./.github/actions/setup-playwright
