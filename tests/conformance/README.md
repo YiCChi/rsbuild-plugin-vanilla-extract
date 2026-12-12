@@ -25,11 +25,22 @@ version is pinned in the workspace catalog and applied to the whole workspace th
 `overrides`, so the official build uses that version.
 
 The suite runs at the versions of the workspace catalog. The plugin README states
-production output equal to `@vanilla-extract/webpack-plugin` 2.3.17 and later; that floor
-(webpack plugin 2.3.17, integration 8.0.0, `@vanilla-extract/css` 1.17.1) was checked once
-by hand ([#32](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/issues/32)):
-production identical, only the comparisons with upstream's snapshots (made with 1.21.x)
-differ.
+production output equal to `@vanilla-extract/webpack-plugin` 2.3.17 and later; CI also runs
+the suite at that floor, the versions of `floor.json` (webpack plugin, integration, and
+`@vanilla-extract/css` at the floor of the peer range):
+
+```sh
+node scripts/conformance-floor.mjs     # from the repository root: sets the catalog
+pnpm install --no-frozen-lockfile
+CONFORMANCE_FLOOR=1 pnpm test:conformance
+git checkout pnpm-workspace.yaml pnpm-lock.yaml && pnpm install   # discards other edits to both
+```
+
+That run compares with the official plugin only. It skips upstream's snapshots (made with
+a newer `@vanilla-extract/css`) and the README table. `@vanilla-extract/css` before 1.21.0
+does not support `@scope` and repeats the sprinkles fixture's `@scope` rule, in both builds
+(`FLOOR_DUPLICATES` in `tests/expected.ts`,
+[#32](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/issues/32)).
 
 ## Fixtures
 

@@ -136,6 +136,29 @@ describe('version floors', () => {
     }
   });
 
+  test('the conformance floor (tests/conformance/floor.json) is the claim of the README and the peer floor', () => {
+    const floorVersions = readJson('tests/conformance/floor.json');
+    assert.deepEqual(
+      Object.keys(floorVersions).toSorted(),
+      ['@vanilla-extract/css', '@vanilla-extract/integration', '@vanilla-extract/webpack-plugin'],
+      'floor.json: names the webpack plugin, integration and css, nothing else',
+    );
+    assert.equal(
+      floorVersions['@vanilla-extract/css'],
+      floor(PLUGIN.peerDependencies['@vanilla-extract/css']),
+      'floor.json: @vanilla-extract/css is not the floor of the peer range',
+    );
+    const claim = /`@vanilla-extract\/webpack-plugin` (\d+\.\d+\.\d+) or later/.exec(
+      read('packages/rsbuild-plugin-vanilla-extract/README.md'),
+    );
+    assert.ok(claim, 'plugin README: no "`@vanilla-extract/webpack-plugin` x.y.z or later"');
+    assert.equal(
+      floorVersions['@vanilla-extract/webpack-plugin'],
+      claim[1],
+      'floor.json: @vanilla-extract/webpack-plugin is not the version the README claims',
+    );
+  });
+
   test('CONTRIBUTING.md and the package README state `engines` and the peer ranges, and root README.md is a symlink', () => {
     const contrib = /The plugin itself supports Node\.js `([^`]+)`\./.exec(read('CONTRIBUTING.md'));
     assert.ok(contrib, 'CONTRIBUTING.md: no sentence "The plugin itself supports Node.js `<range>`."');
