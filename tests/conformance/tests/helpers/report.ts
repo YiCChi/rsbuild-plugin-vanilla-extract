@@ -66,7 +66,9 @@ function rawCell(name: string, m: ModeSummary, mode: Mode): string {
   if (!m.rawOk.ours || !m.rawOk.official || !m.rawStats) return '❌';
   const { ours, official } = m.rawStats;
   const extra = m.removedCss?.raw.length ?? 0;
-  if (ours.duplicates.length !== official.duplicates.length || ours.duplicates.length > 0) return '❌';
+  // As many repeated rules as the official build (the floor run: @vanilla-extract/css repeats
+  // a rule it cannot handle in both); the main run also requires none (conformance.test.ts).
+  if (ours.duplicates.length !== official.duplicates.length) return '❌';
   if (ours.rules !== official.rules + extra) return '❌';
   return cssStatusCell(name, m.rawCss, mode, m.removedCss?.raw);
 }

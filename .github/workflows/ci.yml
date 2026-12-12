@@ -60,6 +60,11 @@ jobs:
         # Node release lines at their latest release.
         node-version: ['22.22.0', 24, 26]
         suite: [core, conformance]
+        # Conformance at the floor of the compatibility claim (tests/conformance/floor.json:
+        # the oldest webpack plugin, integration and @vanilla-extract/css covered), once.
+        include:
+          - node-version: '22.22.0'
+            suite: conformance-floor
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -68,11 +73,18 @@ jobs:
         with:
           runtime: node@${{ matrix.node-version }}
           cache: true
+          # The floor job changes the lockfile after the cache key is taken from it.
+          save-cache: ${{ matrix.suite != 'conformance-floor' }}
           install: false
+
+      # Sets the catalog to the floor versions, so that the job resolves them instead of
+      # the lockfile's.
+      - if: matrix.suite == 'conformance-floor'
+        run: node scripts/conformance-floor.mjs
 
       # `--no-runtime` keeps the matrix's Node from being replaced by the version
       # `devEngines.runtime` pins for local development.
-      - run: pnpm install --frozen-lockfile --no-runtime
+      - run: pnpm install ${{ matrix.suite == 'conformance-floor' && '--no-frozen-lockfile' || '--frozen-lockfile' }} --no-runtime
 
       - if: matrix.suite == 'core'
         run: pnpm fmt:check
@@ -93,6 +105,10 @@ jobs:
         run: pnpm -r --filter '!@rsbuild-plugin-vanilla-extract/conformance' --workspace-concurrency=1 run test
       - if: matrix.suite == 'conformance'
         run: pnpm --filter @rsbuild-plugin-vanilla-extract/conformance test
+      - if: matrix.suite == 'conformance-floor'
+        run: pnpm --filter @rsbuild-plugin-vanilla-extract/conformance test
+        env:
+          CONFORMANCE_FLOOR: '1'
 
       # The published tarball: exports, files and types resolve (publint, strict).
       - if: matrix.suite == 'core'
