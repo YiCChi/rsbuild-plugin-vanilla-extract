@@ -17,6 +17,7 @@
     "@types/pngjs": "6.0.5",
     "@vanilla-extract/css": "catalog:",
     "@vanilla-extract/dynamic": "2.1.5",
+    "@vanilla-extract/integration": "catalog:",
     "@vanilla-extract/recipes": "catalog:",
     "@vanilla-extract/sprinkles": "1.7.1",
     "@vanilla-extract/webpack-plugin": "catalog:",

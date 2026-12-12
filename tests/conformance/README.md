@@ -20,6 +20,16 @@ script builds the plugin first when `dist/` is older than `src/`
 
 `@vanilla-extract/webpack-plugin` and what it pulls in (Babel, esbuild, and `webpack`,
 its peer, declared here) are dev dependencies of this package only.
+`@vanilla-extract/integration`, the core of the official plugin, is declared too: its
+version is pinned in the workspace catalog and applied to the whole workspace through
+`overrides`, so the official build uses that version.
+
+The suite runs at the versions of the workspace catalog. The plugin README states
+production output equal to `@vanilla-extract/webpack-plugin` 2.3.17 and later; that floor
+(webpack plugin 2.3.17, integration 8.0.0, `@vanilla-extract/css` 1.17.1) was checked once
+by hand ([#32](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/issues/32)):
+production identical, only the comparisons with upstream's snapshots (made with 1.21.x)
+differ.
 
 ## Fixtures
 

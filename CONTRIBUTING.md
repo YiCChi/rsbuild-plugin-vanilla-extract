@@ -27,7 +27,7 @@ pnpm lint           # rslint
 pnpm typecheck      # tsc in every package (builds the plugin first when dist/ is stale)
 pnpm test           # every package's tests, one package at a time
 pnpm lint:package   # publint on the packed tarball
-pnpm check:compat 2.3.0 1.21.0   # test the packed plugin on these @rsbuild/core and @vanilla-extract/css versions
+pnpm check:compat 2.3.0 1.17.1   # test the packed plugin on these @rsbuild/core and @vanilla-extract/css versions
 pnpm bench          # benchmark against @vanilla-extract/webpack-plugin (--files 300)
 ```
 

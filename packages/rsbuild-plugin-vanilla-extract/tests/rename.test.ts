@@ -279,6 +279,15 @@ describe('dotted file names', () => {
     expect(rename(String(ns[filePath]?.root))).toMatch(re(`^my\\.card_root__${ID}$`));
     expect(rename(String(ns[filePath]?.tone.info))).toMatch(re(`^my\\.card_tone_info__${ID}$`));
   });
+
+  test('nested `my.card.css.ts` under @vanilla-extract/css < 1.21.2 (dots kept): renamed, prefix kept', () => {
+    const filePath = 'src/my.card.css.ts';
+    const h = fileHash(filePath);
+    const ns = { root: `my.card__${h}0`, tone: { info: `my.card_info__${h}1` } };
+    const map = buildRenameMap([[filePath, ns, ['root', 'tone']]], PKG);
+    expect(map.get(`my.card__${h}0`)).toBe(`my.card_root__${h}0`);
+    expect(map.get(`my.card_info__${h}1`)).toBe(`my.card_tone_info__${h}1`);
+  });
 });
 
 describe('export lists name values after their local variable, as Babel does', () => {
