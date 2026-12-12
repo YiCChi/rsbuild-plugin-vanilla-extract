@@ -261,9 +261,12 @@ describe('workflows', () => {
         .filter((u) => u.uses !== undefined),
     );
     assert.ok(uses.length, 'no `uses:` lines found in the workflows');
+    // Local composite actions and reusable workflows of this repository.
+    const localWorkflow = /^\.\/\.github\/workflows\/[\w-]+\.ya?ml$/;
     const isValidLocal = (ref) =>
-      localAction.test(ref) &&
-      ['action.yml', 'action.yaml'].some((f) => fs.existsSync(path.join(ROOT, ref.slice(2), f)));
+      (localAction.test(ref) &&
+        ['action.yml', 'action.yaml'].some((f) => fs.existsSync(path.join(ROOT, ref.slice(2), f)))) ||
+      (localWorkflow.test(ref) && fs.existsSync(path.join(ROOT, ref.slice(2))));
     const bad = uses
       .filter((u) => !pin.test(u.uses) && !isValidLocal(u.uses))
       .map((u) => `${u.file}:${u.line}: ${u.uses}`);
@@ -276,22 +279,39 @@ describe('workflows', () => {
       'scripts/release.mjs runs only on Linux runners (release.yml, the `intents` job of ci.yml); the ' +
       'repository checks only read files',
   };
+  // The workflows ci.yml calls for the test suites, by job of ci.yml.
+  const TEST_WORKFLOWS = { core: 'test-core.yml', conformance: 'test-conformance.yml' };
 
-  test('the Windows job runs every test suite, or the suite is listed here', () => {
-    const windows = jobs(CI).get('windows');
-    assert.ok(windows, 'ci.yml: no `windows` job');
-    const tested = new Set(windows.map((l) => /^\s+- run: pnpm --filter (\S+) test\s*$/.exec(l)?.[1]).filter(Boolean));
-    const suites = workspacePackages().filter((p) => p.manifest.scripts?.test);
-    for (const name of Object.keys(NOT_ON_WINDOWS)) {
-      assert.ok(
-        suites.some((p) => p.manifest.name === name),
-        `NOT_ON_WINDOWS lists ${name}, which is no workspace package with a test script`,
-      );
-    }
-    const missing = suites
-      .map((p) => p.manifest.name)
-      .filter((name) => !Object.hasOwn(NOT_ON_WINDOWS, name) && !tested.has(name));
-    assert.deepEqual(missing, [], 'not tested in the Windows job of ci.yml: add a step, or list it in NOT_ON_WINDOWS');
+  test('the test workflows run every test suite once, on Windows too unless listed here', () => {
+    const all = jobs(CI);
+    const steps = Object.entries(TEST_WORKFLOWS).flatMap(([job, file]) => {
+      const lines = all.get(job);
+      assert.ok(lines, `ci.yml: no \`${job}\` job`);
+      assert.ok(lines.includes(`    uses: ./${WORKFLOWS}/${file}`), `ci.yml: the \`${job}\` job does not call ${file}`);
+      assert.ok(lines.join('\n').includes('os: windows-latest'), `ci.yml: the \`${job}\` matrix has no Windows entry`);
+      // Steps: the lines from one `      - ` to the next.
+      const blocks = read(`${WORKFLOWS}/${file}`).split(/^(?= {6}- )/m);
+      return blocks.flatMap((block) => {
+        const name = /^\s+(?:- )?run: pnpm --filter (\S+) test\s*$/m.exec(block)?.[1];
+        return name ? [{ name, file, linuxOnly: block.includes("if: runner.os == 'Linux'") }] : [];
+      });
+    });
+    const suites = workspacePackages()
+      .filter((p) => p.manifest.scripts?.test)
+      .map((p) => p.manifest.name);
+    assert.deepEqual(
+      steps.map((s) => s.name).toSorted(),
+      suites.toSorted(),
+      `${Object.values(TEST_WORKFLOWS).join(', ')}: not one \`pnpm --filter <name> test\` step per test suite`,
+    );
+    assert.deepEqual(
+      steps
+        .filter((s) => s.linuxOnly)
+        .map((s) => s.name)
+        .toSorted(),
+      Object.keys(NOT_ON_WINDOWS).toSorted(),
+      "suites with `if: runner.os == 'Linux'` differ from NOT_ON_WINDOWS",
+    );
   });
 });
 
