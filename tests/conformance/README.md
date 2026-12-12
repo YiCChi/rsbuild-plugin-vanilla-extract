@@ -156,7 +156,7 @@ For each fixture, in a production build (`rsbuild build`) and a development-mode
   (`tools.lightningcssLoader: false`) and without minification: the CSS as each plugin
   hands it to Rsbuild, where nothing merges duplicates. Same rule count, no rule twice.
 - **upstream CSS**: e2e fixtures, ours (raw) against upstream's CSS snapshot: ✅ when it
-  equals the snapshot after upstream's own normalization (`cssnano-preset-lite` +
+  equals the snapshot after upstream's own normalization (cssnano's lite preset +
   prettier, as `test-helpers/getStylesheet`); ≈ when it equals once the snapshot went
   through the same Rsbuild CSS pipeline. Compiler fixtures: each CSS snapshot must appear,
   rule by rule and in order, in ours (raw, normalized the same way); ≈ where the snapshot's
