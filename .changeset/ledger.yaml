@@ -18,3 +18,7 @@ rsbuild-plugin-vanilla-extract@0.1.5:
   dir: packages/rsbuild-plugin-vanilla-extract
   intents:
     - silent-sheep-turn
+rsbuild-plugin-vanilla-extract@0.1.6:
+  dir: packages/rsbuild-plugin-vanilla-extract
+  intents:
+    - warm-cats-notice
