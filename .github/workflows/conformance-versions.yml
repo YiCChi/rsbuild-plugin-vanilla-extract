@@ -1,0 +1,47 @@
+# The conformance suite at versions of vanilla-extract other than the lockfile's, weekly
+# (#32). CI runs on the lockfile, so it sees an upstream release only once Dependabot
+# updates it, and checks the claim of the plugin README (production output equal to
+# @vanilla-extract/webpack-plugin 2.3.17 and later) only at its floor. This workflow runs:
+#
+# - `latest`: the latest releases of the official plugin, integration, css, recipes,
+#   sprinkles and dynamic;
+# - the floor webpack plugin and integration (tests/conformance/floor.json) with the last
+#   release of each @vanilla-extract/css minor from the floor on.
+#
+# scripts/conformance-versions.mjs lists the sets (`--matrix`) and applies one.
+name: Conformance (versions)
+
+on:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sets:
+    name: Version sets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sets: ${{ steps.sets.outputs.sets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The runner's Node: the script reads the registry and prints JSON.
+      - id: sets
+        run: echo "sets=$(node scripts/conformance-versions.mjs --matrix)" >> "$GITHUB_OUTPUT"
+
+  conformance:
+    name: Conformance (${{ matrix.name }})
+    needs: sets
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.sets.outputs.sets) }}
+    uses: ./.github/workflows/test-conformance.yml
+    with:
+      os: ubuntu-latest
+      node-version: '26'
+      versions: ${{ matrix.versions }}
