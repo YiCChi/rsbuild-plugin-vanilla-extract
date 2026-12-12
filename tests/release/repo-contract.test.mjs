@@ -1,8 +1,9 @@
 // Facts that the repository states in more than one place, checked against their source:
 // the version floors of the plugin's manifest against the CI matrices and the docs, the
 // release workflow against scripts/release.mjs, the action pins against the convention of
-// .github/dependabot.yml, and the suites that the Windows job runs. The workflows are read
-// with line scans, not a YAML parser: they only need to keep the layout they have.
+// .github/dependabot.yml, the suites that the Windows job runs, and the pinned
+// @vanilla-extract/integration against the packages that depend on it. The workflows are
+// read with line scans, not a YAML parser: they only need to keep the layout they have.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -268,6 +269,59 @@ describe('workflows', () => {
       .map((p) => p.manifest.name)
       .filter((name) => !Object.hasOwn(NOT_ON_WINDOWS, name) && !tested.has(name));
     assert.deepEqual(missing, [], 'not tested in the Windows job of ci.yml: add a step, or list it in NOT_ON_WINDOWS');
+  });
+});
+
+describe('vanilla-extract integration', () => {
+  /** `^x.y.z` (x > 0) allows `version`. */
+  function caretAllows(range, version) {
+    const m = /^\^([1-9]\d*)\.(\d+)\.(\d+)$/.exec(range);
+    assert.ok(m, `unsupported range ${JSON.stringify(range)}: this test reads ^x.y.z with x > 0`);
+    const [a, b, c] = m.slice(1).map(Number);
+    const [x, y, z] = version.split('.').map(Number);
+    return x === a && (y > b || (y === b && z >= c));
+  }
+
+  test('the integration version of the catalog is in the range of every installed package that depends on it', () => {
+    const pinned = /^ {2}'@vanilla-extract\/integration': (\d+\.\d+\.\d+)$/m.exec(read('pnpm-workspace.yaml'))?.[1];
+    assert.ok(pinned, "pnpm-workspace.yaml: no catalog entry `'@vanilla-extract/integration': x.y.z`");
+    // From the workspace packages through the @vanilla-extract/* dependencies they install
+    // (the store may hold packages of older installs).
+    const roots = ['packages', 'tests'].flatMap((d) =>
+      fs
+        .readdirSync(path.join(ROOT, d))
+        .map((p) => path.join(ROOT, d, p, 'node_modules', '@vanilla-extract'))
+        .filter((p) => fs.existsSync(p))
+        .flatMap((p) => fs.readdirSync(p).map((name) => path.join(p, name))),
+    );
+    const seen = new Set();
+    const checked = [];
+    const visit = (dir) => {
+      const real = fs.realpathSync(dir);
+      if (seen.has(real)) return;
+      seen.add(real);
+      const pkg = JSON.parse(fs.readFileSync(path.join(real, 'package.json'), 'utf8'));
+      const deps = pkg.dependencies ?? {};
+      const range = deps['@vanilla-extract/integration'];
+      if (range) {
+        checked.push(pkg.name);
+        assert.ok(
+          caretAllows(range, pinned),
+          `${pkg.name}@${pkg.version} depends on @vanilla-extract/integration ${range}; the catalog pins ${pinned}`,
+        );
+      }
+      const marker = `${path.sep}node_modules${path.sep}`;
+      const modules = real.slice(0, real.lastIndexOf(marker) + marker.length);
+      for (const dep of Object.keys(deps).filter((d) => d.startsWith('@vanilla-extract/'))) {
+        const at = path.join(modules, dep);
+        if (fs.existsSync(at)) visit(at);
+      }
+    };
+    roots.forEach(visit);
+    assert.ok(
+      checked.includes('@vanilla-extract/webpack-plugin'),
+      `no installed @vanilla-extract/webpack-plugin found (checked: ${checked.join(', ')})`,
+    );
   });
 });
 
