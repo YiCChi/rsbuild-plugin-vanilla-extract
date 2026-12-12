@@ -1,17 +1,18 @@
 // CSS normalization and vanilla-extract identifiers in CSS and JS values.
 import hash from '@emotion/hash';
 import cssnano from 'cssnano';
-import litePreset from 'cssnano-preset-lite';
+import lite from 'cssnano/presets/lite';
 import postcss from 'postcss';
 import prettier from 'prettier';
 
 /**
  * Upstream's normalization for its CSS snapshots (test-helpers getStylesheet): cssnano's
- * lite preset (comments and whitespace only), then prettier. Same packages and ranges.
+ * lite preset (comments and whitespace only), then prettier. Upstream uses cssnano 5 with
+ * cssnano-preset-lite; here the lite preset of a newer cssnano, which does the same.
  */
 export async function normalizeCss(css: string): Promise<string> {
-  const { css: lite } = await postcss([cssnano({ preset: litePreset() })]).process(css, { from: undefined });
-  return prettier.format(lite, { parser: 'css' });
+  const { css: minified } = await postcss([cssnano({ preset: lite })]).process(css, { from: undefined });
+  return prettier.format(minified, { parser: 'css' });
 }
 
 /** File scope hash of each style file (`hash(packageName + filePath)`), hash -> file. */
