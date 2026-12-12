@@ -79,7 +79,7 @@ npm install -D rsbuild-plugin-vanilla-extract @vanilla-extract/css
 yarn add -D rsbuild-plugin-vanilla-extract @vanilla-extract/css
 ```
 
-Requires `@rsbuild/core` `^2.3.0`, `@vanilla-extract/css` `^1.21.0` and Node.js `>=22.22.0`. `@vanilla-extract/recipes`, `@vanilla-extract/sprinkles`, and `@vanilla-extract/dynamic` need no extra setup.
+Requires `@rsbuild/core` `^2.3.0`, `@vanilla-extract/css` `^1.17.1` and Node.js `>=22.22.0`. `@vanilla-extract/recipes`, `@vanilla-extract/sprinkles`, and `@vanilla-extract/dynamic` need no extra setup.
 
 ## Quick Start
 
@@ -116,6 +116,8 @@ Import `button` from `./button.css` in your app code. Class names look like `but
 Style files are the files matching `/\.css\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/`. Register the plugin once per environment — either in top-level `plugins` or in `environments.<name>.plugins`; a second registration for the same environment is an error. Environments with `target: 'node'` or `'web-worker'` receive class names without CSS unless `output.emitCss` is `true`, keeping server and client markup aligned.
 
 ## Differences from @vanilla-extract/webpack-plugin
+
+On the same `@vanilla-extract/css`, production class names, CSS and JavaScript are the same as `@vanilla-extract/webpack-plugin` 2.3.17 or later produces, except in the cases below. The [conformance suite](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/blob/main/tests/conformance/README.md) checks this on vanilla-extract's own test fixtures.
 
 | Case                                                           | Webpack plugin                                                       | This plugin                                       |
 | -------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------- |
