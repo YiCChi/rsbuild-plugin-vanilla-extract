@@ -5,9 +5,9 @@
 // rendered DOM, CSS before and after Lightning CSS, production JS, CSS imports,
 // screenshots) and checked against upstream's snapshots. See README.md.
 //
-// CONFORMANCE_FLOOR=1 (after scripts/conformance-floor.mjs): the run at the versions of
-// floor.json compares with the official plugin only. Upstream's snapshots were made with a
-// newer @vanilla-extract/css, and the README table describes the main run.
+// CONFORMANCE_VERSIONS (after scripts/conformance-versions.mjs): a run at other versions of
+// vanilla-extract than the lockfile's compares with the official plugin only. Upstream's
+// snapshots and the README table describe the run at the lockfile's versions.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -17,8 +17,9 @@ import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
 
 import {
   EXCEPTIONS,
-  FLOOR_DUPLICATES,
+  NO_SCOPE_DUPLICATES,
   OFFICIAL_FAILS,
+  SCOPE_SINCE,
   TEMPLATE_STRING_PATHS_COLORS,
   UPSTREAM_DIFFERENCES,
 } from './expected';
@@ -37,7 +38,23 @@ import {
 } from './helpers/report';
 import { type RunResult, runAll, type Summary } from './helpers/run';
 
-const FLOOR = Boolean(process.env.CONFORMANCE_FLOOR);
+const OTHER_VERSIONS = Boolean(process.env.CONFORMANCE_VERSIONS);
+
+const W = '@vanilla-extract/webpack-plugin';
+const I = '@vanilla-extract/integration';
+const C = '@vanilla-extract/css';
+const readJson = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8'));
+/** The directory of package `name` as `from` resolves it. */
+const resolve = (from: string, name: string) => fs.realpathSync(path.join(from, 'node_modules', name));
+const versionOf = (dir: string): string => readJson(path.join(dir, 'package.json')).version;
+/** `a` is older than `b` (x.y.z). */
+const older = (a: string, b: string) => {
+  const [x, y] = [a.split('.').map(Number), b.split('.').map(Number)];
+  const i = x.findIndex((n, k) => n !== y[k]);
+  return i >= 0 && x[i]! < y[i]!;
+};
+/** The @vanilla-extract/css the fixtures build with. */
+const cssVersion = versionOf(resolve(CONFORMANCE_DIR, C));
 
 // Exported values and screenshots come from Chromium, which needs system libraries a
 // bare Linux box may lack. Locally, skip with the reason (like tests/e2e); in CI
@@ -72,24 +89,29 @@ describe.skipIf(Boolean(launchError))('conformance', () => {
     for (const dir of run?.dirs ?? []) rmDir(dir);
   });
 
-  test.skipIf(!FLOOR)('floor: the official build runs on the versions of floor.json', () => {
-    const W = '@vanilla-extract/webpack-plugin';
-    const I = '@vanilla-extract/integration';
-    const C = '@vanilla-extract/css';
-    const read = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8'));
-    const floor: Record<string, string> = read(path.join(CONFORMANCE_DIR, 'floor.json'));
+  test.skipIf(!OTHER_VERSIONS)('the official build runs on the versions of the catalog', () => {
+    const workspace = fs.readFileSync(path.join(CONFORMANCE_DIR, '../../pnpm-workspace.yaml'), 'utf8');
+    const catalog = /^catalog:\n(?:(?: .*)?\n)*/m.exec(workspace)?.[0] ?? '';
+    const entry = (name: string) => new RegExp(`^ {2}'${name}': (\\S+)$`, 'm').exec(catalog)?.[1];
     // Each package as the one before it on the official build's path resolves it.
-    const at = (from: string, name: string) => fs.realpathSync(path.join(from, 'node_modules', name));
     const modules = (dir: string) => dir.slice(0, dir.lastIndexOf(`${path.sep}node_modules${path.sep}`));
-    const w = at(CONFORMANCE_DIR, W);
-    const i = at(modules(w), I);
-    const c = at(modules(i), C);
-    const version = (dir: string): string => read(path.join(dir, 'package.json')).version;
-    expect({ [W]: version(w), [I]: version(i), [C]: version(c) }).toEqual(floor);
+    const w = resolve(CONFORMANCE_DIR, W);
+    const i = resolve(modules(w), I);
+    const c = resolve(modules(i), C);
+    expect({ [W]: versionOf(w), [I]: versionOf(i), [C]: versionOf(c) }).toEqual({
+      [W]: entry(W),
+      [I]: entry(I),
+      [C]: entry(C),
+    });
+    // The integration is one the webpack plugin allows (`overrides` would install any).
+    const range: string = readJson(path.join(w, 'package.json')).dependencies[I];
+    const [low, high] = [range.replace(/^\^/, ''), versionOf(i)];
+    expect(range.startsWith('^') && low.split('.')[0] === high.split('.')[0] && !older(high, low), range).toBe(true);
     // The floor integration is the lowest the floor webpack plugin allows.
-    expect(read(path.join(w, 'package.json')).dependencies[I]).toBe(`^${floor[I]}`);
+    const floor: Record<string, string> = readJson(path.join(CONFORMANCE_DIR, 'floor.json'));
+    if (versionOf(w) === floor[W]) expect(range).toBe(`^${floor[I]}`);
     // One copy of @vanilla-extract/css: the one the fixtures import is the official build's.
-    expect(at(CONFORMANCE_DIR, C)).toBe(c);
+    expect(resolve(CONFORMANCE_DIR, C)).toBe(c);
   });
 
   describe.each(FIXTURES.map((f) => f.name))('%s', (name) => {
@@ -156,14 +178,9 @@ describe.skipIf(Boolean(launchError))('conformance', () => {
         const m = summary(name).modes[mode];
         const stats = m.rawStats;
         expect(stats, mode).toBeDefined();
-        if (FLOOR) {
-          const repeated = FLOOR_DUPLICATES[name] ?? 0;
-          expect(stats?.ours.duplicates.length, `${mode}: rules emitted twice`).toBe(repeated);
-          expect(stats?.official.duplicates.length, mode).toBe(repeated);
-        } else {
-          expect(stats?.ours.duplicates, `${mode}: rules emitted twice`).toEqual([]);
-          expect(stats?.official.duplicates, mode).toEqual([]);
-        }
+        const repeated = older(cssVersion, SCOPE_SINCE) ? (NO_SCOPE_DUPLICATES[name] ?? 0) : 0;
+        expect(stats?.ours.duplicates.length, `${mode}: rules emitted twice`).toBe(repeated);
+        expect(stats?.official.duplicates.length, mode).toBe(repeated);
         expect(stats?.ours.rules, mode).toBe((stats?.official.rules ?? 0) + (m.removedCss?.raw.length ?? 0));
         const allowed = mode === 'production' ? ['identical', 'equivalent'] : ['identical', 'equivalent', 'renamed'];
         expect(allowed, mode).toContain(m.rawCss);
@@ -180,32 +197,35 @@ describe.skipIf(Boolean(launchError))('conformance', () => {
       }
     });
 
-    test.skipIf(FLOOR)("upstream's expectations hold, up to the CSS pipeline and documented differences", () => {
-      for (const mode of MODES) {
-        const m = summary(name).modes[mode];
-        for (const c of [...m.upstreamCss, ...m.upstreamModule]) {
-          const known = UPSTREAM_DIFFERENCES[name]?.[c.what];
-          if (known) {
-            expect(c.details, c.what).toEqual(known.details);
-            continue;
+    test.skipIf(OTHER_VERSIONS)(
+      "upstream's expectations hold, up to the CSS pipeline and documented differences",
+      () => {
+        for (const mode of MODES) {
+          const m = summary(name).modes[mode];
+          for (const c of [...m.upstreamCss, ...m.upstreamModule]) {
+            const known = UPSTREAM_DIFFERENCES[name]?.[c.what];
+            if (known) {
+              expect(c.details, c.what).toEqual(known.details);
+              continue;
+            }
+            const allowed =
+              mode === 'production' ? ['identical', 'pipeline', 'urls'] : ['identical', 'pipeline', 'urls', 'renamed'];
+            expect(allowed, `${c.what}: ${c.details.join('\n')}`).toContain(c.status);
+            expect(documentedSubset(name, c.deviations), `${c.what}: ${JSON.stringify(c.deviations)}`).toBe(true);
+            expect(upstreamStatus(name, c), c.what).not.toBe('❌');
           }
-          const allowed =
-            mode === 'production' ? ['identical', 'pipeline', 'urls'] : ['identical', 'pipeline', 'urls', 'renamed'];
-          expect(allowed, `${c.what}: ${c.details.join('\n')}`).toContain(c.status);
-          expect(documentedSubset(name, c.deviations), `${c.what}: ${JSON.stringify(c.deviations)}`).toBe(true);
-          expect(upstreamStatus(name, c), c.what).not.toBe('❌');
         }
-      }
-    });
+      },
+    );
 
     test('table row has no ❌', () => {
       const cells = row(summary(name));
-      const bad = HEADER.filter((h, i) => !(FLOOR && h.startsWith('Upstream')) && cells[i]?.includes('❌'));
+      const bad = HEADER.filter((h, i) => !(OTHER_VERSIONS && h.startsWith('Upstream')) && cells[i]?.includes('❌'));
       expect(bad, cells.join(' | ')).toEqual([]);
     });
   });
 
-  test.skipIf(FLOOR)('every recorded upstream difference and exception was met', () => {
+  test.skipIf(OTHER_VERSIONS)('every recorded upstream difference and exception was met', () => {
     for (const [name, byCheck] of Object.entries(UPSTREAM_DIFFERENCES)) {
       const checks = MODES.flatMap((m) => [
         ...summary(name).modes[m].upstreamCss,
@@ -224,7 +244,7 @@ describe.skipIf(Boolean(launchError))('conformance', () => {
   });
 
   // The README table states what this run verified.
-  test.skipIf(FLOOR)('README results table is current', () => {
+  test.skipIf(OTHER_VERSIONS)('README results table is current', () => {
     const file = path.join(CONFORMANCE_DIR, 'README.md');
     const before = fs.readFileSync(file, 'utf8');
     let after = replaceSection(before, MARKERS.table, renderTable(run.summaries));

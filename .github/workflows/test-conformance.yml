@@ -1,6 +1,6 @@
 # The conformance suite (tests/conformance), in its own job: it is the longest suite.
-# Called by ci.yml for each OS and Node version, and once at the floor of the
-# compatibility claim (tests/conformance/floor.json).
+# Called by ci.yml for each OS and Node version and once at the floor of the compatibility
+# claim (tests/conformance/floor.json), and by conformance-versions.yml.
 name: Test (conformance)
 
 on:
@@ -12,9 +12,10 @@ on:
       node-version:
         type: string
         required: true
-      floor:
-        type: boolean
-        default: false
+      # Arguments of scripts/conformance-versions.mjs; empty: the lockfile.
+      versions:
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -33,8 +34,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           node-version: ${{ inputs.node-version }}
-          floor: ${{ inputs.floor }}
+          versions: ${{ inputs.versions }}
 
       - run: pnpm --filter @rsbuild-plugin-vanilla-extract/conformance test
         env:
-          CONFORMANCE_FLOOR: ${{ inputs.floor && '1' || '' }}
+          CONFORMANCE_VERSIONS: ${{ inputs.versions }}

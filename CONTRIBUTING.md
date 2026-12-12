@@ -44,7 +44,7 @@ pnpm --filter @rsbuild-plugin-vanilla-extract/release test
 The browser tests need Chromium:
 `pnpm --filter @rsbuild-plugin-vanilla-extract/e2e exec playwright install chromium`. Without it they skip on a local machine; with `CI` set they fail.
 
-CI (`.github/workflows/ci.yml`; the steps of the suites are in `test-core.yml` and `test-conformance.yml`, the shared setup in `.github/actions/setup`) runs the format check, lint, typecheck, tests, and `lint:package` on Linux and Windows; on Linux with the `engines` floor and newer Node.js release lines. `check:compat` runs on the lowest and latest `@rsbuild/core` and `@vanilla-extract/css`, and the conformance suite also runs once at the floor of the compatibility claim (`tests/conformance/floor.json`). CI also runs once a week.
+CI (`.github/workflows/ci.yml`; the steps of the suites are in `test-core.yml` and `test-conformance.yml`, the shared setup in `.github/actions/setup`) runs the format check, lint, typecheck, tests, and `lint:package` on Linux and Windows; on Linux with the `engines` floor and newer Node.js release lines. `check:compat` runs on the lowest and latest `@rsbuild/core` and `@vanilla-extract/css`, and the conformance suite also runs once at the floor of the compatibility claim (`tests/conformance/floor.json`). CI also runs once a week, and `conformance-versions.yml` runs the conformance suite weekly at other versions of vanilla-extract (`tests/conformance/README.md`).
 
 ## Documentation checks
 
