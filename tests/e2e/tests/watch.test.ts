@@ -185,9 +185,13 @@ endFileScope();
   });
 
   test('library CSS survives editing its importer', async () => {
+    // Wait for a build that started after the edit, not for the second build overall: the
+    // initial build can finish twice before the edit (seen in CI).
+    const before = w.count(DONE);
     edit(dir, 'src/panel.css.ts', (s) => s.replace('padding: 1', 'padding: 2'));
-    expect(await w.waitFor(DONE, 2)).toBe(true);
+    const t = Date.now();
+    while (Date.now() - t < 30_000 && !(w.count(DONE) > before && /padding: 2px/.test(css(dir)))) await sleep(50);
+    expect(css(dir), w.log.slice(-2000)).toMatch(/padding: 2px/);
     expect(css(dir)).toMatch(/#639/);
-    expect(css(dir)).toMatch(/padding: 2px/);
   });
 });
