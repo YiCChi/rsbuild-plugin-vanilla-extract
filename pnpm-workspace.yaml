@@ -20,6 +20,10 @@ catalog:
   # The types of the lowest Node release in `engines` (dependabot skips its majors).
   '@types/node': 22.20.8
   '@vanilla-extract/css': 1.21.3
+  # The core of the official plugins, a `^` dependency of each. Pinned here and applied
+  # through `overrides`, so that its releases arrive as updates and the conformance suite
+  # compares against this version.
+  '@vanilla-extract/integration': 8.0.11
   '@vanilla-extract/recipes': 0.5.7
   '@vanilla-extract/webpack-plugin': 2.3.27
   playwright: 1.66.0
@@ -30,10 +34,14 @@ catalog:
 
 minimumReleaseAge: 1440
 
-# Security fixes for test-only dependencies of Modern.js (tests/integrations) that the
-# latest upstream releases still pin to vulnerable versions. Drop each one once upstream
-# moves past it.
 overrides:
+  # Every official vanilla-extract plugin of the tests (webpack, Vite, Rollup) runs on the
+  # integration version of the catalog (tests/release/repo-contract.test.mjs checks that
+  # their ranges allow it).
+  '@vanilla-extract/integration': 'catalog:'
+  # Security fixes for test-only dependencies of Modern.js (tests/integrations) that the
+  # latest upstream releases still pin to vulnerable versions. Drop each one once upstream
+  # moves past it.
   # @modern-js/runtime-utils pins react-router 7.18.4 (GHSA prototype pollution, SSR DoS).
   '@modern-js/runtime-utils>react-router': 7.18.7
   # ndepe pins @vercel/nft 0.29.2, which wants glob ^10 (and minimatch ^9 through it).

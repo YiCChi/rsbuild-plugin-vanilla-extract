@@ -169,7 +169,7 @@ jobs:
       fail-fast: false
       matrix:
         rsbuild: ['2.3.0', 'latest']
-        vanilla-extract: ['1.21.0', 'latest']
+        vanilla-extract: ['1.17.1', 'latest']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

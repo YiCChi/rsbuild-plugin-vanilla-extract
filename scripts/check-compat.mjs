@@ -3,7 +3,7 @@
 // of its peers (`@rsbuild/core`, `@vanilla-extract/css`) and `@rslib/core`. CI runs it at
 // the lowest versions the peer ranges allow and at the latest releases:
 //
-//   pnpm check:compat 2.3.0 1.21.0
+//   pnpm check:compat 2.3.0 1.17.1
 //   pnpm check:compat latest latest
 //
 // Builds:
