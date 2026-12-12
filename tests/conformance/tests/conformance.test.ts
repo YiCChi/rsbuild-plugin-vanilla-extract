@@ -89,26 +89,31 @@ describe.skipIf(Boolean(launchError))('conformance', () => {
     for (const dir of run?.dirs ?? []) rmDir(dir);
   });
 
-  test.skipIf(!OTHER_VERSIONS)('the official build runs on the versions of the catalog', () => {
+  test.skipIf(!OTHER_VERSIONS)('the official build runs on the versions CONFORMANCE_VERSIONS names', () => {
     const workspace = fs.readFileSync(path.join(CONFORMANCE_DIR, '../../pnpm-workspace.yaml'), 'utf8');
     const catalog = /^catalog:\n(?:(?: .*)?\n)*/m.exec(workspace)?.[0] ?? '';
     const entry = (name: string) => new RegExp(`^ {2}'${name}': (\\S+)$`, 'm').exec(catalog)?.[1];
+    const floor: Record<string, string> = readJson(path.join(CONFORMANCE_DIR, 'floor.json'));
+    // The specs of scripts/conformance-versions.mjs; `latest` is what it wrote to the catalog.
+    const expected: Record<string, string | undefined> = { [W]: entry(W), [I]: entry(I), [C]: entry(C) };
+    for (const spec of (process.env.CONFORMANCE_VERSIONS ?? '').split(/\s+/).filter(Boolean)) {
+      if (spec === 'floor') Object.assign(expected, floor);
+      else if (spec !== 'latest') {
+        const at = spec.lastIndexOf('@');
+        if (Object.hasOwn(expected, spec.slice(0, at))) expected[spec.slice(0, at)] = spec.slice(at + 1);
+      }
+    }
     // Each package as the one before it on the official build's path resolves it.
     const modules = (dir: string) => dir.slice(0, dir.lastIndexOf(`${path.sep}node_modules${path.sep}`));
     const w = resolve(CONFORMANCE_DIR, W);
     const i = resolve(modules(w), I);
     const c = resolve(modules(i), C);
-    expect({ [W]: versionOf(w), [I]: versionOf(i), [C]: versionOf(c) }).toEqual({
-      [W]: entry(W),
-      [I]: entry(I),
-      [C]: entry(C),
-    });
+    expect({ [W]: versionOf(w), [I]: versionOf(i), [C]: versionOf(c) }).toEqual(expected);
     // The integration is one the webpack plugin allows (`overrides` would install any).
     const range: string = readJson(path.join(w, 'package.json')).dependencies[I];
     const [low, high] = [range.replace(/^\^/, ''), versionOf(i)];
     expect(range.startsWith('^') && low.split('.')[0] === high.split('.')[0] && !older(high, low), range).toBe(true);
     // The floor integration is the lowest the floor webpack plugin allows.
-    const floor: Record<string, string> = readJson(path.join(CONFORMANCE_DIR, 'floor.json'));
     if (versionOf(w) === floor[W]) expect(range).toBe(`^${floor[I]}`);
     // One copy of @vanilla-extract/css: the one the fixtures import is the official build's.
     expect(resolve(CONFORMANCE_DIR, C)).toBe(c);
@@ -179,8 +184,9 @@ describe.skipIf(Boolean(launchError))('conformance', () => {
         const stats = m.rawStats;
         expect(stats, mode).toBeDefined();
         const repeated = older(cssVersion, SCOPE_SINCE) ? (NO_SCOPE_DUPLICATES[name] ?? 0) : 0;
-        expect(stats?.ours.duplicates.length, `${mode}: rules emitted twice`).toBe(repeated);
-        expect(stats?.official.duplicates.length, mode).toBe(repeated);
+        const twice = (d?: unknown[]) => `${mode}: rules emitted twice: ${JSON.stringify(d)}`;
+        expect(stats?.ours.duplicates.length, twice(stats?.ours.duplicates)).toBe(repeated);
+        expect(stats?.official.duplicates.length, twice(stats?.official.duplicates)).toBe(repeated);
         expect(stats?.ours.rules, mode).toBe((stats?.official.rules ?? 0) + (m.removedCss?.raw.length ?? 0));
         const allowed = mode === 'production' ? ['identical', 'equivalent'] : ['identical', 'equivalent', 'renamed'];
         expect(allowed, mode).toContain(m.rawCss);
