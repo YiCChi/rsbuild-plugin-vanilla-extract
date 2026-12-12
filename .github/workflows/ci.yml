@@ -68,16 +68,16 @@ jobs:
       node-version: ${{ matrix.node-version }}
 
   conformance:
-    name: Conformance (${{ matrix.os }}, Node ${{ matrix.node-version }}${{ matrix.floor && ', floor' || '' }})
+    name: Conformance (${{ matrix.os }}, Node ${{ matrix.node-version }}${{ matrix.versions && format(', {0}', matrix.versions) || '' }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
         node-version: ['22.22.0', '24', '26']
-        # A key of every combination, so that the floor entry below, which changes it, is a
-        # combination of its own (an `include` entry that only adds keys joins the
-        # combinations it matches).
-        floor: [false]
+        # A key of every combination (empty: the lockfile), so that the floor entry below,
+        # which changes it, is a combination of its own (an `include` entry that only adds
+        # keys joins the combinations it matches).
+        versions: ['']
         include:
           - os: windows-latest
             node-version: '26'
@@ -85,12 +85,12 @@ jobs:
           # oldest webpack plugin, integration and @vanilla-extract/css covered), once.
           - os: ubuntu-latest
             node-version: '22.22.0'
-            floor: true
+            versions: floor
     uses: ./.github/workflows/test-conformance.yml
     with:
       os: ${{ matrix.os }}
       node-version: ${{ matrix.node-version }}
-      floor: ${{ matrix.floor == true }}
+      versions: ${{ matrix.versions || '' }}
 
   # The plugin is tested against the versions in the lockfile, but its peer ranges
   # (`@rsbuild/core`, `@vanilla-extract/css`) are open and it relies on internals of both
