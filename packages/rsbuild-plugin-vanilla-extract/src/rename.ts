@@ -26,17 +26,19 @@ export type RegistryEntry = [
 export type RenameMap = Map<string, string>;
 
 /**
- * Copy of @vanilla-extract/css getDebugFileName (1.21). Note VE only replaces
+ * Copy of @vanilla-extract/css getDebugFileName (1.21.2). Note VE only replaces
  * dots when the path has a directory: `my.card.css.ts` stays `my.card`.
+ * Before 1.21.2 it kept the dots in every case (`keepDots`).
  */
-export function debugFileName(filePath: string): string {
+export function debugFileName(filePath: string, keepDots = false): string {
   const end = filePath.lastIndexOf('.css');
   if (end === -1) return '';
   const slash = filePath.lastIndexOf('/', end);
   const file = filePath.slice(slash + 1, end);
   if (slash === -1) return file;
   const dir = filePath.slice(filePath.lastIndexOf('/', slash - 1) + 1, slash);
-  return (file !== 'index' ? file : dir).replace(/\./g, '_');
+  const name = file !== 'index' ? file : dir;
+  return keepDots ? name : name.replace(/\./g, '_');
 }
 
 const sanitize = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, '_');
@@ -44,13 +46,17 @@ const sanitize = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, '_');
 /** Copy of @vanilla-extract/css normalizeIdentifier: a CSS identifier cannot start with a digit. */
 const normalizeIdentifier = (identifier: string): string => (/^[0-9]/.test(identifier) ? `_${identifier}` : identifier);
 
+/** The file's own debug prefix (either form) that `prefix` starts with. */
+const fileOf = (prefix: string, fileDebugs: string[]): string | undefined =>
+  fileDebugs.find((f) => prefix === f || prefix.startsWith(`${f}_`));
+
 /**
  * The prefix VE built (`<fileDebug>_<debugId>`, `<debugId>`) from the one in an identifier:
  * without the "_" normalizeIdentifier put in front of a leading digit (`src/2xl.css.ts`
  * gives `_2xl__<hash>`). A prefix that already reads as the file's own is kept.
  */
-function denormalize(prefix: string, fileDebug: string): string {
-  if (prefix === fileDebug || prefix.startsWith(`${fileDebug}_`)) return prefix;
+function denormalize(prefix: string, fileDebugs: string[]): string {
+  if (fileOf(prefix, fileDebugs)) return prefix;
   return /^_[0-9]/.test(prefix) ? prefix.slice(1) : prefix;
 }
 const firstToken = (s: string) => s.trim().split(/\s+/)[0] ?? '';
@@ -66,27 +72,30 @@ export function buildRenameMap(registry: Iterable<RegistryEntry>, packageName: s
   for (const [filePath, ns, declared, locals = {}] of registry) {
     const fileHash = hash(packageName ? `${packageName}${filePath}` : filePath);
     const fileDebug = debugFileName(filePath);
+    // The installed @vanilla-extract/css wrote one of the two forms; the renamed identifier
+    // keeps the one it finds.
+    const fileDebugs = [fileDebug, debugFileName(filePath, true)];
     const own = new RegExp(`^(?:(.+)__|_)?(${fileHash}[0-9a-z]+)$`);
 
     const claim = (token: string, name: string, isVar: boolean): void => {
       if (map.has(token)) return;
       const m = own.exec(token);
       if (!m) return;
-      const prefix = denormalize(m[1] ?? '', fileDebug);
+      const prefix = denormalize(m[1] ?? '', fileDebugs);
+      const file = fileOf(prefix, fileDebugs) ?? fileDebug;
       const ident = m[2] as string;
       // Variables carry no file prefix: any prefix is a debugId VE was given
       // (`createVar('x')`, theme contract paths such as `color-brand` or `foo`). Keep it.
       if (isVar && prefix) return;
       // The debugId VE already put on a class (styleVariants key, recipe variant, explicit id).
-      let existing =
-        prefix === fileDebug ? '' : prefix.startsWith(`${fileDebug}_`) ? prefix.slice(fileDebug.length + 1) : prefix;
+      let existing = prefix === file ? '' : prefix.startsWith(`${file}_`) ? prefix.slice(file.length + 1) : prefix;
       if (existing.startsWith('undefined_')) existing = existing.slice('undefined_'.length); // recipes compound w/o debugId
       const path = sanitize(name);
       // A debugId that is a suffix of the export path is completed (`info` -> `tone_info`);
       // any other one was chosen by the user (`style({}, 'card')`) and is kept.
       const known = sanitize(existing);
       if (known && known !== path && !path.endsWith(`_${known}`)) return;
-      const next = normalizeIdentifier(`${isVar ? path : [fileDebug, path].filter(Boolean).join('_')}__${ident}`);
+      const next = normalizeIdentifier(`${isVar ? path : [file, path].filter(Boolean).join('_')}__${ident}`);
       if (next !== token) map.set(token, next);
     };
 
