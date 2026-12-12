@@ -22,7 +22,6 @@
     "@vanilla-extract/sprinkles": "1.7.1",
     "@vanilla-extract/webpack-plugin": "catalog:",
     "cssnano": "10.1.1",
-    "cssnano-preset-lite": "6.0.11",
     "pixelmatch": "8.0.0",
     "playwright": "catalog:",
     "pngjs": "7.0.0",
