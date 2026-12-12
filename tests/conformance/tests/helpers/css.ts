@@ -78,7 +78,7 @@ export function canonicalize(
   return { text: out, idents };
 }
 
-/** Same as VE's getDebugFileName (1.21). */
+/** Same as VE's getDebugFileName (1.21.2). */
 export function debugFileName(filePath: string): string {
   const end = filePath.lastIndexOf('.css');
   if (end === -1) return '';
