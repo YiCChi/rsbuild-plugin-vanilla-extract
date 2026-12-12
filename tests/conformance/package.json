@@ -26,7 +26,7 @@
     "playwright": "catalog:",
     "pngjs": "7.0.0",
     "postcss": "8.5.34",
-    "prettier": "3.10.1",
+    "prettier": "3.10.2",
     "rsbuild-plugin-vanilla-extract": "workspace:*",
     "typescript": "catalog:",
     "webpack": "catalog:"
