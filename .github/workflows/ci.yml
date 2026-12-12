@@ -57,11 +57,11 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         # The floor of the plugin's `engines` (exact, checked by tests/release), then newer
-        # Node release lines at their latest release.
+        # Node release lines at their latest release. Windows runs the newest line.
         node-version: ['22.22.0', '24', '26']
         include:
           - os: windows-latest
-            node-version: lts
+            node-version: '26'
     uses: ./.github/workflows/test-core.yml
     with:
       os: ${{ matrix.os }}
@@ -80,7 +80,7 @@ jobs:
         floor: [false]
         include:
           - os: windows-latest
-            node-version: lts
+            node-version: '26'
           # At the floor of the compatibility claim (tests/conformance/floor.json: the
           # oldest webpack plugin, integration and @vanilla-extract/css covered), once.
           - os: ubuntu-latest
