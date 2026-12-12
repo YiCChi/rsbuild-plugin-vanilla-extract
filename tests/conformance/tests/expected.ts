@@ -246,3 +246,10 @@ export const TEMPLATE_STRING_PATHS_COLORS = [
   'rgb(218, 112, 214)', // orchid
   'rgb(75, 0, 130)', // indigo
 ];
+
+/**
+ * Rules each build repeats in the floor run (CONFORMANCE_FLOOR, floor.json), per mode:
+ * `@vanilla-extract/css` before 1.21.0 does not support `@scope`, and emits the sprinkles
+ * fixture's `@scope` condition as a malformed rule twice. The main run allows none.
+ */
+export const FLOOR_DUPLICATES: Record<string, number> = { sprinkles: 1 };
