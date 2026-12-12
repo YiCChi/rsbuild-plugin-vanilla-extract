@@ -1,0 +1,74 @@
+# The conformance suite at versions of vanilla-extract other than the lockfile's, weekly
+# (#32). CI runs on the lockfile, so it sees an upstream release only once Dependabot
+# updates it, and checks the claim of the plugin README (production output equal to
+# @vanilla-extract/webpack-plugin 2.3.17 and later) only at its floor. This workflow runs:
+#
+# - `latest`: the latest releases of the official plugin, and of the integration and css
+#   it allows, and of recipes, sprinkles and dynamic;
+# - the floor webpack plugin and integration (tests/conformance/floor.json) with the last
+#   release of each @vanilla-extract/css minor the floor integration allows.
+#
+# scripts/conformance-versions.mjs lists the sets (`--matrix`) and applies one. A failed
+# scheduled run opens an issue, or comments on the open one.
+name: Conformance (versions)
+
+on:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sets:
+    name: Version sets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sets: ${{ steps.sets.outputs.sets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The runner's Node: the script reads the registry and prints JSON. The assignment on
+      # its own line, so that a failure of the script fails the step.
+      - id: sets
+        run: |
+          sets=$(node scripts/conformance-versions.mjs --matrix)
+          echo "sets=$sets" >> "$GITHUB_OUTPUT"
+
+  conformance:
+    name: Conformance (${{ matrix.name }})
+    needs: sets
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.sets.outputs.sets) }}
+    uses: ./.github/workflows/test-conformance.yml
+    with:
+      os: ubuntu-latest
+      node-version: '26'
+      versions: ${{ matrix.versions }}
+
+  report:
+    name: Report failure
+    needs: [sets, conformance]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title='Weekly conformance run failed'
+          open=$(gh issue list --state open --search "in:title \"$title\"" --json number,title \
+            --jq ".[] | select(.title == \"$title\") | .number" | head -n 1)
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "Failed again: $RUN"
+          else
+            gh issue create --title "$title" --body "$RUN (.github/workflows/conformance-versions.yml)"
+          fi

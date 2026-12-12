@@ -27,20 +27,24 @@ version is pinned in the workspace catalog and applied to the whole workspace th
 The suite runs at the versions of the workspace catalog. The plugin README states
 production output equal to `@vanilla-extract/webpack-plugin` 2.3.17 and later; CI also runs
 the suite at that floor, the versions of `floor.json` (webpack plugin, integration, and
-`@vanilla-extract/css` at the floor of the peer range):
+`@vanilla-extract/css` at the floor of the peer range). A weekly workflow
+(`.github/workflows/conformance-versions.yml`) runs it at the latest releases, and at the
+floor webpack plugin and integration with the last release of each `@vanilla-extract/css`
+minor. To run one of these sets locally:
 
 ```sh
-node scripts/conformance-floor.mjs     # from the repository root: sets the catalog
+node scripts/conformance-versions.mjs floor     # from the repository root; or `latest`,
+                                                # or `floor @vanilla-extract/css@1.18.0`
 pnpm install --no-frozen-lockfile
-CONFORMANCE_FLOOR=1 pnpm test:conformance
-git checkout pnpm-workspace.yaml pnpm-lock.yaml && pnpm install   # discards other edits to both
+CONFORMANCE_VERSIONS=floor pnpm test:conformance
+git checkout pnpm-workspace.yaml pnpm-lock.yaml tests/conformance/package.json && pnpm install
 ```
 
-That run compares with the official plugin only. It skips upstream's snapshots (made with
-a newer `@vanilla-extract/css`) and the README table. `@vanilla-extract/css` before 1.21.0
-does not support `@scope` and repeats the sprinkles fixture's `@scope` rule, in both builds
-(`FLOOR_DUPLICATES` in `tests/expected.ts`,
-[#32](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/issues/32)).
+The last line discards other edits to these files. Such a run compares with the official
+plugin only. It skips upstream's snapshots (made with a newer `@vanilla-extract/css`) and
+the README table. `@vanilla-extract/css` before 1.21.0 does not support `@scope` and
+repeats the sprinkles fixture's `@scope` rule, in both builds (`NO_SCOPE_DUPLICATES` in
+`tests/expected.ts`, [#32](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/issues/32)).
 
 ## Fixtures
 
