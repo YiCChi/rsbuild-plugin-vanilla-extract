@@ -1,7 +1,7 @@
 // Facts that the repository states in more than one place, checked against their source:
 // the version floors of the plugin's manifest against the CI matrices and the docs, the
 // release workflow against scripts/release.mjs, the action pins against the convention of
-// .github/dependabot.yml, the suites that the Windows job runs, and the pinned
+// .github/dependabot.yml, the suites that the test workflows run, and the pinned
 // @vanilla-extract/integration against the packages that depend on it. The workflows are
 // read with line scans, not a YAML parser: they only need to keep the layout they have.
 import assert from 'node:assert/strict';
@@ -98,6 +98,10 @@ describe('version floors', () => {
   test('the Node matrix of CI starts at the floor of `engines`, and @types/node is its major', () => {
     const matrix = flowList(CI, 'node-version', 'ci.yml');
     assert.equal(matrix[0], nodeFloor, `ci.yml: the first node-version is ${matrix[0]}, engines.node is ${engines}`);
+    // Every job's Node list is the same (core and conformance).
+    const lists = [...CI.matchAll(/^\s*node-version:\s*(\[.*\])\s*$/gm)].map((m) => m[1]);
+    assert.ok(lists.length > 1, 'ci.yml: fewer than two `node-version: [...]` lists');
+    assert.deepEqual(new Set(lists).size, 1, `ci.yml: the node-version lists differ: ${lists.join(' / ')}`);
     const types = /^\s*'@types\/node':\s*['"]?([\d.]+)/m.exec(read('pnpm-workspace.yaml'));
     assert.ok(types, 'pnpm-workspace.yaml: no `@types/node` catalog entry');
     assert.equal(
@@ -288,12 +292,24 @@ describe('workflows', () => {
       const lines = all.get(job);
       assert.ok(lines, `ci.yml: no \`${job}\` job`);
       assert.ok(lines.includes(`    uses: ./${WORKFLOWS}/${file}`), `ci.yml: the \`${job}\` job does not call ${file}`);
-      assert.ok(lines.join('\n').includes('os: windows-latest'), `ci.yml: the \`${job}\` matrix has no Windows entry`);
-      // Steps: the lines from one `      - ` to the next.
-      const blocks = read(`${WORKFLOWS}/${file}`).split(/^(?= {6}- )/m);
-      return blocks.flatMap((block) => {
+      assert.ok(
+        lines.some((l) => /^\s+- os: windows-latest\s*$/.test(l)),
+        `ci.yml: the \`${job}\` matrix has no Windows entry`,
+      );
+      // Steps: the lines from one `      - ` to the next, without comment lines.
+      const text = read(`${WORKFLOWS}/${file}`)
+        .split('\n')
+        .filter((l) => !/^\s*#/.test(l))
+        .join('\n');
+      return text.split(/^(?= {6}- )/m).flatMap((block) => {
         const name = /^\s+(?:- )?run: pnpm --filter (\S+) test\s*$/m.exec(block)?.[1];
-        return name ? [{ name, file, linuxOnly: block.includes("if: runner.os == 'Linux'") }] : [];
+        if (!name) return [];
+        const conditions = [...block.matchAll(/^\s+(?:- )?if:\s*(.*?)\s*$/gm)].map((m) => m[1]);
+        assert.ok(
+          conditions.every((c) => c === "runner.os == 'Linux'"),
+          `${file}: the step of ${name} has a condition other than \`if: runner.os == 'Linux'\`: ${conditions.join(', ')}`,
+        );
+        return [{ name, file, linuxOnly: conditions.length > 0 }];
       });
     });
     const suites = workspacePackages()
