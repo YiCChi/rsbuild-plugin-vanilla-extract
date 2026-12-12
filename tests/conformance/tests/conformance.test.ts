@@ -4,6 +4,10 @@
 // @vanilla-extract/webpack-plugin on the same Rsbuild, then compared (exported values,
 // rendered DOM, CSS before and after Lightning CSS, production JS, CSS imports,
 // screenshots) and checked against upstream's snapshots. See README.md.
+//
+// CONFORMANCE_FLOOR=1 (after scripts/conformance-floor.mjs): the run at the versions of
+// floor.json compares with the official plugin only. Upstream's snapshots were made with a
+// newer @vanilla-extract/css, and the README table describes the main run.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -11,7 +15,13 @@ import { rmDir } from '@rsbuild-plugin-vanilla-extract/harness';
 import { probeChromium } from '@rsbuild-plugin-vanilla-extract/harness/browser';
 import { afterAll, beforeAll, describe, expect, test } from '@rstest/core';
 
-import { EXCEPTIONS, OFFICIAL_FAILS, TEMPLATE_STRING_PATHS_COLORS, UPSTREAM_DIFFERENCES } from './expected';
+import {
+  EXCEPTIONS,
+  FLOOR_DUPLICATES,
+  OFFICIAL_FAILS,
+  TEMPLATE_STRING_PATHS_COLORS,
+  UPSTREAM_DIFFERENCES,
+} from './expected';
 import { CONFORMANCE_DIR, FIXTURES, MODES } from './helpers/project';
 import {
   documentedSubset,
@@ -26,6 +36,8 @@ import {
   upstreamStatus,
 } from './helpers/report';
 import { type RunResult, runAll, type Summary } from './helpers/run';
+
+const FLOOR = Boolean(process.env.CONFORMANCE_FLOOR);
 
 // Exported values and screenshots come from Chromium, which needs system libraries a
 // bare Linux box may lack. Locally, skip with the reason (like tests/e2e); in CI
@@ -58,6 +70,26 @@ describe.skipIf(Boolean(launchError))('conformance', () => {
 
   afterAll(() => {
     for (const dir of run?.dirs ?? []) rmDir(dir);
+  });
+
+  test.skipIf(!FLOOR)('floor: the official build runs on the versions of floor.json', () => {
+    const W = '@vanilla-extract/webpack-plugin';
+    const I = '@vanilla-extract/integration';
+    const C = '@vanilla-extract/css';
+    const read = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8'));
+    const floor: Record<string, string> = read(path.join(CONFORMANCE_DIR, 'floor.json'));
+    // Each package as the one before it on the official build's path resolves it.
+    const at = (from: string, name: string) => fs.realpathSync(path.join(from, 'node_modules', name));
+    const modules = (dir: string) => dir.slice(0, dir.lastIndexOf(`${path.sep}node_modules${path.sep}`));
+    const w = at(CONFORMANCE_DIR, W);
+    const i = at(modules(w), I);
+    const c = at(modules(i), C);
+    const version = (dir: string): string => read(path.join(dir, 'package.json')).version;
+    expect({ [W]: version(w), [I]: version(i), [C]: version(c) }).toEqual(floor);
+    // The floor integration is the lowest the floor webpack plugin allows.
+    expect(read(path.join(w, 'package.json')).dependencies[I]).toBe(`^${floor[I]}`);
+    // One copy of @vanilla-extract/css: the one the fixtures import is the official build's.
+    expect(at(CONFORMANCE_DIR, C)).toBe(c);
   });
 
   describe.each(FIXTURES.map((f) => f.name))('%s', (name) => {
@@ -124,8 +156,14 @@ describe.skipIf(Boolean(launchError))('conformance', () => {
         const m = summary(name).modes[mode];
         const stats = m.rawStats;
         expect(stats, mode).toBeDefined();
-        expect(stats?.ours.duplicates, `${mode}: rules emitted twice`).toEqual([]);
-        expect(stats?.official.duplicates, mode).toEqual([]);
+        if (FLOOR) {
+          const repeated = FLOOR_DUPLICATES[name] ?? 0;
+          expect(stats?.ours.duplicates.length, `${mode}: rules emitted twice`).toBe(repeated);
+          expect(stats?.official.duplicates.length, mode).toBe(repeated);
+        } else {
+          expect(stats?.ours.duplicates, `${mode}: rules emitted twice`).toEqual([]);
+          expect(stats?.official.duplicates, mode).toEqual([]);
+        }
         expect(stats?.ours.rules, mode).toBe((stats?.official.rules ?? 0) + (m.removedCss?.raw.length ?? 0));
         const allowed = mode === 'production' ? ['identical', 'equivalent'] : ['identical', 'equivalent', 'renamed'];
         expect(allowed, mode).toContain(m.rawCss);
@@ -142,7 +180,7 @@ describe.skipIf(Boolean(launchError))('conformance', () => {
       }
     });
 
-    test("upstream's expectations hold, up to the CSS pipeline and documented differences", () => {
+    test.skipIf(FLOOR)("upstream's expectations hold, up to the CSS pipeline and documented differences", () => {
       for (const mode of MODES) {
         const m = summary(name).modes[mode];
         for (const c of [...m.upstreamCss, ...m.upstreamModule]) {
@@ -162,12 +200,12 @@ describe.skipIf(Boolean(launchError))('conformance', () => {
 
     test('table row has no ❌', () => {
       const cells = row(summary(name));
-      const bad = HEADER.filter((_, i) => cells[i]?.includes('❌'));
+      const bad = HEADER.filter((h, i) => !(FLOOR && h.startsWith('Upstream')) && cells[i]?.includes('❌'));
       expect(bad, cells.join(' | ')).toEqual([]);
     });
   });
 
-  test('every recorded upstream difference and exception was met', () => {
+  test.skipIf(FLOOR)('every recorded upstream difference and exception was met', () => {
     for (const [name, byCheck] of Object.entries(UPSTREAM_DIFFERENCES)) {
       const checks = MODES.flatMap((m) => [
         ...summary(name).modes[m].upstreamCss,
@@ -186,7 +224,7 @@ describe.skipIf(Boolean(launchError))('conformance', () => {
   });
 
   // The README table states what this run verified.
-  test('README results table is current', () => {
+  test.skipIf(FLOOR)('README results table is current', () => {
     const file = path.join(CONFORMANCE_DIR, 'README.md');
     const before = fs.readFileSync(file, 'utf8');
     let after = replaceSection(before, MARKERS.table, renderTable(run.summaries));
