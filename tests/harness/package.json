@@ -1,7 +1,6 @@
 {
   "name": "@rsbuild-plugin-vanilla-extract/harness",
   "private": true,
-  "license": "MIT",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
