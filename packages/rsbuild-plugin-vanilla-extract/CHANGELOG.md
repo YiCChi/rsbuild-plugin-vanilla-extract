@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0
+
+### Major Changes
+
+- Release 1.0.0. License changed from MIT to the MIT + NO CLAUDE License (MITNC-1.0).
+
 ## 0.1.6
 
 ### Patch Changes
