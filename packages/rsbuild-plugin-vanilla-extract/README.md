@@ -3,7 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/rsbuild-plugin-vanilla-extract)](https://www.npmjs.com/package/rsbuild-plugin-vanilla-extract)
 [![npm downloads](https://img.shields.io/npm/dm/rsbuild-plugin-vanilla-extract)](https://npmcharts.com/compare/rsbuild-plugin-vanilla-extract?minimal=true)
 [![CI](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/actions/workflows/ci.yml/badge.svg)](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/actions/workflows/ci.yml)
-[![license](https://img.shields.io/npm/l/rsbuild-plugin-vanilla-extract)](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/blob/main/LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/blob/main/LICENSE)
 
 Native [vanilla-extract](https://vanilla-extract.style) integration for [Rsbuild](https://rsbuild.rs) 2 and the Rstack ecosystem — powered by Rspack's `importModule`, with no Babel and no esbuild.
 
@@ -231,4 +231,4 @@ See [CONTRIBUTING.md](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/b
 
 ## License
 
-MIT. Parts are ported from [vanilla-extract](https://github.com/vanilla-extract-css/vanilla-extract) (MIT, Copyright (c) 2021 SEEK); see [THIRD_PARTY_NOTICES.md](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/blob/main/packages/rsbuild-plugin-vanilla-extract/THIRD_PARTY_NOTICES.md).
+[MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/the-shop/mitnc) (source-available). Parts are ported from [vanilla-extract](https://github.com/vanilla-extract-css/vanilla-extract) (MIT, Copyright (c) 2021 SEEK); see [THIRD_PARTY_NOTICES.md](https://github.com/YiCChi/rsbuild-plugin-vanilla-extract/blob/main/packages/rsbuild-plugin-vanilla-extract/THIRD_PARTY_NOTICES.md).

@@ -1,7 +1,7 @@
 {
   "name": "rsbuild-plugin-vanilla-extract-monorepo",
   "private": true,
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "scripts": {
     "build": "pnpm -r run build",
