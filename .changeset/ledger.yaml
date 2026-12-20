@@ -22,3 +22,7 @@ rsbuild-plugin-vanilla-extract@0.1.6:
   dir: packages/rsbuild-plugin-vanilla-extract
   intents:
     - warm-cats-notice
+rsbuild-plugin-vanilla-extract@1.0.0:
+  dir: packages/rsbuild-plugin-vanilla-extract
+  intents:
+    - wet-lemons-look
